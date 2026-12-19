@@ -191,6 +191,8 @@ export default function ProfilePage() {
   };
 
   
+  const [originalUsername, setOriginalUsername] = useState('');
+
   // Handle third-party account link success/error notifications from URL
   useEffect(() => {
     const bindStatus = searchParams.get('bind');
@@ -200,11 +202,17 @@ export default function ProfilePage() {
       const providerObj = socialProviders.find((p) => p.key === providerKey);
       const providerName = providerObj ? providerObj.name : '';
       const message = providerName ? `${providerName}账号绑定成功！` : '第三方账号绑定成功！';
-      showToast(message, 'success');
-      router.replace('/profile');
+      const timer = setTimeout(() => {
+        showToast(message, 'success');
+        router.replace('/profile');
+      }, 0);
+      return () => clearTimeout(timer);
     } else if (bindStatus === 'error') {
-      showToast(errorParam || '绑定第三方账号失败', 'error');
-      router.replace('/profile');
+      const timer = setTimeout(() => {
+        showToast(errorParam || '绑定第三方账号失败', 'error');
+        router.replace('/profile');
+      }, 0);
+      return () => clearTimeout(timer);
     }
   }, [searchParams, router]);
 
@@ -351,10 +359,12 @@ export default function ProfilePage() {
   };
 
   useEffect(() => {
-    fetchData();
+    const timer = setTimeout(() => {
+      void fetchData();
+    }, 0);
+    return () => clearTimeout(timer);
   }, []);
 
-  const [originalUsername, setOriginalUsername] = useState('');
   const [savingNickname, setSavingNickname] = useState(false);
   const [savingUsername, setSavingUsername] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -534,7 +544,7 @@ export default function ProfilePage() {
         targetProvider = activeProviders.includes('wechat_mp') ? 'wechat_mp' : 'wechat';
       }
     }
-    window.location.href = `/api/social/${targetProvider}/link`;
+    window.location.assign(`/api/social/${targetProvider}/link`);
   };
 
   const handleUnlinkSocial = async (identityId: string) => {

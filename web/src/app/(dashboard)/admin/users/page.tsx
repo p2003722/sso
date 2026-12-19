@@ -447,7 +447,7 @@ const providerLabels: Record<string, string> = {
 };
 
 function getActionLabel(action: string, metadataStr: string) {
-  let label = actionTypeLabels[action] || action;
+  const label = actionTypeLabels[action] || action;
   if (metadataStr) {
     try {
       const meta = JSON.parse(metadataStr);
@@ -640,21 +640,37 @@ export default function AdminUsersPage() {
     );
   };
 
+  const modalTabKey = editModal.open && editModal.user ? `${editModal.user.id}:${modalTab}` : '';
+  const [prevModalTabKey, setPrevModalTabKey] = useState(modalTabKey);
+  if (modalTabKey !== prevModalTabKey) {
+    setPrevModalTabKey(modalTabKey);
+    if (modalTabKey) {
+      if (modalTab === 'bindings') {
+        setIdentitiesPage(1);
+        setPasskeysPage(1);
+      } else if (modalTab === 'loginLogs' || modalTab === 'operationLogs') {
+        setLoginLogsPage(1);
+        setOperationLogsPage(1);
+      } else if (modalTab === 'sessions') {
+        setSessionsPage(1);
+      }
+    }
+  }
+
   useEffect(() => {
     if (!editModal.user || !editModal.open) return;
-    if (modalTab === 'bindings') {
-      fetchUserIdentities(editModal.user.id);
-      fetchUserPasskeys(editModal.user.id);
-      setIdentitiesPage(1);
-      setPasskeysPage(1);
-    } else if (modalTab === 'loginLogs' || modalTab === 'operationLogs') {
-      fetchUserLogs(editModal.user.id);
-      setLoginLogsPage(1);
-      setOperationLogsPage(1);
-    } else if (modalTab === 'sessions') {
-      fetchUserSessions(editModal.user.id);
-      setSessionsPage(1);
-    }
+    const targetUserId = editModal.user.id;
+    const timer = setTimeout(() => {
+      if (modalTab === 'bindings') {
+        void fetchUserIdentities(targetUserId);
+        void fetchUserPasskeys(targetUserId);
+      } else if (modalTab === 'loginLogs' || modalTab === 'operationLogs') {
+        void fetchUserLogs(targetUserId);
+      } else if (modalTab === 'sessions') {
+        void fetchUserSessions(targetUserId);
+      }
+    }, 0);
+    return () => clearTimeout(timer);
   }, [modalTab, editModal.user, editModal.open]);
 
   const handleUnbindPasskey = async (passkeyId: string, displayName: string) => {

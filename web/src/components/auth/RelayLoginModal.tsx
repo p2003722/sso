@@ -114,18 +114,32 @@ export default function RelayLoginModal({
     }
   }, []);
 
-  useEffect(() => {
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
     if (open) {
       setSelectedProvider(defaultProvider);
-      createRelay(defaultProvider);
     } else {
-      reqSeqRef.current++;
       setRelay(null);
       setError('');
       setCopied(false);
       setConsuming(false);
-      consumingRef.current = false;
     }
+  }
+
+  useEffect(() => {
+    if (open) {
+      const timer = setTimeout(() => {
+        void createRelay(defaultProvider);
+      }, 0);
+      return () => {
+        clearTimeout(timer);
+        reqSeqRef.current++;
+        consumingRef.current = false;
+      };
+    }
+    reqSeqRef.current++;
+    consumingRef.current = false;
   }, [open, defaultProvider, createRelay]);
 
   const consumeApprovedRelay = useCallback(

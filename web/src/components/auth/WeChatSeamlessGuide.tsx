@@ -1,9 +1,18 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useSyncExternalStore } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Icon } from '@iconify/react';
 import Button from '@/components/ui/Button';
+
+const subscribeNoop = () => () => {};
+const getIsWeChatSnapshot = () => /MicroMessenger/i.test(window.navigator.userAgent);
+const getIsWeChatServerSnapshot = (): boolean | null => null;
+const getIsMobileSnapshot = () =>
+  /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(window.navigator.userAgent);
+const getIsMobileServerSnapshot = () => false;
+const getCurrentUrlSnapshot = () => window.location.href;
+const getCurrentUrlServerSnapshot = () => '';
 
 interface WeChatSeamlessGuideProps {
   redirectUrl?: string;
@@ -14,29 +23,33 @@ export default function WeChatSeamlessGuide({
   redirectUrl = '',
   onSwitchToPasswordLogin,
 }: WeChatSeamlessGuideProps) {
-  const [isWeChat, setIsWeChat] = useState<boolean | null>(null);
-  const [isMobile, setIsMobile] = useState<boolean>(false);
+  const isWeChat = useSyncExternalStore(
+    subscribeNoop,
+    getIsWeChatSnapshot,
+    getIsWeChatServerSnapshot,
+  );
+  const isMobile = useSyncExternalStore(
+    subscribeNoop,
+    getIsMobileSnapshot,
+    getIsMobileServerSnapshot,
+  );
+  const currentUrl = useSyncExternalStore(
+    subscribeNoop,
+    getCurrentUrlSnapshot,
+    getCurrentUrlServerSnapshot,
+  );
   const [copied, setCopied] = useState(false);
-  const [currentUrl, setCurrentUrl] = useState('');
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const ua = window.navigator.userAgent;
-      const wechat = /MicroMessenger/i.test(ua);
-      const mobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua);
-      setIsWeChat(wechat);
-      setIsMobile(mobile);
-      setCurrentUrl(window.location.href);
-
-      if (wechat) {
-        const timer = setTimeout(() => {
-          const targetRedirect = redirectUrl || window.location.href;
-          window.location.href = `/api/social/wechat_mp/authorize?redirect=${encodeURIComponent(targetRedirect)}&seamless=1`;
-        }, 300);
-        return () => clearTimeout(timer);
-      }
-    }
-  }, [redirectUrl]);
+    if (!isWeChat) return;
+    const timer = setTimeout(() => {
+      const targetRedirect = redirectUrl || window.location.href;
+      window.location.assign(
+        `/api/social/wechat_mp/authorize?redirect=${encodeURIComponent(targetRedirect)}&seamless=1`,
+      );
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [isWeChat, redirectUrl]);
 
   const handleCopyLink = async () => {
     try {

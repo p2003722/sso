@@ -425,7 +425,7 @@ const providerLabels: Record<string, string> = {
 };
 
 function getActionLabel(action: string, metadataStr: string) {
-  let label = actionTypeLabels[action] || action;
+  const label = actionTypeLabels[action] || action;
   if (metadataStr) {
     try {
       const meta = JSON.parse(metadataStr);
@@ -624,28 +624,38 @@ export default function AdminAppsPage() {
   };
 
   useEffect(() => {
-    fetchApps();
+    const timer = setTimeout(() => {
+      void fetchApps();
+    }, 0);
+    return () => clearTimeout(timer);
   }, []);
 
   useEffect(() => {
-    if (dashboardApp) {
+    if (!dashboardApp) return;
+    const timer = setTimeout(() => {
       if (activeTab === 'users') {
-        fetchAuthorizedUsers(dashboardApp.id);
+        void fetchAuthorizedUsers(dashboardApp.id);
       } else {
-        fetchAppLogs(dashboardApp.id, 1);
+        void fetchAppLogs(dashboardApp.id, 1);
       }
-    }
+    }, 0);
+    return () => clearTimeout(timer);
   }, [dashboardApp, activeTab]);
 
-  // Reset modal subpage states on change
-  useEffect(() => {
+  // 切换应用详情或页签时重置子分页页码
+  const dashboardKey = `${dashboardApp?.id ?? ''}:${activeTab}`;
+  const [prevDashboardKey, setPrevDashboardKey] = useState(dashboardKey);
+  if (dashboardKey !== prevDashboardKey) {
+    setPrevDashboardKey(dashboardKey);
     setUsersPage(1);
     setLogsPage(1);
-  }, [dashboardApp, activeTab]);
+  }
 
-  useEffect(() => {
+  const [prevSelectedUser, setPrevSelectedUser] = useState(selectedUser);
+  if (selectedUser !== prevSelectedUser) {
+    setPrevSelectedUser(selectedUser);
     setUserLogsPage(1);
-  }, [selectedUser]);
+  }
 
   // Logo crop handlers
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -835,17 +845,26 @@ export default function AdminAppsPage() {
   };
 
   // 打开编辑弹窗时加载该应用的小程序凭据列表（只返回掩码）
-  useEffect(() => {
-    const appId = editingApp?.id;
-    if (!appId) {
+  const editingAppId = editingApp?.id;
+  const [prevEditingAppId, setPrevEditingAppId] = useState(editingAppId);
+  if (editingAppId !== prevEditingAppId) {
+    setPrevEditingAppId(editingAppId);
+    if (!editingAppId) {
       setMiniappItems([]);
       setMiniappMeta({ globalFallback: false, loading: false, saving: false });
+    } else {
+      setMiniappMeta((prev) => ({ ...prev, loading: true }));
+    }
+  }
+
+  useEffect(() => {
+    const appId = editingAppId;
+    if (!appId) {
       return;
     }
 
     let cancelled = false;
     (async () => {
-      setMiniappMeta((prev) => ({ ...prev, loading: true }));
       try {
         const data = await api.get<{
           items: { id: string; wx_app_id: string; remark: string; app_secret_masked: string }[];

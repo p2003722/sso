@@ -52,7 +52,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    fetchUser();
+    const timer = setTimeout(() => {
+      void fetchUser();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [fetchUser]);
 
   // Poll user session status with visibility-aware optimization

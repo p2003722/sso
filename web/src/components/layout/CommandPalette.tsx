@@ -98,16 +98,16 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onOpenChange]);
 
-  useEffect(() => {
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
     if (open) {
       setQuery('');
       setSel(0);
     }
-  }, [open]);
+  }
 
-  useEffect(() => {
-    setSel(0);
-  }, [view.length]);
+  const activeSel = view.length === 0 ? 0 : Math.min(sel, view.length - 1);
 
   const execute = (cmd: Cmd) => {
     onOpenChange(false);
@@ -137,7 +137,10 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
               aria-label="搜索命令或页面"
               enterKeyHint="go"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setSel(0);
+              }}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === 'ArrowDown') {
@@ -146,9 +149,9 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
                 } else if (e.key === 'ArrowUp') {
                   e.preventDefault();
                   setSel((v) => Math.max(v - 1, 0));
-                } else if (e.key === 'Enter' && view[sel]) {
+                } else if (e.key === 'Enter' && view[activeSel]) {
                   e.preventDefault();
-                  execute(view[sel]);
+                  execute(view[activeSel]);
                 }
               }}
               placeholder="输入命令或页面名称…"
@@ -173,7 +176,7 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
                   onClick={() => execute(c)}
                   className={cn(
                     'flex w-full cursor-pointer items-center gap-2.5 rounded-[var(--rad-lg-inner)] px-3 py-2.5 text-left text-[13.5px] font-medium transition-colors',
-                    i === sel
+                    i === activeSel
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                       : 'text-[var(--ink-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]',
                   )}
@@ -182,7 +185,7 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
                     icon={c.icon}
                     width={16}
                     height={16}
-                    className={i === sel ? 'shrink-0 text-[var(--accent)]' : 'shrink-0 text-[var(--ink-3)]'}
+                    className={i === activeSel ? 'shrink-0 text-[var(--accent)]' : 'shrink-0 text-[var(--ink-3)]'}
                   />
                   <span className="flex-1 truncate">{c.label}</span>
                   {c.hint && (

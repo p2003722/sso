@@ -94,8 +94,10 @@ export default function TwoFactorSection({
     return () => clearTimeout(timer);
   }, [setupVerifyCountdown]);
 
-  // 重置绑定步骤以进行独立的 TOTP 绑定（先验证身份，初始化为 Step 0）
-  useEffect(() => {
+  // 打开绑定弹窗时重置为 Step 0
+  const [prevShowSetupModal, setPrevShowSetupModal] = useState(showSetupModal);
+  if (showSetupModal !== prevShowSetupModal) {
+    setPrevShowSetupModal(showSetupModal);
     if (showSetupModal) {
       setTwoFactorSetupStep(0);
       setTwoFactorVerifyCode('');
@@ -103,7 +105,7 @@ export default function TwoFactorSection({
       setSetupVerifyCode('');
       setSetupVerifyCountdown(0);
       setError('');
-      
+
       const methods: string[] = [];
       if (hasTOTPSecret) methods.push('totp');
       if (phoneVerified && phone) methods.push('phone');
@@ -114,7 +116,7 @@ export default function TwoFactorSection({
         setSetupVerifyMethod('');
       }
     }
-  }, [showSetupModal, hasTOTPSecret, phoneVerified, emailVerified, phone, email]);
+  }
 
   // ── Helpers ──
   const maskEmail = (emailStr: string) => {

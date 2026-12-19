@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, Suspense } from 'react';
+import { useState, useEffect, useCallback, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import Button from '@/components/ui/Button';
@@ -38,28 +38,7 @@ function DeviceContent() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<'approved' | 'denied' | null>(null);
 
-  useEffect(() => {
-    if (!authLoading && !user) {
-      const back = '/device' + (userCode ? `?user_code=${encodeURIComponent(userCode)}` : '');
-      router.replace(`/login?redirect=${encodeURIComponent(back)}`);
-    }
-  }, [authLoading, user, router, userCode]);
-
-  useEffect(() => {
-    const code = searchParams.get('user_code');
-    if (code && user) {
-      lookup(code);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams, user]);
-
-  const normalize = (raw: string) => {
-    const up = raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (up.length > 4) return up.slice(0, 4) + '-' + up.slice(4, 8);
-    return up;
-  };
-
-  const lookup = async (code: string) => {
+  const lookup = useCallback(async (code: string) => {
     setError(null);
     setInfo(null);
     setFetching(true);
@@ -83,6 +62,29 @@ function DeviceContent() {
     } finally {
       setFetching(false);
     }
+  }, []);
+
+  useEffect(() => {
+    if (!authLoading && !user) {
+      const back = '/device' + (userCode ? `?user_code=${encodeURIComponent(userCode)}` : '');
+      router.replace(`/login?redirect=${encodeURIComponent(back)}`);
+    }
+  }, [authLoading, user, router, userCode]);
+
+  useEffect(() => {
+    const code = searchParams.get('user_code');
+    if (code && user) {
+      const timer = setTimeout(() => {
+        void lookup(code);
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+  }, [searchParams, user, lookup]);
+
+  const normalize = (raw: string) => {
+    const up = raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (up.length > 4) return up.slice(0, 4) + '-' + up.slice(4, 8);
+    return up;
   };
 
   const submit = async (action: 'approve' | 'deny') => {

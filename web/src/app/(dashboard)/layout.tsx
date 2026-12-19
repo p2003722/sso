@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
 import Spinner from '@/components/ui/Spinner';
@@ -8,6 +8,17 @@ import TopBar from '@/components/layout/TopBar';
 import Rail, { MobileNavStrip } from '@/components/layout/Rail';
 import CommandPalette from '@/components/layout/CommandPalette';
 import { ModulesProvider, ModulesSlot, HeadSlot } from '@/components/layout/ModulesContext';
+
+const subscribeRail = (callback: () => void) => {
+  window.addEventListener('storage', callback);
+  window.addEventListener('sso:rail-change', callback);
+  return () => {
+    window.removeEventListener('storage', callback);
+    window.removeEventListener('sso:rail-change', callback);
+  };
+};
+const getRailSnapshot = () => localStorage.getItem('sso_rail') === '1';
+const getServerRailSnapshot = () => false;
 
 /**
  * 控制台三段式壳层：
@@ -24,7 +35,7 @@ export default function DashboardLayout({
   const router = useRouter();
   const pathname = usePathname();
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
+  const collapsed = useSyncExternalStore(subscribeRail, getRailSnapshot, getServerRailSnapshot);
 
   const popNav = useRef(false);
   useEffect(() => {
@@ -44,16 +55,10 @@ export default function DashboardLayout({
   }, [pathname]);
 
   useEffect(() => {
-    setCollapsed(localStorage.getItem('sso_rail') === '1');
-  }, []);
-
-  useEffect(() => {
     const toggle = () => {
-      setCollapsed((v) => {
-        const next = !v;
-        localStorage.setItem('sso_rail', next ? '1' : '0');
-        return next;
-      });
+      const next = localStorage.getItem('sso_rail') !== '1';
+      localStorage.setItem('sso_rail', next ? '1' : '0');
+      window.dispatchEvent(new Event('sso:rail-change'));
     };
     window.addEventListener('sso:rail-toggle', toggle);
     return () => window.removeEventListener('sso:rail-toggle', toggle);

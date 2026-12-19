@@ -34,9 +34,9 @@ function Forced2FASetupForm() {
 
   const [step, setStep] = useState<0 | 1 | 2>(0);
   const [loading, setLoading] = useState(false);
-  const [initLoading, setInitLoading] = useState(true);
+  const [initLoading, setInitLoading] = useState(() => Boolean(userId && tempToken));
   const [totpInitLoading, setTotpInitLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(() => (!userId || !tempToken ? '缺少认证参数，请返回登录' : ''));
 
   const [secret, setSecret] = useState('');
   const [keyUri, setKeyUri] = useState('');
@@ -70,8 +70,6 @@ function Forced2FASetupForm() {
 
   useEffect(() => {
     if (!userId || !tempToken) {
-      setError('缺少认证参数，请返回登录');
-      setInitLoading(false);
       return;
     }
 

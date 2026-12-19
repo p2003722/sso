@@ -204,7 +204,7 @@ const providerLabels: Record<string, string> = {
 };
 
 function getActionLabel(action: string, metadataStr: string | undefined) {
-  let label = actionLabels[action] || action;
+  const label = actionLabels[action] || action;
   if (metadataStr) {
     try {
       const meta = JSON.parse(metadataStr);

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, type CSSProperties } from 'react';
+import { useState, useEffect, useSyncExternalStore, type CSSProperties } from 'react';
 import { Icon } from '@iconify/react';
 import {
   getThemeMode,
@@ -15,6 +15,16 @@ import {
   DropdownMenuItem,
 } from '@/components/ui/DropdownMenu';
 import { cn } from '@/lib/utils';
+
+const subscribeTheme = (callback: () => void) => {
+  window.addEventListener('storage', callback);
+  window.addEventListener('sso:theme-change', callback);
+  return () => {
+    window.removeEventListener('storage', callback);
+    window.removeEventListener('sso:theme-change', callback);
+  };
+};
+const getServerThemeMode = (): ThemeMode => 'system';
 
 interface ThemeToggleProps {
   placement?: 'top' | 'bottom';
@@ -33,13 +43,11 @@ const THEME_OPTIONS: { value: ThemeMode; label: string; icon: string }[] = [
  * - 低存在感触发器：默认透明无框，hover 才浮底框
  */
 export default function ThemeToggle({ className, style }: ThemeToggleProps) {
-  const [themeMode, setThemeMode] = useState<ThemeMode>('system');
+  const themeMode = useSyncExternalStore(subscribeTheme, getThemeMode, getServerThemeMode);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    const stored = getThemeMode();
-    setThemeMode(stored);
-    persistThemeMode(stored);
+    persistThemeMode(getThemeMode());
   }, []);
 
   useEffect(() => {
@@ -51,8 +59,8 @@ export default function ThemeToggle({ className, style }: ThemeToggleProps) {
   }, [themeMode]);
 
   const handleSelect = (mode: ThemeMode) => {
-    setThemeMode(mode);
     persistThemeMode(mode);
+    window.dispatchEvent(new Event('sso:theme-change'));
   };
 
   const triggerIcon =

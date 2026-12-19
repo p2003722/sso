@@ -77,10 +77,12 @@ export default function PasskeySection({
     return () => clearTimeout(timer);
   }, [passkeyUnbindCountdown]);
 
-  // Sync initialRegMethod
-  useEffect(() => {
+  // 同步外部传入的初始校验方式
+  const [prevInitialRegMethod, setPrevInitialRegMethod] = useState(initialRegMethod);
+  if (initialRegMethod !== prevInitialRegMethod) {
+    setPrevInitialRegMethod(initialRegMethod);
     setPasskeyRegMethod(initialRegMethod);
-  }, [initialRegMethod]);
+  }
 
   // Helper functions
   const maskEmail = (emailStr: string) => {

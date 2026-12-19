@@ -10,7 +10,7 @@ import './globals.css';
 export const metadata: Metadata = {
   title: '账号中心',
   description: '一个账号，尽享所有服务 - 安全便捷的个人账号中心',
-  icons: { icon: '/favicon.svg' },
+  icons: { icon: process.env.NEXT_PUBLIC_FAVICON_URL || '/favicon.svg' },
 };
 
 // 允许用户无障碍双指缩放；输入框移动端已采用 16px 字号避免 iOS 聚焦自动放大

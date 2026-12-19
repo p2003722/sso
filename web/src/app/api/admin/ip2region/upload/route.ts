@@ -17,7 +17,7 @@ export async function POST(request: NextRequest) {
       method: 'POST',
       headers,
       body: request.body,
-      // @ts-ignore
+      // @ts-expect-error Node.js fetch 流式请求体需要 duplex: 'half'
       duplex: 'half',
     });
 

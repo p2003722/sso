@@ -83,9 +83,9 @@ export function setupFetchInterceptor() {
 
       // 仅对以 /api/ 开头且不在白名单中的请求注入加签
       if (pathname.startsWith('/api/') && !isWhitelisted(pathname)) {
-        let bodyData: unknown = init?.body || (input instanceof Request ? input.body : null);
+        const rawBodyData: unknown = init?.body || (input instanceof Request ? input.body : null);
         // 若为 FormData 格式的大文件上传，直接放行，避免摘要不匹配与流式破坏
-        if (bodyData instanceof FormData) {
+        if (rawBodyData instanceof FormData) {
           return originalFetch.call(this, input, init);
         }
 
@@ -95,7 +95,7 @@ export function setupFetchInterceptor() {
         // 如果调用方已经显式提供了 X-Signature，不重复加签
         if (!headers.has('X-Signature')) {
           let bodyData: unknown = init?.body || (input instanceof Request ? input.body : null);
-          let token = headers.get('Authorization') || '';
+          const token = headers.get('Authorization') || '';
 
           // 若 Body 为 FormData 或 ReadableStream，留空让服务端不校验 BodyHash
           if (bodyData instanceof FormData || (typeof ReadableStream !== 'undefined' && bodyData instanceof ReadableStream)) {

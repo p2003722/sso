@@ -678,13 +678,19 @@ export default function AdminSettingsPage() {
   };
 
   useEffect(() => {
-    fetchConfigs();
-    fetchSystemSettings();
+    const timer = setTimeout(() => {
+      void fetchConfigs();
+      void fetchSystemSettings();
+    }, 0);
+    return () => clearTimeout(timer);
   }, []);
 
   useEffect(() => {
     if (activeTab === 'ip2region') {
-      fetchDBStatus();
+      const timer = setTimeout(() => {
+        void fetchDBStatus();
+      }, 0);
+      return () => clearTimeout(timer);
     }
   }, [activeTab]);
 

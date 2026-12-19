@@ -48,18 +48,29 @@ export default function CancelAccountModal({
   const [sendingCancelCode, setSendingCancelCode] = useState(false);
   const [cancelVerifyType, setCancelVerifyType] = useState<'email' | 'sms' | 'totp'>(initialVerifyType);
   const [cancelCountdown, setCancelCountdown] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
-  useEffect(() => {
+  const [prevInitialVerifyType, setPrevInitialVerifyType] = useState(initialVerifyType);
+  if (initialVerifyType !== prevInitialVerifyType) {
+    setPrevInitialVerifyType(initialVerifyType);
     setCancelVerifyType(initialVerifyType);
-  }, [initialVerifyType]);
+  }
 
-  useEffect(() => {
+  const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
+  if (isOpen !== prevIsOpen) {
+    setPrevIsOpen(isOpen);
     if (isOpen) {
       setCancelPassword('');
       setCancelCode('');
       setCancelError('');
       setCancelCountdown(0);
     }
+  }
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const timer = setTimeout(() => setNowMs(Date.now()), 0);
+    return () => clearTimeout(timer);
   }, [isOpen]);
 
   const isBindingTimeValid = (boundAt: string | null, creationTime: string | null) => {
@@ -67,7 +78,7 @@ export default function CancelAccountModal({
     if (!checkTimeStr) return false;
     const checkTime = new Date(checkTimeStr).getTime();
     const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
-    return (Date.now() - checkTime) >= threeDaysMs;
+    return (nowMs - checkTime) >= threeDaysMs;
   };
 
   const maskEmail = (emailStr: string) => {

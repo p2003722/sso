@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, Suspense, type FormEvent } from 'react';
+import { useState, Suspense, type FormEvent } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Icon } from '@iconify/react';
@@ -20,16 +20,12 @@ function RecoverAccountContent() {
   const redirect = searchParams.get('redirect') || '';
 
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(() => {
+    if (!userId) return '参数无效，缺少用户 ID';
+    if (!tempToken) return '缺少有效的验证凭证，请返回登录页重新验证身份';
+    return '';
+  });
   const [success, setSuccess] = useState('');
-
-  useEffect(() => {
-    if (!userId) {
-      setError('参数无效，缺少用户 ID');
-    } else if (!tempToken) {
-      setError('缺少有效的验证凭证，请返回登录页重新验证身份');
-    }
-  }, [userId, tempToken]);
 
   const handleRecover = async (e: FormEvent) => {
     e.preventDefault();

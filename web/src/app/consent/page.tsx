@@ -41,17 +41,23 @@ const scopeLabels: Record<string, string> = {
 function ConsentContent() {
   const searchParams = useSearchParams();
   const { user: authUser } = useAuth();
+  const consentToken = searchParams.get('consent_token') || '';
+  const fromParam = searchParams.get('from') || '';
+  const clientId = searchParams.get('client_id');
+  const queryError = searchParams.get('error');
+  const hasAuthParams = Boolean(clientId || consentToken);
+
   const [consent, setConsent] = useState<ConsentData | null>(null);
   const [loading, setLoading] = useState(false);
-  const [fetchingInfo, setFetchingInfo] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [fetchingInfo, setFetchingInfo] = useState(hasAuthParams);
+  const [error, setError] = useState<string | null>(
+    () => queryError || (!hasAuthParams ? '缺少授权参数 (client_id 或 consent_token)' : null),
+  );
   const [success, setSuccess] = useState<string | null>(null);
   const [handoffUrl, setHandoffUrl] = useState<string | null>(null);
   const [submittingAction, setSubmittingAction] = useState<'approve' | 'deny' | null>(null);
   const [appIconError, setAppIconError] = useState(false);
 
-  const consentToken = searchParams.get('consent_token') || '';
-  const fromParam = searchParams.get('from') || '';
   const isMiniapp = fromParam === 'miniapp' || consent?.from === 'miniapp' || consentToken.length > 0;
   const isCustomSchemeRedirect = !isMiniapp && isCustomAppScheme(consent?.redirect_uri);
   const useNativeFormRedirect = !isMiniapp && Boolean(consent?.redirect_uri) && !isCustomSchemeRedirect;
@@ -71,39 +77,29 @@ function ConsentContent() {
   }, []);
 
   useEffect(() => {
-    const clientId = searchParams.get('client_id');
-    const queryError = searchParams.get('error');
-    if (queryError) {
-      setError(queryError);
+    if (!hasAuthParams) {
+      return;
     }
-    if (clientId || consentToken) {
-      setFetchingInfo(true);
-      fetch(`/api/oauth/consent?${searchParams.toString()}`, {
-        credentials: 'include',
+    fetch(`/api/oauth/consent?${searchParams.toString()}`, {
+      credentials: 'include',
+    })
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok || data.error) {
+          throw new Error(data.error || '获取授权信息失败');
+        }
+        if (data.data) {
+          setConsent(data.data);
+        }
       })
-        .then(async (res) => {
-          const data = await res.json();
-          if (!res.ok || data.error) {
-            throw new Error(data.error || '获取授权信息失败');
-          }
-          if (data.data) {
-            setConsent(data.data);
-          }
-        })
-        .catch((err: unknown) => {
-          devError('获取授权信息失败:', err);
-          setError(err instanceof Error ? err.message : '获取授权信息失败，请返回重试');
-        })
-        .finally(() => {
-          setFetchingInfo(false);
-        });
-    } else {
-      setFetchingInfo(false);
-      if (!queryError) {
-        setError('缺少授权参数 (client_id 或 consent_token)');
-      }
-    }
-  }, [searchParams, consentToken]);
+      .catch((err: unknown) => {
+        devError('获取授权信息失败:', err);
+        setError(err instanceof Error ? err.message : '获取授权信息失败，请返回重试');
+      })
+      .finally(() => {
+        setFetchingInfo(false);
+      });
+  }, [searchParams, hasAuthParams]);
 
   const handleApprove = async () => {
     if (!consent) return;

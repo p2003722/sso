@@ -96,8 +96,10 @@ export default function BindingSection({
     return () => clearTimeout(timer);
   }, [unbindCountdown]);
 
-  // Reset bind modal state when opening
-  useEffect(() => {
+  // 打开绑定弹窗时重置状态
+  const [prevShowBindModal, setPrevShowBindModal] = useState(showBindModal);
+  if (showBindModal !== prevShowBindModal) {
+    setPrevShowBindModal(showBindModal);
     if (showBindModal) {
       setModalInput('');
       setVerificationCode('');
@@ -106,7 +108,6 @@ export default function BindingSection({
       setCountdown(0);
       setBindVerifyCode('');
       setBindVerifyCountdown(0);
-      // Initialize 2FA method
       const methods: string[] = [];
       if (hasTOTPSecret) methods.push('totp');
       if (phoneVerified && phone) methods.push('phone');
@@ -114,10 +115,12 @@ export default function BindingSection({
       if (methods.length > 0) setBindVerifyMethod(methods[0]);
       else setBindVerifyMethod('');
     }
-  }, [showBindModal]);
+  }
 
-  // Reset unbind modal state when opening
-  useEffect(() => {
+  // 打开解绑弹窗时重置状态
+  const [prevShowUnbindModal, setPrevShowUnbindModal] = useState(showUnbindModal);
+  if (showUnbindModal !== prevShowUnbindModal) {
+    setPrevShowUnbindModal(showUnbindModal);
     if (showUnbindModal) {
       setUnbindPassword('');
       setUnbindVerifyCode('');
@@ -130,7 +133,7 @@ export default function BindingSection({
       if (methods.length > 0) setUnbindVerifyMethod(methods[0]);
       else setUnbindVerifyMethod('');
     }
-  }, [showUnbindModal]);
+  }
 
   // ── Helpers ──
 

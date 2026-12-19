@@ -242,7 +242,10 @@ export default function LogsPage() {
   };
 
   useEffect(() => {
-    fetchLogs(1, pageSize);
+    const timer = setTimeout(() => {
+      void fetchLogs(1, pageSize);
+    }, 0);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

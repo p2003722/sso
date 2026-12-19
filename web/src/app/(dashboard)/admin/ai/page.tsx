@@ -158,8 +158,11 @@ export default function AdminAIPage() {
   };
 
   useEffect(() => {
-    fetchReport(24);
-    fetchConfig();
+    const timer = setTimeout(() => {
+      void fetchReport(24);
+      void fetchConfig();
+    }, 0);
+    return () => clearTimeout(timer);
   }, []);
 
   const saveConfig = async () => {

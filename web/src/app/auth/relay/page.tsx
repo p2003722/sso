@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, Suspense } from 'react';
+import { useState, useEffect, useCallback, useSyncExternalStore, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Icon } from '@iconify/react';
@@ -39,23 +39,34 @@ interface RelayDetail {
   active_providers?: string[];
 }
 
+const subscribeNoop = () => () => {};
+const getIsWeChatSnapshot = () => /MicroMessenger/i.test(window.navigator.userAgent);
+const getIsWeChatServerSnapshot = () => false;
+
 function RelayConfirmContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const relayId = searchParams.get('id') || '';
   const urlError = searchParams.get('error') || '';
 
+  const isWeChat = useSyncExternalStore(
+    subscribeNoop,
+    getIsWeChatSnapshot,
+    getIsWeChatServerSnapshot,
+  );
   const [detail, setDetail] = useState<RelayDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(urlError);
   const [copiedUrl, setCopiedUrl] = useState(false);
-  const [isWeChat, setIsWeChat] = useState(false);
-  const [autoRedirecting, setAutoRedirecting] = useState(false);
 
   // 冷静期倒计时（基于服务端返回剩余毫秒计算本地截止时间）
   const [readyDeadlineMs, setReadyDeadlineMs] = useState<number>(0);
   const [remainingMs, setRemainingMs] = useState<number>(0);
+
+  const autoRedirecting = Boolean(
+    detail && detail.status === 'pending' && !urlError && detail.provider === 'wechat_mp' && isWeChat,
+  );
 
   const fetchDetail = useCallback(async () => {
     if (!relayId) {
@@ -89,16 +100,15 @@ function RelayConfirmContent() {
   }, [relayId]);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      setIsWeChat(/MicroMessenger/i.test(window.navigator.userAgent));
-    }
-    void fetchDetail();
+    const timer = setTimeout(() => {
+      void fetchDetail();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [fetchDetail]);
 
   // 高频刷新冷静期倒计时显示（100ms 步进，保障 3s -> 2s -> 1s -> 0s 流畅精准）
   useEffect(() => {
     if (detail?.status !== 'awaiting_confirm' || readyDeadlineMs <= 0) {
-      setRemainingMs(0);
       return;
     }
 
@@ -108,7 +118,7 @@ function RelayConfirmContent() {
       return rem;
     };
 
-    if (tick() <= 0) return;
+    if (readyDeadlineMs - Date.now() <= 0) return;
 
     const timer = setInterval(() => {
       if (tick() <= 0) {
@@ -121,15 +131,12 @@ function RelayConfirmContent() {
 
   // 在微信内置浏览器打开 wechat_mp 跨端链接时，自动发起微信 JSAPI 网页授权（回调后一定会进入二次确认页并等待 3 秒冷静期）
   useEffect(() => {
-    if (!detail || detail.status !== 'pending' || urlError) return;
-    if (detail.provider === 'wechat_mp' && isWeChat && typeof window !== 'undefined') {
-      setAutoRedirecting(true);
-      const timer = setTimeout(() => {
-        window.location.href = `/api/social/wechat_mp/authorize?relay=${encodeURIComponent(detail.id)}`;
-      }, 350);
-      return () => clearTimeout(timer);
-    }
-  }, [detail, isWeChat, urlError]);
+    if (!autoRedirecting || !detail) return;
+    const timer = setTimeout(() => {
+      window.location.assign(`/api/social/wechat_mp/authorize?relay=${encodeURIComponent(detail.id)}`);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [autoRedirecting, detail]);
 
   const startSocialAuth = (providerKey: string) => {
     if (!detail) return;
@@ -145,7 +152,7 @@ function RelayConfirmContent() {
         target = 'wechat_mp';
       }
     }
-    window.location.href = `/api/social/${encodeURIComponent(target)}/authorize?relay=${encodeURIComponent(detail.id)}`;
+    window.location.assign(`/api/social/${encodeURIComponent(target)}/authorize?relay=${encodeURIComponent(detail.id)}`);
   };
 
   const handlePrepareWithCurrentSession = async () => {
@@ -285,7 +292,9 @@ function RelayConfirmContent() {
     .filter(Boolean)
     .join(' · ');
   const providerMeta = getSocialProviderDisplay(detail.auth_provider || detail.provider);
-  const cooldownSeconds = Math.ceil(remainingMs / 1000);
+  const displayRemainingMs =
+    detail.status === 'awaiting_confirm' && readyDeadlineMs > 0 ? remainingMs : 0;
+  const cooldownSeconds = Math.ceil(displayRemainingMs / 1000);
   const activeProviderMetas = filterActiveSocialProviders(detail.active_providers || []);
 
   // 终态视图（已确认、已消费、已拒绝、已过期）
@@ -428,9 +437,9 @@ function RelayConfirmContent() {
                   fullWidth
                   onClick={handleApprove}
                   loading={submitting}
-                  disabled={submitting || remainingMs > 0}
+                  disabled={submitting || displayRemainingMs > 0}
                 >
-                  {remainingMs > 0 ? `请核对信息 (${cooldownSeconds}s)` : '确认授权登录'}
+                  {displayRemainingMs > 0 ? `请核对信息 (${cooldownSeconds}s)` : '确认授权登录'}
                 </Button>
               </div>
             </div>

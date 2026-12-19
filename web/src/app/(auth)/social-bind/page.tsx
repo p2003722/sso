@@ -80,10 +80,10 @@ function SocialBindContent() {
   }, []);
 
   const [tempInfo, setTempInfo] = useState<TempInfo | null>(null);
-  const [loadingInfo, setLoadingInfo] = useState(true);
+  const [loadingInfo, setLoadingInfo] = useState(() => Boolean(tempToken));
   const [activeTab, setActiveTab] = useState<'bind' | 'register'>('bind');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(() => (!tempToken ? '缺少授权临时凭证' : ''));
   const [success, setSuccess] = useState('');
 
   const [bindTab, setBindTab] = useState<'password' | 'email_code' | 'sms_code' | 'webauthn'>('password');
@@ -120,8 +120,6 @@ function SocialBindContent() {
 
   useEffect(() => {
     if (!tempToken) {
-      setError('缺少授权临时凭证');
-      setLoadingInfo(false);
       return;
     }
 

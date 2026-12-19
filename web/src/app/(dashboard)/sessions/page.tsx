@@ -112,8 +112,11 @@ export default function SessionsPage() {
   };
 
   useEffect(() => {
-    fetchSessions();
-    fetchPasskeys();
+    const timer = setTimeout(() => {
+      void fetchSessions();
+      void fetchPasskeys();
+    }, 0);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router]);
 

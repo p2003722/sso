@@ -28,7 +28,7 @@ function TwoFactorForm() {
 
   const [code, setCode] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(() => (!userId || !tempToken ? '缺少认证参数，请返回登录' : ''));
   const [isBackupMode, setIsBackupMode] = useState(false);
 
   const [availableMethods, setAvailableMethods] = useState<string[]>([]);
@@ -48,7 +48,6 @@ function TwoFactorForm() {
 
   useEffect(() => {
     if (!userId || !tempToken) {
-      setError('缺少认证参数，请返回登录');
       return;
     }
 

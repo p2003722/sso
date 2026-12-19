@@ -55,3 +55,6 @@ server/scratch/*.local.*
 scratch/
 server/scratch/
 .claude/
+
+# 线上私人头像/Logo 目录（仅部署服务器本地存放）
+web/public/custom/

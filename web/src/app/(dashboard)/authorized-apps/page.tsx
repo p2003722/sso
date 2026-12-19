@@ -63,7 +63,10 @@ export default function AuthorizedAppsPage() {
   };
 
   useEffect(() => {
-    fetchApps();
+    const timer = setTimeout(() => {
+      void fetchApps();
+    }, 0);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router]);
 

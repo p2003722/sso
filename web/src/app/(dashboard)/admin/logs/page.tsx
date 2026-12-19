@@ -270,7 +270,7 @@ const providerLabels: Record<string, string> = {
 };
 
 function getActionLabel(action: string, metadataStr: string) {
-  let label = actionTypeLabels[action] || action;
+  const label = actionTypeLabels[action] || action;
   if (metadataStr) {
     try {
       const meta = JSON.parse(metadataStr);
@@ -490,8 +490,11 @@ export default function AdminLogsPage() {
   };
 
   useEffect(() => {
-    setLoading(true);
-    fetchLogs(actionFilter, 1, pageSize);
+    const timer = setTimeout(() => {
+      setLoading(true);
+      void fetchLogs(actionFilter, 1, pageSize);
+    }, 0);
+    return () => clearTimeout(timer);
   }, [actionFilter]);
 
   const handlePageChange = (page: number) => {

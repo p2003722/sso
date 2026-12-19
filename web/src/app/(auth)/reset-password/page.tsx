@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, Suspense, type FormEvent } from 'react';
+import { useState, Suspense, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
@@ -22,11 +22,13 @@ function ResetPasswordForm() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
 
-  useEffect(() => {
+  const [prevInitialCode, setPrevInitialCode] = useState(initialCode);
+  if (initialCode !== prevInitialCode) {
+    setPrevInitialCode(initialCode);
     if (initialCode) {
       setResetCode(initialCode);
     }
-  }, [initialCode]);
+  }
 
   const formatResetCodeInput = (raw: string) =>
     raw.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24);

@@ -9,19 +9,17 @@ interface SocialLoginButtonsProps {
 }
 
 export default function SocialLoginButtons({ activeProviders }: SocialLoginButtonsProps) {
-  const [internalProviders, setInternalProviders] = useState<string[]>(activeProviders || []);
+  const [fetchedProviders, setFetchedProviders] = useState<string[]>([]);
+  const internalProviders = activeProviders ?? fetchedProviders;
 
   useEffect(() => {
-    if (!activeProviders) {
-      fetch('/api/social/providers')
-        .then((res) => res.json())
-        .then((data) => {
-          setInternalProviders(data.providers || []);
-        })
-        .catch(() => {});
-    } else {
-      setInternalProviders(activeProviders);
-    }
+    if (activeProviders) return;
+    fetch('/api/social/providers')
+      .then((res) => res.json())
+      .then((data) => {
+        setFetchedProviders(data.providers || []);
+      })
+      .catch(() => {});
   }, [activeProviders]);
 
   const handleSocialLogin = (provider: string) => {
@@ -43,7 +41,7 @@ export default function SocialLoginButtons({ activeProviders }: SocialLoginButto
       redirect = searchParams.get('redirect') || searchParams.get('return_to') || '';
     }
     const query = redirect ? `?redirect=${encodeURIComponent(redirect)}` : '';
-    window.location.href = `/api/social/${targetProvider}/authorize${query}`;
+    window.location.assign(`/api/social/${targetProvider}/authorize${query}`);
   };
 
   const filteredProviders = filterActiveSocialProviders(internalProviders);
