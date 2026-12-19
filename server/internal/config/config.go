@@ -49,8 +49,12 @@ type Config struct {
 	RateLimitGeneral int
 
 	// TrustedProxies 是可信反向代理 CIDR 白名单；仅来自这些地址的请求
-	// 才采信 X-Real-IP / X-Forwarded-For 头（IP 限流与审计定位共用）。
+	// 才采信专用真实 IP 头 / X-Forwarded-For / X-Real-IP（IP 限流与审计定位共用）。
 	TrustedProxies []string
+	// TrustedIPHeaders 是可信专用真实客户端 IP 请求头（按优先级排列），仅在直连对端命中 TrustedProxies 时读取。
+	TrustedIPHeaders []string
+	// TrustedProxyHops 是在剥离 TrustedProxies 后，再从 X-Forwarded-For 右侧额外跳过的动态边缘代理跳数。
+	TrustedProxyHops int
 
 	// OAuth Providers
 	GitHub    OAuthProviderConfig
@@ -225,6 +229,22 @@ func Load() (*Config, error) {
 		}
 	}
 
+	// 解析可信专用真实客户端 IP 请求头（按优先级排列）
+	var trustedIPHeaders []string
+	if th := getEnv("TRUSTED_IP_HEADERS", ""); th != "" {
+		for _, h := range strings.Split(th, ",") {
+			if h = strings.TrimSpace(h); h != "" {
+				trustedIPHeaders = append(trustedIPHeaders, h)
+			}
+		}
+	}
+
+	// 解析动态边缘代理跳数（负数归零）
+	trustedProxyHops := getEnvInt("TRUSTED_PROXY_HOPS", 0)
+	if trustedProxyHops < 0 {
+		trustedProxyHops = 0
+	}
+
 	cfg := &Config{
 		ServerPort:    serverPort,
 		FrontendURL:   getEnv("FRONTEND_URL", "http://localhost:5173"),
@@ -248,7 +268,9 @@ func Load() (*Config, error) {
 		RateLimitCode:    rateLimitCode,
 		RateLimitGeneral: rateLimitGeneral,
 
-		TrustedProxies: trustedProxies,
+		TrustedProxies:   trustedProxies,
+		TrustedIPHeaders: trustedIPHeaders,
+		TrustedProxyHops: trustedProxyHops,
 
 		SignKey: signKey,
 

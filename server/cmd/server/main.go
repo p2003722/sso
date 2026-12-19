@@ -114,11 +114,19 @@ func main() {
 	// Initialize auth middleware
 	authMW := middleware.NewAuthMiddleware(authService, tokenService, db)
 
-	// 设置可信代理白名单：仅白名单内直连对端才允许采信 X-Real-IP / X-Forwarded-For，
+	// 设置可信代理白名单、专用源 IP 头及动态边缘代理跳数：仅白名单内直连对端才允许采信转发头，
 	// 防止伪造头绕过 IP 限流与审计定位。
 	middleware.SetTrustedProxies(cfg.TrustedProxies)
+	middleware.SetTrustedIPHeaders(cfg.TrustedIPHeaders)
+	middleware.SetTrustedProxyHops(cfg.TrustedProxyHops)
 	if len(cfg.TrustedProxies) > 0 {
 		log.Printf("已启用可信代理白名单（%d 条 CIDR）: %s", len(cfg.TrustedProxies), strings.Join(cfg.TrustedProxies, ", "))
+		if len(cfg.TrustedIPHeaders) > 0 {
+			log.Printf("已启用可信真实 IP 请求头（按优先级）: %s", strings.Join(cfg.TrustedIPHeaders, ", "))
+		}
+		if cfg.TrustedProxyHops > 0 {
+			log.Printf("已启用动态边缘代理跳数剥离: %d 跳", cfg.TrustedProxyHops)
+		}
 	} else {
 		log.Println("未配置 TRUSTED_PROXIES，客户端源 IP 将一律采用直连 TCP RemoteAddr")
 	}
