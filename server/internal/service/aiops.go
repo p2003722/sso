@@ -387,15 +387,18 @@ func (r *OpsReport) RenderMarkdown() string {
 
 // ---------- 用户与日志查询工具（供 AI 助手工具集复用） ----------
 
-// QueryUsers 按关键字（用户名/邮箱）模糊搜索用户，返回脱敏后的摘要。
+// QueryUsers 按关键字（UUID/用户名/邮箱/手机号/昵称）模糊搜索用户，返回脱敏后的摘要。
 func (s *AIOpsService) QueryUsers(keyword string, limit int) []map[string]interface{} {
 	if limit <= 0 || limit > 50 {
 		limit = 20
 	}
 	q := s.db.Model(&database.User{})
 	if kw := strings.TrimSpace(keyword); kw != "" {
-		like := "%" + kw + "%"
-		q = q.Where("username LIKE ? OR email LIKE ? OR display_name LIKE ?", like, like, like)
+		like := "%" + strings.ToLower(kw) + "%"
+		q = q.Where(
+			"LOWER(id) LIKE ? OR LOWER(username) LIKE ? OR LOWER(email) LIKE ? OR LOWER(phone) LIKE ? OR LOWER(display_name) LIKE ?",
+			like, like, like, like, like,
+		)
 	}
 	var users []database.User
 	q.Order("created_at desc").Limit(limit).Find(&users)

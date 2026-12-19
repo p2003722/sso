@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"sso-server/internal/database"
@@ -154,9 +155,12 @@ func (s *UserService) ListUsers(search string, page, pageSize int) ([]database.U
 	var total int64
 
 	query := s.db.Model(&database.User{})
-	if search != "" {
-		like := "%" + search + "%"
-		query = query.Where("email LIKE ? OR username LIKE ? OR display_name LIKE ?", like, like, like)
+	if kw := strings.TrimSpace(search); kw != "" {
+		like := "%" + strings.ToLower(kw) + "%"
+		query = query.Where(
+			"LOWER(id) LIKE ? OR LOWER(email) LIKE ? OR LOWER(phone) LIKE ? OR LOWER(username) LIKE ? OR LOWER(display_name) LIKE ?",
+			like, like, like, like, like,
+		)
 	}
 
 	if err := query.Count(&total).Error; err != nil {
