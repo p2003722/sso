@@ -1,0 +1,57 @@
+# Go
+server/server
+server/server_bin
+server/server.exe
+server/*.exe
+server/data/
+server/.env
+server/sso_server
+backup_db/
+
+# Node
+web/node_modules/
+web/.next/
+web/.next_chunks_bak/
+web/out/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# WorkBuddy agent workspace (local working memory, not a project artifact)
+.workbuddy/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Local temporary build binaries
+server/migrate_avatars_linux
+server/sso_server_linux
+server/sso_server_test
+
+# SDK
+sdk/miniapp/node_modules/
+sdk/miniapp/dist/
+sdk/miniapp/package-lock.json
+
+# 单元测试副产物：identicon 使用相对路径 ./data/uploads 落盘，
+# 在包目录下执行 go test 时会在该包内生成 data/ 目录
+server/internal/*/data/
+server/internal/handler/*.db
+
+# 严禁提交含明文凭据的临时脚本（历史上 server/scratch/*.exp 曾硬编码服务器密码）
+*.exp
+server/scratch/*.local.*
+
+# 本地运维调试脚本与编辑器运行配置（不纳入公开仓库）
+scratch/
+server/scratch/
+.claude/

@@ -1,0 +1,46 @@
+# SSO 统一身份认证系统 — 单机部署编排
+#
+# 使用：
+#   1. 复制 server/.env.example 为 server/.env 并按需修改（生产环境
+#      APP_ENV=production 时 SSO_SIGN_KEY / ENCRYPTION_KEY 必填）
+#   2. docker compose up -d --build
+#   3. 前端 http://localhost:3000，后端 http://localhost:8080
+#
+# 注意：生产环境请在前面加一层 TLS 终止反代（Nginx/Caddy），并给后端
+# 配置 TRUSTED_PROXIES 指向该反代，否则客户端 IP 一律取 TCP RemoteAddr。
+
+services:
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    container_name: sso-server
+    env_file:
+      - server/.env
+    environment:
+      # 覆盖 .env 中与容器路径冲突的项
+      DATABASE_PATH: /app/data/sso.db
+      RSA_PRIVATE_KEY_PATH: /app/data/jwt_rsa.pem
+      SERVER_PORT: "8080"
+    volumes:
+      - sso-data:/app/data
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    container_name: sso-web
+    environment:
+      # next.config.ts rewrites 的后端源：容器网络内直连 server
+      SSO_BACKEND_ORIGIN: http://server:8080
+    depends_on:
+      - server
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+
+volumes:
+  sso-data:

@@ -1,0 +1,2159 @@
+'use client';
+
+import { useState, useEffect } from 'react';
+import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
+import { InfoModule, LinksModule } from '@/components/layout/modules';
+import Toast from '@/components/ui/Toast';
+import { useRouter } from 'next/navigation';
+import Card from '@/components/ui/Card';
+import Button from '@/components/ui/Button';
+import Input from '@/components/ui/Input';
+import Modal from '@/components/ui/Modal';
+import Badge, { type BadgeVariant } from '@/components/ui/Badge';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import Spinner from '@/components/ui/Spinner';
+import Select from '@/components/ui/Select';
+import Switch from '@/components/ui/Switch';
+import SegmentedControl from '@/components/ui/SegmentedControl';
+import { Icon } from '@iconify/react';
+import { GoogleMark, MicrosoftMark, XMark } from '@/components/icons/BrandMarks';
+
+interface SocialConfig {
+  provider: string;
+  client_id: string;
+  client_secret: string;
+  redirect_url: string;
+  team_id?: string;
+  key_id?: string;
+  private_key_pem?: string;
+  private_key_path?: string;
+  is_active: boolean;
+  updated_at: string;
+}
+
+export interface DomainVerification {
+  filename: string;
+  content: string;
+}
+
+/** 飞书品牌图标：Iconify simple-icons 未收录 feishu，使用文件内局部内联 SVG（简化飞鸟剪影，随 currentColor 着 var(--brand-feishu)） */
+const providerMetadata: Record<string, { name: string; icon: React.ReactNode; color: string }> = {
+  github: { name: 'GitHub', icon: <Icon icon="simple-icons:github" width={18} style={{ color: 'var(--brand-github)' }} />, color: 'var(--brand-github)' },
+  google: { name: 'Google', icon: <GoogleMark size={18} />, color: 'var(--brand-google)' },
+  apple: { name: 'Apple', icon: <Icon icon="simple-icons:apple" width={18} style={{ color: 'var(--brand-apple)' }} />, color: 'var(--brand-apple)' },
+  wechat: { name: '微信 (电脑端扫码)', icon: <Icon icon="simple-icons:wechat" width={18} style={{ color: 'var(--brand-wechat)' }} />, color: 'var(--brand-wechat)' },
+  wechat_mp: { name: '微信 (服务号)', icon: <Icon icon="simple-icons:wechat" width={18} style={{ color: 'var(--brand-wechat)' }} />, color: 'var(--brand-wechat)' },
+  qq: { name: 'QQ', icon: <Icon icon="simple-icons:tencentqq" width={18} style={{ color: 'var(--brand-qq)' }} />, color: 'var(--brand-qq)' },
+  weibo: { name: '微博', icon: <Icon icon="simple-icons:sinaweibo" width={18} style={{ color: 'var(--brand-weibo)' }} />, color: 'var(--brand-weibo)' },
+  gitee: { name: 'Gitee', icon: <Icon icon="simple-icons:gitee" width={18} style={{ color: 'var(--brand-gitee)' }} />, color: 'var(--brand-gitee)' },
+  gitcode: { name: 'GitCode', icon: <Icon icon="simple-icons:gitcode" width={18} style={{ color: 'var(--brand-gitcode)' }} />, color: 'var(--brand-gitcode)' },
+  gitlab: { name: 'GitLab', icon: <Icon icon="simple-icons:gitlab" width={18} style={{ color: 'var(--brand-gitlab)' }} />, color: 'var(--brand-gitlab)' },
+  discord: { name: 'Discord', icon: <Icon icon="simple-icons:discord" width={18} style={{ color: 'var(--brand-discord)' }} />, color: 'var(--brand-discord)' },
+  feishu: { name: '飞书', icon: <img src="/favicons/feishu.ico" alt="飞书" className="h-[18px] w-[18px] object-contain" />, color: 'var(--brand-feishu)' },
+  microsoft: { name: '微软', icon: <MicrosoftMark size={18} />, color: 'var(--brand-microsoft)' },
+  facebook: { name: 'Facebook', icon: <Icon icon="simple-icons:facebook" width={18} style={{ color: 'var(--brand-facebook)' }} />, color: 'var(--brand-facebook)' },
+  twitter: { name: 'Twitter X', icon: <span className="inline-flex text-[var(--brand-x)]"><XMark size={18} /></span>, color: 'var(--brand-x)' },
+};
+
+const HELP_OL_CLASS = 'm-0 list-decimal space-y-1 pl-5 text-[13px] leading-relaxed text-[var(--ink-2)]';
+
+/**
+ * 策略选择卡片组件
+ */
+function PolicyChoiceCard({
+  isSelected,
+  onClick,
+  icon,
+  title,
+  badgeText,
+  badgeVariant = 'success',
+  description,
+  layout = 'vertical',
+}: {
+  isSelected: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  title: string;
+  badgeText?: string;
+  badgeVariant?: BadgeVariant;
+  description?: string;
+  layout?: 'horizontal' | 'vertical';
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex w-full cursor-pointer select-none gap-3 rounded-[var(--rad-sm)] border p-3.5 text-left transition-colors ${
+        layout === 'horizontal' ? 'items-center' : 'items-start'
+      } ${
+        isSelected
+          ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+          : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
+      }`}
+    >
+      <div
+        className={`flex shrink-0 items-center justify-center rounded-[var(--rad-xs)] transition-colors ${
+          layout === 'horizontal' ? 'h-8 w-8 text-[16px]' : 'h-9 w-9 text-[18px]'
+        } ${
+          isSelected
+            ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+            : 'bg-[var(--bg-sunken)] text-[var(--ink-3)]'
+        }`}
+      >
+        {icon}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-semibold text-[var(--ink-1)]">
+          <span>{title}</span>
+          {badgeText && (
+            <Badge variant={isSelected ? badgeVariant : 'default'} dot={false}>
+              {badgeText}
+            </Badge>
+          )}
+        </div>
+        {description && (
+          <p className="mt-1 text-[12px] leading-snug text-[var(--ink-3)]">{description}</p>
+        )}
+      </div>
+    </button>
+  );
+}
+
+/**
+ * 域名核验列表项组件
+ */
+function VerificationListItem({
+  item,
+  onTest,
+  onEdit,
+  onDelete,
+}: {
+  item: DomainVerification;
+  onTest: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-[var(--bg-hover)]">
+      <div className="flex min-w-0 items-center gap-3">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--rad-xs)] bg-[var(--accent-soft)] text-[var(--accent)]">
+          <Icon icon="lucide:file-text" width={18} height={18} />
+        </div>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2 text-[14px] font-semibold text-[var(--ink-1)]">
+            <span className="font-mono">/{item.filename}</span>
+            <Badge variant="success">已生效</Badge>
+          </div>
+          <div className="mt-0.5 max-w-[420px] truncate text-[12px] text-[var(--ink-3)]" title={item.content}>
+            内容: <code className="font-mono text-[var(--ink-1)]">{item.content}</code>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          icon={<Icon icon="lucide:external-link" width={13} height={13} />}
+          onClick={onTest}
+          title="在新标签页测试访问"
+        >
+          测试访问
+        </Button>
+        <Button type="button" variant="secondary" size="sm" onClick={onEdit}>
+          编辑
+        </Button>
+        <Button type="button" variant="danger-outline" size="sm" onClick={onDelete}>
+          删除
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+const getHelpContent = (provider: string) => {
+  switch (provider) {
+    case 'github':
+      return (
+        <ol className={HELP_OL_CLASS}>
+          <li>登录 GitHub，进入 <b>Settings &gt; Developer settings &gt; OAuth Apps</b>，点击 <b>Register a new application</b>；</li>
+          <li><b>Homepage URL</b> 填写主页域名（如 <code className="font-mono">https://sso.example.com</code>）；</li>
+          <li><b>Authorization callback URL</b> 填写下方输入框中的回调地址；</li>
+          <li>创建成功后，复制 <b>Client ID</b> 并生成 <b>Client Secret</b>。</li>
+        </ol>
+      );
+    case 'google':
+      return (
+        <ol className={HELP_OL_CLASS}>
+          <li>登录 <b>Google Cloud Console</b>，创建并进入项目；</li>
+          <li>在 <b>API &amp; 服务 &gt; 凭据</b> 中点击 <b>创建凭据 &gt; OAuth 客户端 ID</b>；</li>
+          <li>应用类型选择 <b>Web 应用</b>，在 <b>已授权的重定向 URI</b> 中填入下方的回调地址；</li>
+          <li>保存获取 <b>Client ID</b> 和 <b>Client Secret</b>。</li>
+        </ol>
+      );
+    case 'wechat':
+      return (
+        <ol className={HELP_OL_CLASS}>
+          <li>登录 <b>微信开放平台 (open.weixin.qq.com)</b> 创建<b>网站应用</b>并通过审核；</li>
+          <li>在“授权回调域”中填写您的域名（如 <code className="font-mono">sso.example.com</code>，注意微信<b>只填写域名且不支持端口号</b>）；</li>
+          <li>获取 <b>AppID (Client ID)</b> 和 <b>AppSecret (Client Secret)</b> 并填入。</li>
+          <li>在下方的 <b>Redirect URL (回调地址)</b> 中填写 <code className="font-mono">https://您的域名/api/social/wechat/callback</code>。</li>
+        </ol>
+      );
+    case 'wechat_mp':
+      return (
+        <ol className={HELP_OL_CLASS}>
+          <li>登录 <b>微信公众平台 (mp.weixin.qq.com)</b>，进入服务号后台；</li>
+          <li>在 <b>设置与开发 &gt; 公众号设置 &gt; 功能设置</b> 中，设置 <b>网页授权域名</b> 为您的域名（如 <code className="font-mono">sso.example.com</code>，公众号只填域名，不支持端口号）；</li>
+          <li>在 <b>设置与开发 &gt; 基本配置</b> 中获取 <b>AppID (Client ID)</b> 和 <b>AppSecret (Client Secret)</b>；</li>
+          <li>确保将该服务号与同一个微信开放平台账号绑定，以通过 <code className="font-mono">unionid</code> 实现账号打通。</li>
+          <li>在下方的 <b>Redirect URL (回调地址)</b> 中填写 <code className="font-mono">https://您的域名/api/social/wechat_mp/callback</code>。</li>
+        </ol>
+      );
+    case 'qq':
+      return (
+        <ol className={HELP_OL_CLASS}>
+          <li>登录 <b>QQ 互联管理中心 (connect.qq.com)</b> 创建<b>网站应用</b>并通过审核；</li>
+          <li>在“回调地址”中填入下方输入框中的回调地址；</li>
+          <li>获取对应的 <b>APP ID (Client ID)</b> 和 <b>APP KEY (Client Secret)</b>。</li>
+        </ol>
+      );
+    case 'weibo':
+      return (
+        <ol className={HELP_OL_CLASS}>
+          <li>登录 <b>微博开放平台 (open.weibo.com)</b> 创建<b>网页应用</b>；</li>
+          <li>进入“应用信息 &gt; 高级信息”，设置“授权回调页”为下方输入框中的回调地址；</li>
+          <li>在“基本信息”中获取 <b>App Key (Client ID)</b> 和 <b>App Secret (Client Secret)</b>。</li>
+        </ol>
+      );
+    case 'gitee':
+      return (
+        <ol className={HELP_OL_CLASS}>
+          <li>登录 Gitee，进入 <b>设置 &gt; 第三方应用</b> 点击 <b>创建应用</b>；</li>
+          <li><b>应用主页</b>填写您的主页，<b>应用回调地址</b>填写下方输入框中的回调地址；</li>
+          <li>勾选 <code className="font-mono">user_info</code> 权限，保存后获取 <b>Client ID</b> 和 <b>Client Secret</b>。</li>
+        </ol>
+      );
+    case 'gitcode':
+      return (
+        <ol className={HELP_OL_CLASS}>
+          <li>登录 GitCode，进入 <b>设置 &gt; 第三方应用</b>，新建 OAuth 应用并填写回调地址；</li>
+          <li>保存生成 <b>Client ID</b> 和 <b>Client Secret</b>。</li>
+        </ol>
+      );
+    case 'gitlab':
+      return (
+        <ol className={HELP_OL_CLASS}>
+          <li>登录 GitLab，进入 <b>User Settings &gt; Applications</b>，点击 <b>Add new application</b>；</li>
+          <li><b>Redirect URI</b> 填写下方输入框中的回调地址；</li>
+          <li>在 Scopes 中勾选 <code className="font-mono">read_user</code>；</li>
+          <li>保存后获取 <b>Application ID (Client ID)</b> 和 <b>Secret (Client Secret)</b>。</li>
+        </ol>
+      );
+    case 'discord':
+      return (
+        <ol className={HELP_OL_CLASS}>
+          <li>登录 <b>Discord Developer Portal</b>，点击 <b>New Application</b> 创建应用；</li>
+          <li>进入 <b>OAuth2 &gt; General</b>，点击 <b>Add Redirect</b> 填写下方输入框中的回调地址；</li>
+          <li>保存并在页面上方获取 <b>Client ID</b> 和 <b>Client Secret</b>。</li>
+        </ol>
+      );
+    case 'feishu':
+      return (
+        <ol className={HELP_OL_CLASS}>
+          <li>登录 <b>飞书开放平台 (open.feishu.cn)</b>，创建企业自建应用并通过审核；</li>
+          <li>在“安全设置”中设置“重定向 URL”为下方输入框中的回调地址；</li>
+          <li>在“凭证与基础信息”中获取 <b>App ID (Client ID)</b> 和 <b>App Secret (Client Secret)</b>；</li>
+          <li>在“权限管理”中申请 <code className="font-mono">获取用户基本信息</code> 权限并发布应用版本。</li>
+        </ol>
+      );
+    case 'microsoft':
+      return (
+        <ol className={HELP_OL_CLASS}>
+          <li>登录 <b>Microsoft Azure Portal &gt; Microsoft Entra ID &gt; 应用注册</b>，点击 <b>新注册</b>；</li>
+          <li>受支持的账户类型选择“任何组织目录中的账户和个人 Microsoft 账户”；</li>
+          <li>重定向 URI 选择 <b>Web</b>，填入下方输入框中的回调地址；</li>
+          <li>注册成功后，复制 <b>应用程序 (客户端) ID (Client ID)</b>，并前往“证书和密码”生成 <b>客户端密码 (Client Secret)</b>。</li>
+        </ol>
+      );
+    case 'facebook':
+      return (
+        <ol className={HELP_OL_CLASS}>
+          <li>登录 <b>Facebook for Developers</b>，创建一个类型为“消费者”或“其他”的应用；</li>
+          <li>添加 <b>Facebook 登录</b> 产品，并在“客户端 OAuth 设置”中添加下方输入框中的回调地址；</li>
+          <li>在“设置 &gt; 基本”中获取 <b>应用编号 (Client ID)</b> 和 <b>应用密钥 (Client Secret)</b>。</li>
+        </ol>
+      );
+    case 'twitter':
+      return (
+        <ol className={HELP_OL_CLASS}>
+          <li>登录 <b>Twitter Developer Portal &gt; Projects &amp; Apps</b>，进入或创建应用；</li>
+          <li>在 <b>User authentication settings</b> 中，选择 OAuth 2.0 并开启 App Type 为 <b>Confidential Client</b>；</li>
+          <li>在 App Info 的 <b>Callback URI / Redirect URL</b> 中填入下方输入框中的回调地址；</li>
+          <li>保存获取 <b>Client ID</b> 和 <b>Client Secret</b>。</li>
+        </ol>
+      );
+    case 'apple':
+      return (
+        <ol className={HELP_OL_CLASS}>
+          <li>登录 Apple Developer，在 Identifiers 中启用 App ID 的 <b>Sign in with Apple</b> 权限；</li>
+          <li>创建 Services ID，关联 App ID，并配置授权域名和下方输入框中的回调地址；</li>
+          <li>在 Keys 中创建私钥（获取 Key ID），下载 <code className="font-mono">.p8</code> 格式的私钥文件；</li>
+          <li>将私钥内容用文本工具打开，并完整复制粘贴到下方的私钥输入框中。</li>
+        </ol>
+      );
+    default:
+      return <p className="m-0 text-[13px] text-[var(--ink-2)]">请参考第三方开发者中心获取 Client ID 和 Client Secret，并配置对应的回调地址。</p>;
+  }
+};
+
+type SettingTab = 'oauth' | 'ip2region' | 'security' | 'smtp' | 'sms' | 'miniapp' | 'verifications';
+
+export default function AdminSettingsPage() {
+  const router = useRouter();
+  const [activeTab, setActiveTab] = useState<SettingTab>('oauth');
+  const [configs, setConfigs] = useState<SocialConfig[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
+  const [wechatTab, setWechatTab] = useState<'wechat' | 'wechat_mp'>('wechat');
+  const [editModal, setEditModal] = useState<{
+    open: boolean;
+    config: SocialConfig | null;
+    wechatMpConfig: SocialConfig | null;
+  }>({
+    open: false,
+    config: null,
+    wechatMpConfig: null,
+  });
+
+  // Domain Verifications state
+  const [verifications, setVerifications] = useState<DomainVerification[]>([]);
+  const [loadingVerifications, setLoadingVerifications] = useState(false);
+  const [showVerifyModal, setShowVerifyModal] = useState(false);
+  const [verifyForm, setVerifyForm] = useState({ filename: '', content: '' });
+  const [savingVerify, setSavingVerify] = useState(false);
+  const [pendingDeleteVerifyFile, setPendingDeleteVerifyFile] = useState<string | null>(null);
+  const [deletingVerifyFile, setDeletingVerifyFile] = useState(false);
+
+  // Mobile App Links state
+  const [appLinks, setAppLinks] = useState({
+    assetlinks_json: '',
+    apple_app_site_association: '',
+  });
+  const [loadingAppLinks, setLoadingAppLinks] = useState(false);
+  const [savingAppLinks, setSavingAppLinks] = useState(false);
+
+  const ASSETLINKS_TEMPLATE = JSON.stringify(
+    [
+      {
+        relation: [
+          'delegate_permission/common.handle_all_urls',
+          'delegate_permission/common.get_login_creds',
+        ],
+        target: {
+          namespace: 'android_app',
+          package_name: 'com.example.yourapp',
+          sha256_cert_fingerprints: [
+            'AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99',
+          ],
+        },
+      },
+    ],
+    null,
+    2,
+  );
+
+  const AASA_TEMPLATE = JSON.stringify(
+    {
+      applinks: {
+        details: [
+          {
+            appIDs: ['TEAMID.com.example.yourapp'],
+            components: [{ '/': '/app/callback/*' }, { '/': '/oauth/*' }],
+          },
+        ],
+      },
+    },
+    null,
+    2,
+  );
+
+  const fetchAppLinks = async () => {
+    try {
+      setLoadingAppLinks(true);
+      const res = await fetch('/api/admin/app-links', { credentials: 'include' });
+      if (res.ok) {
+        const data = await res.json();
+        setAppLinks({
+          assetlinks_json: data.assetlinks_json || '',
+          apple_app_site_association: data.apple_app_site_association || '',
+        });
+      } else {
+        showToast('获取移动端应用关联配置失败', 'error');
+      }
+    } catch {
+      showToast('获取移动端应用关联配置失败', 'error');
+    } finally {
+      setLoadingAppLinks(false);
+    }
+  };
+
+  const handleSaveAppLinks = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedAssetLinks = appLinks.assetlinks_json.trim();
+    const trimmedAASA = appLinks.apple_app_site_association.trim();
+
+    if (trimmedAssetLinks) {
+      try {
+        const parsed = JSON.parse(trimmedAssetLinks);
+        if (!Array.isArray(parsed)) {
+          showToast('assetlinks.json 必须是合法的 JSON 数组', 'error');
+          return;
+        }
+      } catch {
+        showToast('assetlinks.json JSON 格式无效，请检查语法', 'error');
+        return;
+      }
+    }
+
+    if (trimmedAASA) {
+      try {
+        const parsed = JSON.parse(trimmedAASA);
+        if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') {
+          showToast('apple-app-site-association 必须是合法的 JSON 对象', 'error');
+          return;
+        }
+      } catch {
+        showToast('apple-app-site-association JSON 格式无效，请检查语法', 'error');
+        return;
+      }
+    }
+
+    try {
+      setSavingAppLinks(true);
+      const res = await fetch('/api/admin/app-links', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          assetlinks_json: trimmedAssetLinks,
+          apple_app_site_association: trimmedAASA,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setAppLinks({
+          assetlinks_json: data.assetlinks_json || '',
+          apple_app_site_association: data.apple_app_site_association || '',
+        });
+        showToast('移动端应用关联配置已保存');
+      } else {
+        showToast(data.error || '保存移动端应用关联配置失败', 'error');
+      }
+    } catch {
+      showToast('保存移动端应用关联配置失败', 'error');
+    } finally {
+      setSavingAppLinks(false);
+    }
+  };
+
+  const fetchVerifications = async () => {
+    try {
+      setLoadingVerifications(true);
+      const res = await fetch('/api/admin/domain-verifications', { credentials: 'include' });
+      if (res.ok) {
+        const data = await res.json();
+        setVerifications(data.verifications || []);
+      } else {
+        showToast('获取域名核验列表失败', 'error');
+      }
+    } catch {
+      showToast('获取域名核验列表失败', 'error');
+    } finally {
+      setLoadingVerifications(false);
+    }
+  };
+
+  const handleSaveVerification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!verifyForm.filename || !verifyForm.content) {
+      showToast('文件名和核验内容不能为空', 'error');
+      return;
+    }
+    try {
+      setSavingVerify(true);
+      const res = await fetch('/api/admin/domain-verifications', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(verifyForm),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showToast('域名核验文件配置成功！', 'success');
+        setShowVerifyModal(false);
+        setVerifyForm({ filename: '', content: '' });
+        fetchVerifications();
+      } else {
+        showToast(data.error || '保存核验文件失败', 'error');
+      }
+    } catch {
+      showToast('保存核验文件失败', 'error');
+    } finally {
+      setSavingVerify(false);
+    }
+  };
+
+  const handleDeleteVerification = (filename: string) => {
+    setPendingDeleteVerifyFile(filename);
+  };
+
+  const confirmDeleteVerification = async () => {
+    if (!pendingDeleteVerifyFile) return;
+    setDeletingVerifyFile(true);
+    try {
+      const res = await fetch(`/api/admin/domain-verifications/${encodeURIComponent(pendingDeleteVerifyFile)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
+      if (res.ok) {
+        showToast('删除核验文件成功', 'success');
+        setPendingDeleteVerifyFile(null);
+        fetchVerifications();
+      } else {
+        const data = await res.json();
+        showToast(data.error || '删除失败', 'error');
+      }
+    } catch {
+      showToast('删除核验文件失败', 'error');
+    } finally {
+      setDeletingVerifyFile(false);
+    }
+  };
+
+  // System Settings state
+  const [systemSettings, setSystemSettings] = useState<Record<string, string>>({ session_expiry: '168h' });
+  // 全局小程序 AppSecret 的输入框内容：后端只回传掩码，因此输入值必须由前端独立持有，
+  // 提交时留空即表示「不修改」，避免把掩码写回数据库。
+  const [miniappSecretInput, setMiniappSecretInput] = useState('');
+  const [loadingSettings, setLoadingSettings] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [customExpiry, setCustomExpiry] = useState('');
+  const [expiryOption, setExpiryOption] = useState('168h'); // '12h', '24h', '72h', '168h', '720h', 'custom'
+
+  const fetchSystemSettings = async () => {
+    try {
+      setLoadingSettings(true);
+      const res = await fetch('/api/admin/system-settings', { credentials: 'include' });
+      if (res.ok) {
+        const data = await res.json();
+        setSystemSettings(data);
+        const expiry = data.session_expiry || '168h';
+        if (['12h', '24h', '72h', '168h', '720h'].includes(expiry)) {
+          setExpiryOption(expiry);
+        } else {
+          setExpiryOption('custom');
+          setCustomExpiry(expiry);
+        }
+      } else {
+        showToast('获取系统设置失败', 'error');
+      }
+    } catch (err) {
+      showToast('获取系统设置失败', 'error');
+    } finally {
+      setLoadingSettings(false);
+    }
+  };
+
+  const handleSaveSystemSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const expiry = expiryOption === 'custom' ? customExpiry : expiryOption;
+    if (!expiry) {
+      showToast('有效时长不能为空', 'error');
+      return;
+    }
+
+    try {
+      setSavingSettings(true);
+      const res = await fetch('/api/admin/system-settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...systemSettings,
+          session_expiry: expiry,
+          // 掩码值不回传：只有用户实际输入了内容才提交 AppSecret
+          ...(activeTab === 'miniapp'
+            ? { wechat_miniapp_app_secret: miniappSecretInput.trim() }
+            : {}),
+        }),
+        credentials: 'include',
+      });
+
+      if (res.ok) {
+        let msg = '系统设置保存成功';
+        if (activeTab === 'security') msg = '会话与安全设置保存成功';
+        else if (activeTab === 'smtp') msg = '邮件服务设置保存成功';
+        else if (activeTab === 'sms') msg = '短信服务设置保存成功';
+        else if (activeTab === 'miniapp') msg = '微信小程序设置保存成功';
+        showToast(msg);
+        const data = await res.json();
+        setSystemSettings(data);
+        setMiniappSecretInput('');
+      } else {
+        const data = await res.json();
+        showToast(data.error || '保存系统设置失败', 'error');
+      }
+    } catch (err) {
+      showToast('保存系统设置失败', 'error');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  // File Upload states
+  const [fileV4, setFileV4] = useState<File | null>(null);
+  const [fileV6, setFileV6] = useState<File | null>(null);
+  const [uploadingV4, setUploadingV4] = useState(false);
+  const [uploadingV6, setUploadingV6] = useState(false);
+
+  // IP Database Status states
+  interface IPDBInfo {
+    exists: boolean;
+    size: string;
+    updated_at: string;
+  }
+
+  interface IPDBStatus {
+    v4: IPDBInfo;
+    v6: IPDBInfo;
+  }
+
+  const [dbStatus, setDbStatus] = useState<IPDBStatus | null>(null);
+  const [loadingDBStatus, setLoadingDBStatus] = useState(false);
+
+  const fetchDBStatus = async () => {
+    try {
+      setLoadingDBStatus(true);
+      const res = await fetch('/api/admin/ip2region/status', { credentials: 'include' });
+      if (res.ok) {
+        const data = await res.json();
+        setDbStatus(data);
+      } else {
+        showToast('获取 IP 数据库状态失败', 'error');
+      }
+    } catch (err) {
+      showToast('获取 IP 数据库状态失败', 'error');
+    } finally {
+      setLoadingDBStatus(false);
+    }
+  };
+
+  // Toast
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+
+  const showToast = (message: string, type: 'success' | 'error' = 'success') => {
+    setToast({ message, type });
+  };
+
+  
+  const fetchConfigs = async () => {
+    try {
+      setLoading(true);
+      const res = await fetch('/api/admin/social-configs', { credentials: 'include' });
+      if (res.ok) {
+        const data = await res.json();
+        setConfigs(data || []);
+      } else if (res.status === 401 || res.status === 403) {
+        router.replace('/login');
+      } else {
+        showToast('获取三方登录配置失败', 'error');
+      }
+    } catch (err) {
+      showToast('获取三方登录配置失败', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchConfigs();
+    fetchSystemSettings();
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'ip2region') {
+      fetchDBStatus();
+    }
+  }, [activeTab]);
+
+  const handleEditClick = (config: SocialConfig) => {
+    setShowHelp(false);
+    setEditModal({
+      open: true,
+      config: { ...config },
+      wechatMpConfig: null,
+    });
+  };
+
+  const handleWechatEditClick = (wechatCfg: SocialConfig, wechatMpCfg: SocialConfig) => {
+    setShowHelp(false);
+    setWechatTab('wechat');
+    setEditModal({
+      open: true,
+      config: { ...wechatCfg },
+      wechatMpConfig: { ...wechatMpCfg },
+    });
+  };
+
+  const handleSaveConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editModal.config) return;
+
+    try {
+      setSaving(true);
+      if (editModal.wechatMpConfig !== null) {
+        // Save both configs
+        const [res1, res2] = await Promise.all([
+          fetch(`/api/admin/social-configs/wechat`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(editModal.config),
+            credentials: 'include',
+          }),
+          fetch(`/api/admin/social-configs/wechat_mp`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(editModal.wechatMpConfig),
+            credentials: 'include',
+          }),
+        ]);
+
+        if (res1.ok && res2.ok) {
+          showToast('成功更新微信配置');
+          setEditModal({ open: false, config: null, wechatMpConfig: null });
+          fetchConfigs();
+        } else {
+          const errRes = !res1.ok ? res1 : res2;
+          const data = await errRes.json();
+          showToast(data.error || '保存微信配置失败', 'error');
+        }
+      } else {
+        // Normal save
+        const res = await fetch(`/api/admin/social-configs/${editModal.config.provider}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(editModal.config),
+          credentials: 'include',
+        });
+
+        if (res.ok) {
+          showToast(`成功更新 ${providerMetadata[editModal.config.provider]?.name || editModal.config.provider} 配置`);
+          setEditModal({ open: false, config: null, wechatMpConfig: null });
+          fetchConfigs();
+        } else {
+          const data = await res.json();
+          showToast(data.error || '保存配置失败', 'error');
+        }
+      }
+    } catch (err) {
+      showToast('保存配置失败', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUploadXDB = async (type: 'v4' | 'v6') => {
+    const file = type === 'v4' ? fileV4 : fileV6;
+    if (!file) {
+      showToast('请先选择要上传的 .xdb 文件', 'error');
+      return;
+    }
+
+    const setUploading = type === 'v4' ? setUploadingV4 : setUploadingV6;
+    const clearFile = type === 'v4' ? () => setFileV4(null) : () => setFileV6(null);
+
+    try {
+      setUploading(true);
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('type', type);
+
+      const res = await fetch('/api/admin/ip2region/upload', {
+        method: 'POST',
+        body: formData,
+        credentials: 'include',
+      });
+
+      if (res.ok) {
+        showToast(`IPv${type === 'v4' ? '4' : '6'} ip2region 数据库上传成功！`);
+        clearFile();
+        fetchDBStatus();
+      } else {
+        const data = await res.json();
+        showToast(data.error || '数据库上传失败', 'error');
+      }
+    } catch (err) {
+      showToast('数据库上传请求失败', 'error');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div className="anim-page-in flex flex-col gap-5">
+      {/* Toast Notification */}
+      {toast && (
+        <Toast
+          message={toast.message}
+          type={toast.type}
+          onClose={() => setToast(null)}
+        />
+      )}
+
+      {/* Header */}
+      <PageHeadPortal>
+        <div className="border-b border-[var(--border-hairline)] pb-4">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-[clamp(22px,2.2vw,28px)] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
+              系统策略与生态配置
+            </h1>
+            <Badge variant="success">System Governance</Badge>
+          </div>
+          <p className="mt-1 text-[14px] text-[var(--ink-2)]">
+            管理第三方 OAuth 凭证、安全防御策略、通信通道与离线 IP 地理数据库
+          </p>
+        </div>
+      </PageHeadPortal>
+
+      <ModulesPortal>
+        <InfoModule
+          title="安全建议"
+          items={[
+            { icon: 'lucide:lock-keyhole', hue: 'accent', text: <span>密码策略至少 <strong>3 类字符</strong></span> },
+            { icon: 'lucide:timer-off', hue: 'warn', text: <span>登录失败锁定防<strong>暴力破解</strong></span> },
+            { icon: 'lucide:mail-check', hue: 'accent', text: <span>SMTP/短信密钥 <strong>AES-256-GCM</strong> 加密存储</span> },
+          ]}
+        />
+        <LinksModule
+          title="相关操作"
+          links={[
+            { href: '/admin/logs', icon: 'lucide:scroll-text', hue: 'accent', label: <span>查看<strong>审计日志</strong></span> },
+            { href: '/admin/users', icon: 'lucide:users', hue: 'accent', label: <span>管理<strong>用户</strong></span> },
+          ]}
+        />
+      </ModulesPortal>
+
+      {/* Segmented Bar */}
+      <div>
+        <SegmentedControl<SettingTab>
+          options={[
+            {
+              key: 'oauth',
+              label: '三方登录生态',
+              icon: <Icon icon="lucide:share-2" width={14} height={14} />,
+            },
+            {
+              key: 'security',
+              label: '会话与安全策略',
+              icon: <Icon icon="lucide:shield" width={14} height={14} />,
+            },
+            {
+              key: 'smtp',
+              label: '邮件服务 (SMTP)',
+              icon: <Icon icon="lucide:mail" width={14} height={14} />,
+            },
+            {
+              key: 'sms',
+              label: '短信服务 (SMS)',
+              icon: <Icon icon="lucide:message-square" width={14} height={14} />,
+            },
+            {
+              key: 'miniapp',
+              label: '微信小程序',
+              icon: <Icon icon="simple-icons:wechat" width={14} height={14} />,
+            },
+            {
+              key: 'verifications',
+              label: '域名与 App 核验',
+              icon: <Icon icon="lucide:globe" width={14} height={14} />,
+            },
+            {
+              key: 'ip2region',
+              label: 'IP 数据库',
+              icon: <Icon icon="lucide:database" width={14} height={14} />,
+            },
+          ]}
+          value={activeTab}
+          onChange={(newTab) => {
+            setActiveTab(newTab);
+            if (newTab === 'security' || newTab === 'smtp' || newTab === 'sms' || newTab === 'miniapp') {
+              fetchSystemSettings();
+            } else if (newTab === 'verifications') {
+              fetchVerifications();
+              fetchAppLinks();
+            }
+          }}
+        />
+      </div>
+
+      {/* Content */}
+      {activeTab === 'oauth' && (
+        <div>
+          {loading ? (
+            <div className="flex items-center justify-center py-12">
+              <Spinner size="lg" />
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+              {(() => {
+                const wechatCfg = configs.find((c) => c.provider === 'wechat') || ({
+                  provider: 'wechat',
+                  client_id: '',
+                  client_secret: '',
+                  redirect_url: '',
+                  is_active: false,
+                  updated_at: new Date().toISOString(),
+                } as SocialConfig);
+                const wechatMpCfg = configs.find((c) => c.provider === 'wechat_mp') || ({
+                  provider: 'wechat_mp',
+                  client_id: '',
+                  client_secret: '',
+                  redirect_url: '',
+                  is_active: false,
+                  updated_at: new Date().toISOString(),
+                } as SocialConfig);
+                const otherConfigs = configs.filter((c) => c.provider !== 'wechat' && c.provider !== 'wechat_mp');
+
+                const list = [...otherConfigs];
+                const originalWechatIndex = configs.findIndex((c) => c.provider === 'wechat');
+                list.splice(originalWechatIndex >= 0 ? originalWechatIndex : 0, 0, {
+                  provider: 'wechat_combined',
+                  client_id: '',
+                  client_secret: '',
+                  redirect_url: '',
+                  is_active: wechatCfg.is_active || wechatMpCfg.is_active,
+                  updated_at: wechatCfg.updated_at > wechatMpCfg.updated_at ? wechatCfg.updated_at : wechatMpCfg.updated_at,
+                } as SocialConfig);
+
+                list.sort((a, b) => {
+                  if (a.provider === 'wechat_combined') return -1;
+                  if (b.provider === 'wechat_combined') return 1;
+                  if (a.provider === 'qq') return -1;
+                  if (b.provider === 'qq') return 1;
+                  return a.provider.localeCompare(b.provider);
+                });
+
+                return list.map((c) => {
+                  if (c.provider === 'wechat_combined') {
+                    const hasPC = wechatCfg?.client_id;
+                    const hasMP = wechatMpCfg?.client_id;
+                    let subtitle = '未配置';
+                    if (hasPC && hasMP) {
+                      subtitle = `网页扫码: ${wechatCfg.client_id.substring(0, 8)}... | 服务号: ${wechatMpCfg.client_id.substring(0, 8)}...`;
+                    } else if (hasPC) {
+                      subtitle = `网页扫码: ${wechatCfg.client_id.substring(0, 15)}...`;
+                    } else if (hasMP) {
+                      subtitle = `服务号: ${wechatMpCfg.client_id.substring(0, 15)}...`;
+                    }
+                    const isAnyActive = (wechatCfg?.is_active && hasPC) || (wechatMpCfg?.is_active && hasMP);
+
+                    return (
+                      <Card
+                        key="wechat_combined"
+                        variant="interactive"
+                        padding="sm"
+                        onClick={() => handleWechatEditClick(wechatCfg, wechatMpCfg)}
+                        className="flex items-center justify-between gap-3 p-4"
+                      >
+                        <div className="flex min-w-0 items-center gap-3.5">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--rad-sm)] bg-[var(--bg-sunken)]">
+                            <Icon icon="simple-icons:wechat" width={22} style={{ color: 'var(--brand-wechat)' }} />
+                          </div>
+                          <div className="min-w-0">
+                            <h3 className="text-[15px] font-semibold text-[var(--ink-1)]">微信</h3>
+                            <p className="tnum mt-0.5 max-w-[230px] truncate text-[12px] text-[var(--ink-3)]" title={subtitle}>
+                              {subtitle}
+                            </p>
+                          </div>
+                        </div>
+                        <Badge variant={isAnyActive ? 'success' : 'default'}>
+                          {isAnyActive ? '已启用' : '未启用'}
+                        </Badge>
+                      </Card>
+                    );
+                  }
+
+                  const meta = providerMetadata[c.provider] || {
+                    name: c.provider.toUpperCase(),
+                    icon: <Icon icon="lucide:link-2" width={20} height={20} />,
+                    color: 'var(--ink-3)',
+                  };
+                  return (
+                    <Card
+                      key={c.provider}
+                      variant="interactive"
+                      padding="sm"
+                      onClick={() => handleEditClick(c)}
+                      className="flex items-center justify-between gap-3 p-4"
+                    >
+                      <div className="flex min-w-0 items-center gap-3.5">
+                        <div
+                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--rad-sm)] bg-[var(--bg-sunken)]"
+                          style={{ color: meta.color }}
+                        >
+                          {meta.icon}
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="text-[15px] font-semibold text-[var(--ink-1)]">{meta.name}</h3>
+                          <p className="tnum mt-0.5 max-w-[210px] truncate text-[12px] text-[var(--ink-3)]">
+                            {c.client_id ? `Client ID: ${c.client_id.substring(0, 15)}...` : '未配置'}
+                          </p>
+                        </div>
+                      </div>
+                      <Badge variant={c.is_active && c.client_id ? 'success' : 'default'}>
+                        {c.is_active && c.client_id ? '已启用' : '未启用'}
+                      </Badge>
+                    </Card>
+                  );
+                });
+              })()}
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'ip2region' && (
+        <div>
+          <Card>
+            <h2 className="mb-1.5 text-[17px] font-semibold text-[var(--ink-1)]">
+              ip2region 数据库上传 (.xdb)
+            </h2>
+            <p className="mb-5 text-[13.5px] text-[var(--ink-2)]">
+              系统利用 ip2region 数据库实现审计日志中客户端 IP 地址到具体城市的离线解析。管理员可以在这里手动上传新的 xdb 数据库文件进行热更新。
+            </p>
+
+            <div className="mb-6 rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-4">
+              <h3 className="mb-3 text-[14px] font-semibold text-[var(--ink-1)]">当前数据库状态</h3>
+              {loadingDBStatus ? (
+                <div className="flex items-center gap-2 text-[13px] text-[var(--ink-3)]">
+                  <Spinner size="sm" /> 正在获取数据库状态…
+                </div>
+              ) : dbStatus ? (
+                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                  {/* IPv4 Status */}
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[13px] font-medium text-[var(--ink-1)]">IPv4 数据库:</span>
+                      <Badge variant={dbStatus.v4.exists ? 'success' : 'default'}>
+                        {dbStatus.v4.exists ? '已上传' : '未检测到'}
+                      </Badge>
+                    </div>
+                    {dbStatus.v4.exists && (
+                      <>
+                        <div className="tnum text-[12px] text-[var(--ink-3)]">
+                          文件大小: <span className="text-[var(--ink-1)]">{dbStatus.v4.size}</span>
+                        </div>
+                        <div className="tnum text-[12px] text-[var(--ink-3)]">
+                          更新时间: <span className="text-[var(--ink-1)]">{dbStatus.v4.updated_at}</span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {/* IPv6 Status */}
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[13px] font-medium text-[var(--ink-1)]">IPv6 数据库:</span>
+                      <Badge variant={dbStatus.v6.exists ? 'success' : 'default'}>
+                        {dbStatus.v6.exists ? '已上传' : '未检测到'}
+                      </Badge>
+                    </div>
+                    {dbStatus.v6.exists && (
+                      <>
+                        <div className="tnum text-[12px] text-[var(--ink-3)]">
+                          文件大小: <span className="text-[var(--ink-1)]">{dbStatus.v6.size}</span>
+                        </div>
+                        <div className="tnum text-[12px] text-[var(--ink-3)]">
+                          更新时间: <span className="text-[var(--ink-1)]">{dbStatus.v6.updated_at}</span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="text-[13px] text-[var(--ink-3)]">— 无法获取数据库状态</div>
+              )}
+            </div>
+
+            <div className="mb-6 border-t border-[var(--border-hairline)]" />
+
+            {/* IPv4 Database */}
+            <div className="mb-7">
+              <h3 className="mb-1 text-[15px] font-semibold text-[var(--ink-1)]">
+                IPv4 数据库 (base_full_v4.xdb)
+              </h3>
+              <p className="mb-3 text-[12px] text-[var(--ink-3)]">
+                用于解析客户端 IPv4 地址的归属地信息。
+              </p>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <input
+                  type="file"
+                  accept=".xdb"
+                  id="v4-upload"
+                  className="hidden"
+                  onChange={(e) => setFileV4(e.target.files?.[0] || null)}
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  icon={<Icon icon="lucide:folder-open" width={14} height={14} />}
+                  onClick={() => document.getElementById('v4-upload')?.click()}
+                >
+                  选择 v4 文件
+                </Button>
+                <span className="text-[13px] text-[var(--ink-2)]">
+                  {fileV4 ? fileV4.name : '未选择文件'}
+                </span>
+
+                {fileV4 && (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={() => handleUploadXDB('v4')}
+                    loading={uploadingV4}
+                  >
+                    上传 IPv4 DB
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {/* IPv6 Database */}
+            <div>
+              <h3 className="mb-1 text-[15px] font-semibold text-[var(--ink-1)]">
+                IPv6 数据库 (base_full_v6.xdb)
+              </h3>
+              <p className="mb-3 text-[12px] text-[var(--ink-3)]">
+                用于解析客户端 IPv6 地址的归属地信息。
+              </p>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <input
+                  type="file"
+                  accept=".xdb"
+                  id="v6-upload"
+                  className="hidden"
+                  onChange={(e) => setFileV6(e.target.files?.[0] || null)}
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  icon={<Icon icon="lucide:folder-open" width={14} height={14} />}
+                  onClick={() => document.getElementById('v6-upload')?.click()}
+                >
+                  选择 v6 文件
+                </Button>
+                <span className="text-[13px] text-[var(--ink-2)]">
+                  {fileV6 ? fileV6.name : '未选择文件'}
+                </span>
+
+                {fileV6 && (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={() => handleUploadXDB('v6')}
+                    loading={uploadingV6}
+                  >
+                    上传 IPv6 DB
+                  </Button>
+                )}
+              </div>
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {activeTab === 'verifications' && (
+        <div className="flex flex-col gap-5">
+          <Card>
+            <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-[17px] font-semibold text-[var(--ink-1)]">
+                  域名业务核验文件 (TXT Verification)
+                </h2>
+                <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--ink-3)]">
+                  配置微信小程序、微信公众号、开放平台或第三方平台要求的 <code className="font-mono">.txt</code> 域名所有权核验文件。
+                  配置后，请求 <code className="font-mono">GET /{`{filename}`}.txt</code> 将直接返回对应的校验字符串，无需手动上传文件至服务器。
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                icon={<Icon icon="lucide:plus" width={14} height={14} />}
+                onClick={() => {
+                  setVerifyForm({ filename: '', content: '' });
+                  setShowVerifyModal(true);
+                }}
+              >
+                新增核验文件
+              </Button>
+            </div>
+
+            {loadingVerifications ? (
+              <div className="flex items-center justify-center py-10">
+                <Spinner size="md" />
+              </div>
+            ) : verifications.length === 0 ? (
+              <div className="rounded-[var(--rad-sm)] border border-dashed border-[var(--border-hairline)] bg-[var(--bg-sunken)] px-4 py-10 text-center">
+                <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-3)]">
+                  <Icon icon="lucide:file-text" width={22} height={22} />
+                </div>
+                <div className="text-[14px] font-medium text-[var(--ink-1)]">
+                  — 暂未配置任何域名核验文件
+                </div>
+                <p className="mt-1 mb-4 text-[12.5px] text-[var(--ink-3)]">
+                  如果微信或第三方平台提示需要放置校验 txt 文件，请点击下方按钮快速配置。
+                </p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setVerifyForm({ filename: '', content: '' });
+                    setShowVerifyModal(true);
+                  }}
+                >
+                  添加第一个核验文件
+                </Button>
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--border-hairline)] overflow-hidden rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                {verifications.map((item) => (
+                  <VerificationListItem
+                    key={item.filename}
+                    item={item}
+                    onTest={() => window.open(`/${item.filename}`, '_blank')}
+                    onEdit={() => {
+                      setVerifyForm({ filename: item.filename, content: item.content });
+                      setShowVerifyModal(true);
+                    }}
+                    onDelete={() => handleDeleteVerification(item.filename)}
+                  />
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <Card>
+            <div className="mb-4">
+              <h2 className="text-[17px] font-semibold text-[var(--ink-1)]">
+                移动端应用关联配置 (App Links / Universal Links)
+              </h2>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--ink-3)]">
+                托管 Android <code className="font-mono">/.well-known/assetlinks.json</code> 与 iOS{' '}
+                <code className="font-mono">/.well-known/apple-app-site-association</code>，使移动系统信任当前域名并无弹窗直接唤起您的原生 App（同样支持 Android Credential Manager 通行密钥域名绑定）。留空保存即停用对应端点（返回 404）。
+              </p>
+            </div>
+
+            {loadingAppLinks ? (
+              <div className="flex items-center justify-center py-10">
+                <Spinner size="md" />
+              </div>
+            ) : (
+              <form onSubmit={handleSaveAppLinks} className="flex flex-col gap-5">
+                {/* Android Digital Asset Links */}
+                <div>
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--ink-1)]">
+                        <span>Android Digital Asset Links</span>
+                        <Badge variant={appLinks.assetlinks_json.trim() ? 'success' : 'default'}>
+                          {appLinks.assetlinks_json.trim() ? '已配置' : '未启用'}
+                        </Badge>
+                      </div>
+                      <p className="mt-0.5 text-[12px] text-[var(--ink-3)]">
+                        访问路径 <code className="font-mono">GET /.well-known/assetlinks.json</code>（需填合法 JSON 数组，替换 <code className="font-mono">package_name</code> 与发布签名 SHA-256 指纹）
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() =>
+                          setAppLinks((prev) => ({ ...prev, assetlinks_json: ASSETLINKS_TEMPLATE }))
+                        }
+                      >
+                        填入示例模板
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        icon={<Icon icon="lucide:external-link" width={13} height={13} />}
+                        onClick={() => window.open('/.well-known/assetlinks.json', '_blank')}
+                      >
+                        测试访问
+                      </Button>
+                    </div>
+                  </div>
+                  <textarea
+                    className="min-h-[168px] w-full rounded-[var(--rad-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2.5 font-mono text-[12px] leading-relaxed text-[var(--ink-1)] outline-none placeholder:text-[var(--ink-3)] focus-visible:border-[var(--accent)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] focus-visible:outline-offset-1"
+                    placeholder="留空则停用 /.well-known/assetlinks.json；如需启用请填入 JSON 数组（可点击右上角“填入示例模板”）"
+                    value={appLinks.assetlinks_json}
+                    onChange={(e) =>
+                      setAppLinks((prev) => ({ ...prev, assetlinks_json: e.target.value }))
+                    }
+                    spellCheck={false}
+                  />
+                </div>
+
+                <div className="border-t border-[var(--border-hairline)]" />
+
+                {/* iOS Universal Links */}
+                <div>
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--ink-1)]">
+                        <span>iOS Universal Links (AASA)</span>
+                        <Badge variant={appLinks.apple_app_site_association.trim() ? 'success' : 'default'}>
+                          {appLinks.apple_app_site_association.trim() ? '已配置' : '未启用'}
+                        </Badge>
+                      </div>
+                      <p className="mt-0.5 text-[12px] text-[var(--ink-3)]">
+                        访问路径 <code className="font-mono">GET /.well-known/apple-app-site-association</code>（需填合法 JSON 对象，替换 <code className="font-mono">TEAMID.bundleId</code>）
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() =>
+                          setAppLinks((prev) => ({
+                            ...prev,
+                            apple_app_site_association: AASA_TEMPLATE,
+                          }))
+                        }
+                      >
+                        填入示例模板
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        icon={<Icon icon="lucide:external-link" width={13} height={13} />}
+                        onClick={() => window.open('/.well-known/apple-app-site-association', '_blank')}
+                      >
+                        测试访问
+                      </Button>
+                    </div>
+                  </div>
+                  <textarea
+                    className="min-h-[150px] w-full rounded-[var(--rad-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2.5 font-mono text-[12px] leading-relaxed text-[var(--ink-1)] outline-none placeholder:text-[var(--ink-3)] focus-visible:border-[var(--accent)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] focus-visible:outline-offset-1"
+                    placeholder="留空则停用 /.well-known/apple-app-site-association；如需启用请填入 JSON 对象（可点击右上角“填入示例模板”）"
+                    value={appLinks.apple_app_site_association}
+                    onChange={(e) =>
+                      setAppLinks((prev) => ({
+                        ...prev,
+                        apple_app_site_association: e.target.value,
+                      }))
+                    }
+                    spellCheck={false}
+                  />
+                </div>
+
+                <div className="flex justify-end">
+                  <Button variant="primary" type="submit" loading={savingAppLinks}>
+                    保存应用关联配置
+                  </Button>
+                </div>
+              </form>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {activeTab === 'security' && (
+        <div>
+          {loadingSettings ? (
+            <Card>
+              <div className="flex items-center justify-center py-10">
+                <Spinner size="md" />
+              </div>
+            </Card>
+          ) : (
+            <form onSubmit={handleSaveSystemSettings} className="flex flex-col gap-5">
+              {/* Card 1: Core Authentication & OAuth Policy */}
+              <Card>
+                <h3 className="mb-1 text-[16px] font-semibold text-[var(--ink-1)]">
+                  核心认证与授权策略 (Authentication &amp; OAuth Policy)
+                </h3>
+                <p className="mb-4 text-[12.5px] text-[var(--ink-3)]">
+                  配置 SSO 应用登录的授权模式以及多因素身份验证 (2FA) 的全局强制规则。
+                </p>
+
+                {/* Section 1.1: OAuth Consent Policy */}
+                <div className="mb-5">
+                  <div className="mb-2.5">
+                    <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--ink-1)]">
+                      <Icon icon="lucide:shield-check" width={15} height={15} className="text-[var(--accent)]" />
+                      应用登录二次授权策略 (OAuth Consent Screen)
+                    </div>
+                    <p className="mt-0.5 text-[12px] text-[var(--ink-3)]">
+                      控制用户使用 SSO 登录通用应用或微信小程序时，是否需要弹出二次授权确认页面。
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <PolicyChoiceCard
+                      isSelected={systemSettings.auto_consent === 'true'}
+                      onClick={() => setSystemSettings((prev) => ({ ...prev, auto_consent: 'true' }))}
+                      icon={<Icon icon="lucide:zap" width={18} height={18} />}
+                      title="免二次授权 (自动静默登录)"
+                      badgeText="推荐"
+                      badgeVariant="success"
+                      description="登录 SSO 后访问任何应用或小程序均自动通过授权，直接秒级进入，不弹确认页。"
+                    />
+
+                    <PolicyChoiceCard
+                      isSelected={systemSettings.auto_consent !== 'true'}
+                      onClick={() => setSystemSettings((prev) => ({ ...prev, auto_consent: 'false' }))}
+                      icon={<Icon icon="lucide:shield-check" width={18} height={18} />}
+                      title="需用户手动确认 (标准 OAuth)"
+                      badgeText="标准模式"
+                      badgeVariant="default"
+                      description="用户首次登录未授权的应用时跳转 Consent 确认页，需手动点击“允许”方可登录。"
+                    />
+                  </div>
+                </div>
+
+                {/* Section 1.2: 2FA Enforcement Policy */}
+                <div className="mb-5">
+                  <div className="mb-2.5">
+                    <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--ink-1)]">
+                      <Icon icon="lucide:key-round" width={15} height={15} className="text-[var(--accent)]" />
+                      双重身份验证 (2FA) 强制规则
+                    </div>
+                    <p className="mt-0.5 text-[12px] text-[var(--ink-3)]">
+                      配置全站用户或管理员在登录时是否必须绑定并验证 2FA（如 TOTP、邮箱、短信验证码）。
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    <PolicyChoiceCard
+                      isSelected={systemSettings.force_2fa_all !== 'true' && systemSettings.force_2fa_admin !== 'true'}
+                      onClick={() => setSystemSettings((prev) => ({ ...prev, force_2fa_all: 'false', force_2fa_admin: 'false' }))}
+                      icon={<Icon icon="lucide:user-check" width={16} height={16} />}
+                      title="自愿开启 (不强制)"
+                      description="用户可在个人中心自由绑定"
+                      layout="horizontal"
+                    />
+
+                    <PolicyChoiceCard
+                      isSelected={systemSettings.force_2fa_admin === 'true' && systemSettings.force_2fa_all !== 'true'}
+                      onClick={() => setSystemSettings((prev) => ({ ...prev, force_2fa_all: 'false', force_2fa_admin: 'true' }))}
+                      icon={<Icon icon="lucide:shield-alert" width={16} height={16} />}
+                      title="仅管理员强制 2FA"
+                      description="普通用户自愿，管理员必绑"
+                      layout="horizontal"
+                    />
+
+                    <PolicyChoiceCard
+                      isSelected={systemSettings.force_2fa_all === 'true'}
+                      onClick={() => setSystemSettings((prev) => ({ ...prev, force_2fa_all: 'true', force_2fa_admin: 'false' }))}
+                      icon={<Icon icon="lucide:lock" width={16} height={16} />}
+                      title="全体用户强制 2FA"
+                      description="所有账号登录均必须验证"
+                      layout="horizontal"
+                    />
+                  </div>
+                </div>
+
+                {/* Section 1.3: Dynamic Client Registration (RFC 7591) */}
+                <div>
+                  <div className="mb-2.5">
+                    <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--ink-1)]">
+                      <Icon icon="lucide:plug-zap" width={15} height={15} className="text-[var(--accent)]" />
+                      动态客户端注册 (Dynamic Client Registration · RFC 7591)
+                    </div>
+                    <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--ink-3)]">
+                      开启后，MCP 客户端、自助接入的 AI Agent 等可通过{' '}
+                      <code className="font-mono text-[var(--ink-2)]">POST /api/oauth/register</code> 自助注册 OAuth 客户端，无需管理员手动创建。
+                      <strong className="ml-1 font-medium text-[var(--err)]">
+                        开放注册端点存在被滥用刷客户端的风险
+                      </strong>
+                      ，请仅在可信网络或配合限流时开启。
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <PolicyChoiceCard
+                      isSelected={systemSettings.allow_dynamic_registration !== 'true'}
+                      onClick={() => setSystemSettings((prev) => ({ ...prev, allow_dynamic_registration: 'false' }))}
+                      icon={<Icon icon="lucide:shield-off" width={18} height={18} />}
+                      title="关闭（默认）"
+                      badgeText="推荐"
+                      badgeVariant="success"
+                      description="仅管理员可在「应用管理」手动创建客户端，注册端点返回 403。"
+                    />
+                    <PolicyChoiceCard
+                      isSelected={systemSettings.allow_dynamic_registration === 'true'}
+                      onClick={() => setSystemSettings((prev) => ({ ...prev, allow_dynamic_registration: 'true' }))}
+                      icon={<Icon icon="lucide:plug-zap" width={18} height={18} />}
+                      title="开启自助注册"
+                      badgeText="谨慎"
+                      badgeVariant="warning"
+                      description="任何客户端均可调用注册端点自助获取 client_id，端点受登录限流保护。"
+                    />
+                  </div>
+                </div>
+              </Card>
+
+              {/* Card 2: Domain & Network Settings */}
+              <Card>
+                <h3 className="mb-1 text-[16px] font-semibold text-[var(--ink-1)]">
+                  域名与网络访问配置 (Domain &amp; CORS Configuration)
+                </h3>
+                <p className="mb-4 text-[12.5px] text-[var(--ink-3)]">
+                  配置前端门户的可信访问地址、JWT Token 有效时长以及跨域调用白名单。
+                </p>
+
+                <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Input
+                    label="前端门户 URL (Frontend URL)"
+                    placeholder="例如 http://localhost:3000 或 https://sso.example.com"
+                    value={systemSettings.frontend_url || ''}
+                    onChange={(e) => setSystemSettings((prev) => ({ ...prev, frontend_url: e.target.value }))}
+                    autoComplete="off"
+                    required
+                  />
+                  <Input
+                    label="JWT Token 有效时长 (JWT Expiry)"
+                    placeholder="例如 15m, 1h, 2h 等"
+                    value={systemSettings.jwt_expiry || ''}
+                    onChange={(e) => setSystemSettings((prev) => ({ ...prev, jwt_expiry: e.target.value }))}
+                    autoComplete="off"
+                    required
+                  />
+                </div>
+
+                <Input
+                  label="额外 CORS 跨域白名单 (CORS Origins)"
+                  placeholder="逗号分隔，例如 https://app1.com,https://app2.com"
+                  value={systemSettings.additional_cors_origins || ''}
+                  onChange={(e) => setSystemSettings((prev) => ({ ...prev, additional_cors_origins: e.target.value }))}
+                  autoComplete="off"
+                />
+              </Card>
+
+              {/* Card 3: Session & Concurrency Control */}
+              <Card>
+                <h3 className="mb-1 text-[16px] font-semibold text-[var(--ink-1)]">
+                  会话与并发控制 (Session &amp; Concurrency Control)
+                </h3>
+                <p className="mb-4 text-[12.5px] text-[var(--ink-3)]">
+                  控制用户单次登录后的会话保持时长，以及允许同时在线的最大活动设备数。
+                </p>
+
+                <div className="mb-4">
+                  <div className="mb-2 text-[13px] font-medium text-[var(--ink-1)]">
+                    单次登录会话有效时长 (Session Expiry)
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                    {[
+                      { val: '12h', label: '12 小时' },
+                      { val: '24h', label: '24 小时 (1 天)' },
+                      { val: '72h', label: '72 小时 (3 天)' },
+                      { val: '168h', label: '168 小时 (7 天)' },
+                      { val: '720h', label: '720 小时 (30 天)' },
+                      { val: 'custom', label: '自定义' },
+                    ].map((opt) => (
+                      <label
+                        key={opt.val}
+                        className={`flex cursor-pointer items-center gap-2 rounded-[var(--rad-sm)] border px-3 py-2.5 text-[13px] transition-colors ${
+                          expiryOption === opt.val
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-semibold text-[var(--ink-1)]'
+                            : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-2)] hover:border-[var(--border-strong)]'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="expiry_opt"
+                          checked={expiryOption === opt.val}
+                          onChange={() => setExpiryOption(opt.val)}
+                          className="h-3.5 w-3.5 accent-[var(--accent)]"
+                        />
+                        <span className="tnum">{opt.label}</span>
+                      </label>
+                    ))}
+                  </div>
+
+                  {expiryOption === 'custom' && (
+                    <div className="mt-3 max-w-[320px]">
+                      <Input
+                        label="自定义时长"
+                        placeholder="例如 48h, 336h 等"
+                        value={customExpiry}
+                        onChange={(e) => setCustomExpiry(e.target.value)}
+                        required
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="max-w-[320px]">
+                  <Input
+                    label="用户最大活动会话数上限 (Max Sessions)"
+                    placeholder="默认 10"
+                    type="number"
+                    min="1"
+                    value={systemSettings.max_user_sessions || '10'}
+                    onChange={(e) => setSystemSettings((prev) => ({ ...prev, max_user_sessions: e.target.value }))}
+                    required
+                  />
+                </div>
+              </Card>
+
+              {/* Card 4: API Rate Limiting */}
+              <Card>
+                <h3 className="mb-1 text-[16px] font-semibold text-[var(--ink-1)]">
+                  API 安全与请求限流 (API Rate Limiting)
+                </h3>
+                <p className="mb-4 text-[12.5px] text-[var(--ink-3)]">
+                  针对单 IP 的接口访问频率进行流控防护，防止恶意爆破与高频刷接口。
+                </p>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <Input
+                    label="身份认证限流 (每分钟上限)"
+                    placeholder="默认 20"
+                    value={systemSettings.rate_limit_auth || ''}
+                    onChange={(e) => setSystemSettings((prev) => ({ ...prev, rate_limit_auth: e.target.value }))}
+                    autoComplete="off"
+                    required
+                  />
+                  <Input
+                    label="验证码发送限流 (每分钟上限)"
+                    placeholder="默认 5"
+                    value={systemSettings.rate_limit_code || ''}
+                    onChange={(e) => setSystemSettings((prev) => ({ ...prev, rate_limit_code: e.target.value }))}
+                    autoComplete="off"
+                    required
+                  />
+                  <Input
+                    label="通用 API 限流 (每分钟上限)"
+                    placeholder="默认 60"
+                    value={systemSettings.rate_limit_general || ''}
+                    onChange={(e) => setSystemSettings((prev) => ({ ...prev, rate_limit_general: e.target.value }))}
+                    autoComplete="off"
+                    required
+                  />
+                </div>
+              </Card>
+
+              {/* Submit Button */}
+              <div className="flex justify-end">
+                <Button variant="primary" type="submit" loading={savingSettings}>
+                  保存会话与安全设置
+                </Button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'smtp' && (
+        <div>
+          {loadingSettings ? (
+            <Card>
+              <div className="flex items-center justify-center py-10">
+                <Spinner size="md" />
+              </div>
+            </Card>
+          ) : (
+            <form onSubmit={handleSaveSystemSettings} className="flex flex-col gap-5">
+              <Card>
+                <h3 className="mb-1.5 text-[16px] font-semibold text-[var(--ink-1)]">
+                  SMTP 邮件服务设置 (SMTP Email Settings)
+                </h3>
+                <p className="mb-4 text-[12.5px] text-[var(--ink-3)]">
+                  配置用于发送账号注册验证码和重置密码链接的邮件发送服务。
+                </p>
+
+                <div className="mb-4 flex flex-col gap-1.5">
+                  <label className="text-[13px] font-medium text-[var(--ink-1)]">邮件服务状态</label>
+                  <Select
+                    options={[
+                      { value: 'smtp', label: '开启 SMTP 邮件服务 (Standard SMTP)' },
+                      { value: 'none', label: '暂不开启邮件服务 (Mock Log Mode)' },
+                    ]}
+                    value={systemSettings.email_provider || 'none'}
+                    onChange={(value) => setSystemSettings((prev) => ({ ...prev, email_provider: value }))}
+                  />
+                </div>
+
+                {systemSettings.email_provider === 'smtp' && (
+                  <div className="flex flex-col gap-4">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <Input
+                        label="SMTP 服务器地址"
+                        placeholder="例如 smtp.gmail.com 或 smtp.qq.com"
+                        value={systemSettings.smtp_host || ''}
+                        onChange={(e) => setSystemSettings((prev) => ({ ...prev, smtp_host: e.target.value }))}
+                        autoComplete="off"
+                      />
+                      <Input
+                        label="SMTP 端口"
+                        placeholder="例如 587 或 465"
+                        value={systemSettings.smtp_port || ''}
+                        onChange={(e) => setSystemSettings((prev) => ({ ...prev, smtp_port: e.target.value }))}
+                        autoComplete="off"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <Input
+                        label="SMTP 用户名"
+                        placeholder="请输入 SMTP 邮箱账号"
+                        value={systemSettings.smtp_username || ''}
+                        onChange={(e) => setSystemSettings((prev) => ({ ...prev, smtp_username: e.target.value }))}
+                        autoComplete="off"
+                      />
+                      <Input
+                        label="SMTP 密码 / 授权码"
+                        type="password"
+                        placeholder="请输入密码或邮箱授权码"
+                        value={systemSettings.smtp_password || ''}
+                        onChange={(e) => setSystemSettings((prev) => ({ ...prev, smtp_password: e.target.value }))}
+                        autoComplete="new-password"
+                      />
+                    </div>
+
+                    <Input
+                      label="发件人邮箱地址 (From)"
+                      placeholder="例如 noreply@yourdomain.com"
+                      value={systemSettings.smtp_from || ''}
+                      onChange={(e) => setSystemSettings((prev) => ({ ...prev, smtp_from: e.target.value }))}
+                      autoComplete="off"
+                    />
+                  </div>
+                )}
+              </Card>
+
+              <div className="flex justify-end">
+                <Button variant="primary" type="submit" loading={savingSettings}>
+                  保存邮件设置
+                </Button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'sms' && (
+        <div>
+          {loadingSettings ? (
+            <Card>
+              <div className="flex items-center justify-center py-10">
+                <Spinner size="md" />
+              </div>
+            </Card>
+          ) : (
+            <form onSubmit={handleSaveSystemSettings} className="flex flex-col gap-5">
+              <Card>
+                <h3 className="mb-1.5 text-[16px] font-semibold text-[var(--ink-1)]">
+                  SMS 短信服务设置 (SMS Mobile Settings)
+                </h3>
+                <p className="mb-4 text-[12.5px] text-[var(--ink-3)]">
+                  配置用于发送手机注册/绑定短信验证码的服务商信息。
+                </p>
+
+                <div className="mb-4 flex flex-col gap-1.5">
+                  <label className="text-[13px] font-medium text-[var(--ink-1)]">短信服务商</label>
+                  <Select
+                    options={[
+                      { value: 'aliyun', label: '阿里云短信服务 (Aliyun SMS)' },
+                      { value: 'none', label: '暂不开启短信服务 (Mock Log Mode)' },
+                    ]}
+                    value={systemSettings.sms_provider || 'none'}
+                    onChange={(value) => setSystemSettings((prev) => ({ ...prev, sms_provider: value }))}
+                  />
+                </div>
+
+                {systemSettings.sms_provider === 'aliyun' && (
+                  <div className="flex flex-col gap-4">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <Input
+                        label="AccessKey ID"
+                        placeholder="请输入阿里云 AccessKey ID"
+                        value={systemSettings.sms_access_key || ''}
+                        onChange={(e) => setSystemSettings((prev) => ({ ...prev, sms_access_key: e.target.value }))}
+                        autoComplete="off"
+                      />
+                      <Input
+                        label="AccessKey Secret"
+                        type="password"
+                        placeholder="请输入阿里云 AccessKey Secret"
+                        value={systemSettings.sms_access_secret || ''}
+                        onChange={(e) => setSystemSettings((prev) => ({ ...prev, sms_access_secret: e.target.value }))}
+                        autoComplete="new-password"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <Input
+                        label="短信签名 (Sign Name)"
+                        placeholder="例如：系统安全"
+                        value={systemSettings.sms_sign_name || ''}
+                        onChange={(e) => setSystemSettings((prev) => ({ ...prev, sms_sign_name: e.target.value }))}
+                        autoComplete="off"
+                      />
+                      <Input
+                        label="短信模板 Code (Template Code)"
+                        placeholder="例如：SMS_123456789"
+                        value={systemSettings.sms_template_code || ''}
+                        onChange={(e) => setSystemSettings((prev) => ({ ...prev, sms_template_code: e.target.value }))}
+                        autoComplete="off"
+                      />
+                    </div>
+                  </div>
+                )}
+              </Card>
+
+              <div className="flex justify-end">
+                <Button variant="primary" type="submit" loading={savingSettings}>
+                  保存短信设置
+                </Button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'miniapp' && (
+        <div>
+          {loadingSettings ? (
+            <Card>
+              <div className="flex items-center justify-center py-10">
+                <Spinner size="md" />
+              </div>
+            </Card>
+          ) : (
+            <form onSubmit={handleSaveSystemSettings} className="flex flex-col gap-5">
+              <Card>
+                <h3 className="mb-1.5 text-[16px] font-semibold text-[var(--ink-1)]">
+                  微信小程序全局凭据 (WeChat MiniApp Credentials)
+                </h3>
+                <p className="mb-4 text-[12.5px] leading-relaxed text-[var(--ink-3)]">
+                  作为<strong>全局兜底</strong>：当某个应用未在「应用管理 → 编辑应用」中单独配置小程序凭据时，
+                  小程序 SDK 的 <code className="font-mono">POST /api/miniapp/login</code> 与{' '}
+                  <code className="font-mono">POST /api/miniapp/phone-bind</code> 会使用这里的凭据调用微信接口。
+                  AppSecret 以 AES-256-GCM 加密存储，接口只回传掩码。
+                </p>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Input
+                    label="小程序 AppID (wechat_miniapp_app_id)"
+                    placeholder="wx1234567890abcdef"
+                    value={systemSettings.wechat_miniapp_app_id || ''}
+                    onChange={(e) => setSystemSettings((prev) => ({ ...prev, wechat_miniapp_app_id: e.target.value }))}
+                    autoComplete="off"
+                  />
+                  <Input
+                    label="小程序 AppSecret (wechat_miniapp_app_secret)"
+                    type="password"
+                    placeholder={systemSettings.wechat_miniapp_app_secret ? '留空表示不修改；输入 clear 表示清除' : '请输入小程序 AppSecret'}
+                    value={miniappSecretInput}
+                    onChange={(e) => setMiniappSecretInput(e.target.value)}
+                    autoComplete="new-password"
+                  />
+                </div>
+
+                <p className="mt-3 text-[12px] text-[var(--ink-3)]">
+                  当前已保存：<span className="font-mono text-[var(--ink-2)]">{systemSettings.wechat_miniapp_app_secret || '（未配置）'}</span>
+                </p>
+              </Card>
+
+              <div className="flex justify-end">
+                <Button variant="primary" type="submit" loading={savingSettings}>
+                  保存微信小程序设置
+                </Button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      {/* Edit Provider Configuration Modal */}
+      {editModal.open && editModal.config && (() => {
+        const isWechatCombined = editModal.wechatMpConfig !== null;
+        const activeConfig = (!isWechatCombined || wechatTab === 'wechat') ? editModal.config : editModal.wechatMpConfig!;
+
+        return (
+          <Modal
+            open={editModal.open}
+            onClose={() => setEditModal({ open: false, config: null, wechatMpConfig: null })}
+            title={isWechatCombined ? '配置 微信' : `配置 ${providerMetadata[editModal.config.provider]?.name || editModal.config.provider}`}
+            preventCloseOnOverlayClick={true}
+          >
+            <form onSubmit={handleSaveConfig} autoComplete="off">
+              <div className="flex flex-col gap-4">
+                {isWechatCombined && (
+                  <SegmentedControl
+                    options={[
+                      { key: 'wechat', label: '电脑网页扫码 (Open Platform)' },
+                      { key: 'wechat_mp', label: '微信服务号 (Official Account)' },
+                    ]}
+                    value={wechatTab}
+                    onChange={(v) => setWechatTab(v as 'wechat' | 'wechat_mp')}
+                    size="sm"
+                  />
+                )}
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12.5px] text-[var(--ink-3)]">修改配置以启用或更新该三方登录方式。</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    icon={<Icon icon="lucide:circle-help" width={14} height={14} />}
+                    onClick={() => setShowHelp(!showHelp)}
+                  >
+                    {showHelp ? '隐藏配置指南' : '查看配置指南'}
+                  </Button>
+                </div>
+
+                {showHelp && (
+                  <div className="rounded-[var(--rad-sm)] border border-[var(--border-hairline)] border-l-[3px] border-l-[var(--accent)] bg-[var(--bg-sunken)] px-4 py-3 text-[13px] leading-relaxed">
+                    <h4 className="mb-1.5 font-semibold text-[var(--ink-1)]">配置步骤指南：</h4>
+                    {getHelpContent(activeConfig.provider)}
+                  </div>
+                )}
+
+                <Input
+                  label={activeConfig.provider === 'wechat_mp' ? 'AppID (服务号应用 ID)' : 'Client ID (应用 ID)'}
+                  value={activeConfig.client_id}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setEditModal((prev) => {
+                      if (!prev.config) return prev;
+                      if (!isWechatCombined || wechatTab === 'wechat') {
+                        return { ...prev, config: { ...prev.config, client_id: val } };
+                      } else {
+                        return { ...prev, wechatMpConfig: prev.wechatMpConfig ? { ...prev.wechatMpConfig, client_id: val } : null };
+                      }
+                    });
+                  }}
+                  placeholder={activeConfig.provider === 'wechat_mp' ? '请输入微信服务号 AppID' : '请输入三方平台的 Client ID'}
+                  required
+                  autoComplete="off"
+                />
+
+                <Input
+                  label={activeConfig.provider === 'wechat_mp' ? 'AppSecret (服务号应用密钥)' : 'Client Secret (应用密钥)'}
+                  type="text"
+                  style={{ WebkitTextSecurity: 'disc' } as React.CSSProperties}
+                  value={activeConfig.client_secret}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setEditModal((prev) => {
+                      if (!prev.config) return prev;
+                      if (!isWechatCombined || wechatTab === 'wechat') {
+                        return { ...prev, config: { ...prev.config, client_secret: val } };
+                      } else {
+                        return { ...prev, wechatMpConfig: prev.wechatMpConfig ? { ...prev.wechatMpConfig, client_secret: val } : null };
+                      }
+                    });
+                  }}
+                  placeholder={activeConfig.provider === 'wechat_mp' ? '请输入微信服务号 AppSecret' : '请输入三方平台的 Client Secret'}
+                  required={!activeConfig.client_secret}
+                  autoComplete="new-password"
+                />
+
+                <Input
+                  label="Redirect URL (回调地址)"
+                  value={activeConfig.redirect_url}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setEditModal((prev) => {
+                      if (!prev.config) return prev;
+                      if (!isWechatCombined || wechatTab === 'wechat') {
+                        return { ...prev, config: { ...prev.config, redirect_url: val } };
+                      } else {
+                        return { ...prev, wechatMpConfig: prev.wechatMpConfig ? { ...prev.wechatMpConfig, redirect_url: val } : null };
+                      }
+                    });
+                  }}
+                  placeholder={`https://sso.example.com/api/social/${activeConfig.provider}/callback`}
+                  required
+                  autoComplete="off"
+                />
+
+                {/* Apple Specific configuration */}
+                {activeConfig.provider === 'apple' && (
+                  <>
+                    <Input
+                      label="Apple Team ID (团队 ID)"
+                      value={activeConfig.team_id || ''}
+                      onChange={(e) =>
+                        setEditModal((prev) => ({
+                          ...prev,
+                          config: prev.config ? { ...prev.config, team_id: e.target.value } : null,
+                        }))
+                      }
+                      placeholder="Apple Developer Team ID"
+                    />
+
+                    <Input
+                      label="Apple Key ID (密钥 ID)"
+                      value={activeConfig.key_id || ''}
+                      onChange={(e) =>
+                        setEditModal((prev) => ({
+                          ...prev,
+                          config: prev.config ? { ...prev.config, key_id: e.target.value } : null,
+                        }))
+                      }
+                      placeholder="Apple Key ID (10 chars)"
+                    />
+
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[13px] font-medium text-[var(--ink-1)]">Apple Private Key (PEM format)</label>
+                      <textarea
+                        className="min-h-[110px] w-full rounded-[var(--rad-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 font-mono text-[12px] text-[var(--ink-1)] outline-none placeholder:text-[var(--ink-3)] focus-visible:border-[var(--accent)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] focus-visible:outline-offset-1"
+                        value={activeConfig.private_key_pem || ''}
+                        onChange={(e) =>
+                          setEditModal((prev) => ({
+                            ...prev,
+                            config: prev.config ? { ...prev.config, private_key_pem: e.target.value } : null,
+                          }))
+                        }
+                        placeholder={'-----BEGIN PRIVATE KEY-----\n…\n-----END PRIVATE KEY-----'}
+                      />
+                      <p className="text-[12px] text-[var(--ink-3)]">
+                        如果直接在服务器配置了文件路径，可以使用下面的路径参数作为备用。
+                      </p>
+                    </div>
+
+                    <Input
+                      label="私钥文件路径 (备用)"
+                      value={activeConfig.private_key_path || ''}
+                      onChange={(e) =>
+                        setEditModal((prev) => ({
+                          ...prev,
+                          config: prev.config ? { ...prev.config, private_key_path: e.target.value } : null,
+                        }))
+                      }
+                      placeholder="/path/to/AuthKey_xxxx.p8"
+                    />
+                  </>
+                )}
+
+                <div className="mt-1 flex items-center justify-between gap-3 pt-1">
+                  <span className="text-[13.5px] font-medium text-[var(--ink-1)]">启用该登录方式</span>
+                  <Switch
+                    checked={activeConfig.is_active}
+                    onChange={(checked) => {
+                      setEditModal((prev) => {
+                        if (!prev.config) return prev;
+                        if (!isWechatCombined || wechatTab === 'wechat') {
+                          return { ...prev, config: { ...prev.config, is_active: checked } };
+                        } else {
+                          return { ...prev, wechatMpConfig: prev.wechatMpConfig ? { ...prev.wechatMpConfig, is_active: checked } : null };
+                        }
+                      });
+                    }}
+                    ariaLabel="启用该登录方式"
+                  />
+                </div>
+
+                <div className="mt-2 flex items-center justify-end gap-2.5">
+                  <Button
+                    variant="secondary"
+                    type="button"
+                    onClick={() => setEditModal({ open: false, config: null, wechatMpConfig: null })}
+                  >
+                    取消
+                  </Button>
+                  <Button variant="primary" type="submit" loading={saving}>
+                    保存配置
+                  </Button>
+                </div>
+              </div>
+            </form>
+          </Modal>
+        );
+      })()}
+
+      {/* Domain Verification Modal */}
+      <Modal
+        open={showVerifyModal}
+        onClose={() => setShowVerifyModal(false)}
+        title={verifyForm.filename ? '配置域名业务核验文件' : '新增域名业务核验文件'}
+        preventCloseOnOverlayClick={true}
+      >
+        <form onSubmit={handleSaveVerification}>
+          <div className="flex flex-col gap-4">
+            <Input
+              label="核验文件名 (如 MP_verify_xxxx.txt)"
+              placeholder="MP_verify_abcdef123.txt"
+              value={verifyForm.filename}
+              onChange={(e) => setVerifyForm({ ...verifyForm, filename: e.target.value.trim() })}
+              hint="微信或第三方平台提示下载的 txt 文件名（必须以 .txt 结尾）"
+              required
+            />
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[13px] font-medium text-[var(--ink-1)]">
+                核验文件内容 (纯文本字符串)
+              </label>
+              <textarea
+                className="min-h-[92px] w-full rounded-[var(--rad-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 font-mono text-[13px] text-[var(--ink-1)] outline-none placeholder:text-[var(--ink-3)] focus-visible:border-[var(--accent)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] focus-visible:outline-offset-1"
+                placeholder="例如: 2f7c68832a839a8291…"
+                value={verifyForm.content}
+                onChange={(e) => setVerifyForm({ ...verifyForm, content: e.target.value.trim() })}
+                required
+              />
+              <p className="text-[12px] text-[var(--ink-3)]">
+                直接复制 txt 文件中的一整行随机字符串内容粘贴在此处即可。
+              </p>
+            </div>
+
+            <div className="mt-2 flex items-center justify-end gap-2.5">
+              <Button
+                variant="secondary"
+                type="button"
+                onClick={() => setShowVerifyModal(false)}
+              >
+                取消
+              </Button>
+              <Button variant="primary" type="submit" loading={savingVerify}>
+                保存并生效
+              </Button>
+            </div>
+          </div>
+        </form>
+      </Modal>
+
+      {/* 删除域名核验文件确认框 */}
+      <ConfirmDialog
+        open={Boolean(pendingDeleteVerifyFile)}
+        onClose={() => setPendingDeleteVerifyFile(null)}
+        title="删除域名核验文件"
+        message={`确定要删除核验文件 ${pendingDeleteVerifyFile || ''} 的配置吗？删除后对应校验路由将停止返回内容。`}
+        onConfirm={confirmDeleteVerification}
+        confirmLabel="确认删除"
+        confirmVariant="danger"
+        loading={deletingVerifyFile}
+      />
+    </div>
+  );
+}

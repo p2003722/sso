@@ -1,0 +1,14 @@
+.page { padding: 24rpx; }
+.card {
+  background: #fff; border-radius: 24rpx; padding: 32rpx;
+  margin-bottom: 24rpx; box-shadow: 0 8rpx 32rpx rgba(0, 0, 0, 0.06);
+}
+.avatar { width: 128rpx; height: 128rpx; border-radius: 50%; display: block; margin: 0 auto 16rpx; }
+.name { text-align: center; font-size: 34rpx; font-weight: 600; }
+.muted { color: #8a8a8e; font-size: 24rpx; text-align: center; }
+.row { display: flex; align-items: center; padding: 20rpx 0; border-bottom: 1rpx solid #f2f2f7; }
+.label { width: 160rpx; color: #8a8a8e; font-size: 28rpx; }
+.value { flex: 1; font-size: 28rpx; }
+.input { flex: 1; font-size: 28rpx; }
+.actions { display: flex; flex-wrap: wrap; gap: 16rpx; margin-top: 24rpx; }
+.center { padding: 80rpx 0; }

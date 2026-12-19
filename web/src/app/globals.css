@@ -1,0 +1,553 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
+/* ═══════════════════════════════════════════════════════════════
+   SSO Design System — 场景 D（官网 + 控制台并存 · 六维共享 Token）
+   唯一事实源：所有表面、墨色、单色强调、圆角、阴影、数字与标题家族
+   ═══════════════════════════════════════════════════════════════ */
+
+:root {
+  color-scheme: light;
+  scrollbar-color: var(--border-strong) transparent;
+
+  /* 1. 冷中性基底（Zinc / Slate） */
+  --bg-canvas: #fafafa;
+  --bg-rail: #f4f4f5;
+  --bg-surface: #ffffff;
+  --bg-sunken: #f4f4f5;
+  --bg-elevated: #ffffff;
+  --bg-hover: rgba(9, 9, 11, 0.04);
+  --bg-active: rgba(9, 9, 11, 0.08);
+  --scrim: rgba(9, 9, 11, 0.48);
+
+  /* 2. 边框与玻璃内高光 */
+  --border-hairline: #e4e4e7;
+  --border-default: #d4d4d8;
+  --border-strong: #a1a1aa;
+  --glass-line: rgba(255, 255, 255, 0.72);
+
+  /* 3. 墨色层级 */
+  --ink-1: #09090b;
+  --ink-2: #52525b;
+  --ink-3: #71717a;
+
+  /* 4. 唯一品牌强调色（低饱和翡翠绿 · 成对前景色） */
+  --accent: #138a63;
+  --accent-hover: #0f7252;
+  --accent-active: #0c5d43;
+  --accent-soft: rgba(19, 138, 99, 0.09);
+  --accent-border: rgba(19, 138, 99, 0.28);
+  --accent-ink: #ffffff;
+
+  /* 5. 状态语义色（收敛三色 + ink-3 未知） */
+  --ok: #15803d;
+  --ok-soft: rgba(21, 128, 61, 0.10);
+  --warn: #b45309;
+  --warn-soft: rgba(180, 83, 9, 0.10);
+  --err: #dc2626;
+  --err-soft: rgba(220, 38, 38, 0.10);
+  --err-ink: #ffffff;
+
+  /* 6. 恒定功能色与第三方图标专色（仅供社交图标着色） */
+  --brand-panel-bg: #09090b;
+  --brand-panel-border: #27272a;
+  --brand-panel-text: #fafafa;
+  --brand-panel-text-soft: #a1a1aa;
+  --brand-panel-accent: #34b888;
+  --crop-well: #09090b;
+
+  --brand-wechat: #07c160;
+  --brand-qq: #12b7f5;
+  --brand-github: #18181b;
+  --brand-google: #4285f4;
+  --brand-apple: #09090b;
+  --brand-weibo: #e6162d;
+  --brand-gitee: #c71d23;
+  --brand-gitcode: #e5700a;
+  --brand-gitlab: #fc6d26;
+  --brand-discord: #5865f2;
+  --brand-feishu: #00d2c4;
+  --brand-microsoft: #00a4ef;
+  --brand-facebook: #1877f2;
+  --brand-x: #09090b;
+  --icon-invert-filter: none;
+
+  /* 六维 Token ①：对称圆角阶梯 + 光学内圆角 */
+  --rad-xs: 6px;
+  --rad-sm: 10px;
+  --rad-md: 16px;
+  --rad-md-inner: 10px;
+  --rad-lg: 22px;
+  --rad-lg-inner: 10px;
+  --rad-pill: 999px;
+
+  /* 六维 Token ②：多层低饱和漫反射阴影 */
+  --shadow-ambient: 0 1px 2px rgba(9, 9, 11, 0.04), 0 4px 12px -2px rgba(9, 9, 11, 0.04);
+  --shadow-overlay: 0 2px 6px rgba(9, 9, 11, 0.06), 0 16px 36px -6px rgba(9, 9, 11, 0.12);
+  --shadow-control: 0 1px 2px rgba(9, 9, 11, 0.08);
+
+  /* 六维 Token ③：数字排版家族（L1 / L2 / L3） */
+  --num-size-l1: clamp(48px, 6vw, 72px);
+  --num-w-l1: 700;
+  --num-track-l1: -0.035em;
+  --num-size-l2: 28px;
+  --num-w-l2: 650;
+  --num-track-l2: -0.025em;
+  --num-size-l3: 14px;
+  --num-w-l3: 600;
+  --num-track-l3: -0.01em;
+
+  /* 六维 Token ④：标题家族（中文阅读流保 line-height >= 1.2，letter-spacing >= -0.01em） */
+  --title-s: clamp(22px, 2.2vw, 28px);
+  --title-w: 600;
+  --title-track: -0.01em;
+  --title-lh: 1.25;
+
+  /* 六维 Token ⑤：眉标（Eyebrow） */
+  --eyebrow-s: 12px;
+  --eyebrow-w: 500;
+  --eyebrow-track: 0.02em;
+
+  /* 六维 Token ⑥：按钮家族 */
+  --btn-h: 40px;
+  --btn-h-sm: 32px;
+  --btn-h-lg: 44px;
+  --btn-rad: var(--rad-pill);
+
+  /* 字体与定制缓动曲线 */
+  --app-font-sans: var(--font-geist-sans), "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --app-font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-silk: cubic-bezier(0.19, 1, 0.22, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.dark,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-canvas: #09090b;
+  --bg-rail: #070709;
+  --bg-surface: #111114;
+  --bg-sunken: #18181c;
+  --bg-elevated: #16161a;
+  --bg-hover: rgba(250, 250, 250, 0.05);
+  --bg-active: rgba(250, 250, 250, 0.09);
+  --scrim: rgba(0, 0, 0, 0.68);
+
+  --border-hairline: #27272a;
+  --border-default: #3f3f46;
+  --border-strong: #52525b;
+  --glass-line: rgba(255, 255, 255, 0.06);
+
+  --ink-1: #fafafa;
+  --ink-2: #a1a1aa;
+  --ink-3: #71717a;
+
+  --accent: #34b888;
+  --accent-hover: #47c999;
+  --accent-active: #279d72;
+  --accent-soft: rgba(52, 184, 136, 0.14);
+  --accent-border: rgba(52, 184, 136, 0.32);
+  --accent-ink: #06130e;
+
+  --ok: #4ade80;
+  --ok-soft: rgba(74, 222, 128, 0.14);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.14);
+  --err: #f87171;
+  --err-soft: rgba(248, 113, 113, 0.15);
+  --err-ink: #1c0707;
+
+  --brand-github: #fafafa;
+  --brand-apple: #fafafa;
+  --brand-x: #fafafa;
+  --icon-invert-filter: invert(1);
+
+  --shadow-ambient: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-overlay: 0 4px 12px rgba(0, 0, 0, 0.45), 0 18px 40px -8px rgba(0, 0, 0, 0.65);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.40);
+}
+
+@theme inline {
+  --font-sans: var(--app-font-sans);
+  --font-mono: var(--app-font-mono);
+
+  --color-canvas: var(--bg-canvas);
+  --color-rail: var(--bg-rail);
+  --color-surface: var(--bg-surface);
+  --color-sunken: var(--bg-sunken);
+  --color-elevated: var(--bg-elevated);
+
+  --color-ink-1: var(--ink-1);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-err: var(--err);
+
+  --color-line: var(--border-hairline);
+  --color-line-strong: var(--border-strong);
+
+  --radius-xs: var(--rad-xs);
+  --radius-sm: var(--rad-sm);
+  --radius-md: var(--rad-md);
+  --radius-lg: var(--rad-lg);
+  --radius-pill: var(--rad-pill);
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+    border-color: var(--border-hairline);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button {
+    touch-action: manipulation;
+  }
+
+  html {
+    min-height: 100%;
+    overflow-x: clip;
+    overscroll-behavior: none;
+    accent-color: var(--accent);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    min-height: 100dvh;
+    overflow-x: clip;
+    overscroll-behavior: none;
+    background-color: var(--bg-canvas);
+    color: var(--ink-2);
+    font-family: var(--app-font-sans);
+    font-size: 14px;
+    line-height: 1.6;
+  }
+
+  ::selection {
+    background-color: var(--accent-soft);
+    color: var(--ink-1);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline-offset: 1px;
+  }
+
+  /* 仅在不支持标准 scrollbar-color 的旧内核浏览器启用 WebKit 私有滚动条伪元素 */
+  @supports not (scrollbar-color: auto) {
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background-color: var(--border-default);
+      border-radius: var(--rad-pill);
+      border: 2px solid transparent;
+      background-clip: padding-box;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background-color: var(--border-strong);
+    }
+  }
+}
+
+@layer utilities {
+  .tnum {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" on;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@layer components {
+  /* ── 语义化四分级动效（静止态动画数为 0） ── */
+  @keyframes modalIn {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes modalOut {
+    from {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+    to {
+      opacity: 0;
+      transform: translateY(8px) scale(0.96);
+    }
+  }
+
+  @keyframes sheetUp {
+    from {
+      opacity: 0;
+      transform: translateY(16px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes sheetDown {
+    from {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    to {
+      opacity: 0;
+      transform: translateY(16px);
+    }
+  }
+
+  @keyframes overlayFadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @keyframes overlayFadeOut {
+    from { opacity: 1; }
+    to { opacity: 0; }
+  }
+
+  @keyframes pageFadeUp {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes popoverIn {
+    from {
+      opacity: 0;
+      transform: scale(0.97);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  @keyframes popoverOut {
+    from {
+      opacity: 1;
+      transform: scale(1);
+    }
+    to {
+      opacity: 0;
+      transform: scale(0.97);
+    }
+  }
+
+  @keyframes modalShakeX {
+    0%, 100% { transform: translateX(0); }
+    15% { transform: translateX(6px); }
+    30% { transform: translateX(-5px); }
+    45% { transform: translateX(4px); }
+    60% { transform: translateX(-3px); }
+    75% { transform: translateX(2px); }
+  }
+
+  @keyframes spinSlow {
+    to { transform: rotate(360deg); }
+  }
+
+  @keyframes skeletonShimmer {
+    0% { background-position: 100% 0; }
+    100% { background-position: -100% 0; }
+  }
+
+  .anim-overlay[data-state="open"] {
+    animation: overlayFadeIn 180ms var(--ease-out) forwards;
+  }
+
+  .anim-overlay[data-state="closed"] {
+    animation: overlayFadeOut 150ms var(--ease-out) forwards;
+  }
+
+  .anim-modal[data-state="open"] {
+    animation: modalIn 220ms var(--ease-out) forwards;
+  }
+
+  .anim-modal[data-state="closed"] {
+    animation: modalOut 160ms var(--ease-out) forwards;
+  }
+
+  @media (max-width: 639.98px) {
+    .anim-modal[data-state="open"] {
+      animation: sheetUp 240ms var(--ease-drawer) forwards;
+    }
+
+    .anim-modal[data-state="closed"] {
+      animation: sheetDown 180ms var(--ease-drawer) forwards;
+    }
+  }
+
+  .anim-modal-shake {
+    animation: modalShakeX 380ms var(--ease-out) both !important;
+  }
+
+  .anim-popover[data-state="open"] {
+    animation: popoverIn 150ms var(--ease-out) forwards;
+  }
+
+  .anim-popover[data-state="closed"] {
+    animation: popoverOut 120ms var(--ease-out) forwards;
+  }
+
+  .anim-page-in {
+    animation: pageFadeUp 240ms var(--ease-out) both;
+  }
+
+  .anim-spin {
+    animation: spinSlow 0.8s linear infinite;
+  }
+
+  .anim-skeleton {
+    background-color: var(--bg-sunken);
+    background-image: linear-gradient(90deg, var(--bg-sunken) 25%, var(--border-hairline) 50%, var(--bg-sunken) 75%);
+    background-size: 200% 100%;
+    animation: skeletonShimmer 1.6s var(--ease-out) infinite;
+  }
+
+  /* 解除 Radix Select/Dialog 打开时 react-remove-scroll 锁 body 导致的 sticky 顶栏跳动 */
+  body[data-scroll-locked]:has([data-radix-select-viewport]),
+  body[data-scroll-locked]:has([role="dialog"]),
+  body[data-scroll-locked]:has([role="alertdialog"]),
+  body[data-scroll-locked]:has([data-radix-menu-content]) {
+    overflow-x: clip !important;
+    overflow-y: visible !important;
+    margin: 0 !important;
+  }
+
+  /* Markdown 渲染样式（全部精确类名化，零裸标签后代选择器） */
+  .md-body {
+    font-size: 13px;
+    line-height: 1.7;
+    color: var(--ink-1);
+    word-break: break-word;
+  }
+
+  .md-body > :first-child { margin-top: 0; }
+  .md-body > :last-child { margin-bottom: 0; }
+  .md-h1 { margin: 1.1em 0 0.5em; font-weight: 600; color: var(--ink-1); line-height: 1.3; font-size: 1.3em; }
+  .md-h2 { margin: 1.05em 0 0.45em; font-weight: 600; color: var(--ink-1); line-height: 1.3; font-size: 1.16em; }
+  .md-h3 { margin: 1em 0 0.4em; font-weight: 600; color: var(--ink-1); line-height: 1.35; font-size: 1.06em; }
+  .md-h4 { margin: 0.9em 0 0.35em; font-weight: 600; color: var(--ink-1); line-height: 1.4; font-size: 1em; }
+  .md-p { margin: 0.5em 0; }
+  .md-ul, .md-ol { margin: 0.5em 0; padding-left: 1.4em; }
+  .md-ul { list-style: disc; }
+  .md-ol { list-style: decimal; }
+  .md-li { margin: 0.25em 0; }
+  .md-code-inline {
+    font-family: var(--app-font-mono);
+    font-size: 0.88em;
+    background: var(--bg-sunken);
+    color: var(--accent);
+    padding: 0.12em 0.4em;
+    border-radius: var(--rad-xs);
+  }
+  .md-pre {
+    margin: 0.7em 0;
+    padding: 12px 14px;
+    overflow-x: auto;
+    background: var(--bg-sunken);
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--rad-md-inner);
+    font-family: var(--app-font-mono);
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--ink-1);
+  }
+  .md-blockquote {
+    margin: 0.7em 0;
+    padding: 0.4em 1em;
+    border-left: 3px solid var(--accent);
+    background: var(--accent-soft);
+    color: var(--ink-2);
+    border-radius: 0 var(--rad-sm) var(--rad-sm) 0;
+  }
+  .md-table {
+    border-collapse: collapse;
+    margin: 0.7em 0;
+    width: 100%;
+    font-size: 0.92em;
+  }
+  .md-th, .md-td {
+    border: 1px solid var(--border-hairline);
+    padding: 6px 10px;
+    text-align: left;
+  }
+  .md-th {
+    background: var(--bg-sunken);
+    font-weight: 600;
+    color: var(--ink-1);
+  }
+  .md-hr {
+    border: none;
+    border-top: 1px solid var(--border-hairline);
+    margin: 1em 0;
+  }
+  .md-a {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .md-strong {
+    font-weight: 600;
+    color: var(--ink-1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

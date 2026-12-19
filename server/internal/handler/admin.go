@@ -1,0 +1,1665 @@
+package handler
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"sso-server/internal/config"
+	"sso-server/internal/database"
+	"sso-server/internal/middleware"
+	"sso-server/internal/service"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// AdminHandler handles admin endpoints.
+type AdminHandler struct {
+	userService    *service.UserService
+	oauthService   *service.OAuthService
+	miniappService *service.MiniAppService
+	authService    *service.AuthService
+	db             *gorm.DB
+	cfg            *config.Config
+	ipService      *service.IPService
+	tokenService   *service.TokenService
+}
+
+// NewAdminHandler creates a new AdminHandler.
+func NewAdminHandler(
+	userService *service.UserService,
+	oauthService *service.OAuthService,
+	miniappService *service.MiniAppService,
+	db *gorm.DB,
+	cfg *config.Config,
+	ipService *service.IPService,
+	tokenService *service.TokenService,
+	authService *service.AuthService,
+) *AdminHandler {
+	return &AdminHandler{
+		userService:    userService,
+		oauthService:   oauthService,
+		miniappService: miniappService,
+		authService:    authService,
+		db:             db,
+		cfg:            cfg,
+		ipService:      ipService,
+		tokenService:   tokenService,
+	}
+}
+
+// ListUsers handles GET /api/admin/users.
+func (h *AdminHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
+	search := r.URL.Query().Get("search")
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	if page < 1 {
+		page = 1
+	}
+	pageSize, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
+	if pageSize < 1 || pageSize > 100 {
+		pageSize = 20
+	}
+
+	users, total, err := h.userService.ListUsers(search, page, pageSize)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "获取用户列表失败"})
+		return
+	}
+
+	// Fetch and populate last active times
+	userIds := make([]string, len(users))
+	for i, u := range users {
+		userIds[i] = u.ID
+	}
+	activeTimes, err := h.userService.GetLastActiveTimes(userIds)
+	if err == nil && activeTimes != nil {
+		for i := range users {
+			if t, ok := activeTimes[users[i].ID]; ok {
+				users[i].LastActiveAt = &t
+			}
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"users":     users,
+		"total":     total,
+		"page":      page,
+		"page_size": pageSize,
+	})
+}
+
+// SetUserStatus handles PUT /api/admin/users/{id}/status.
+func (h *AdminHandler) SetUserStatus(w http.ResponseWriter, r *http.Request) {
+	userID := chi.URLParam(r, "id")
+
+	var req struct {
+		IsActive bool `json:"is_active"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
+		return
+	}
+
+	// Prevent admin from disabling themselves
+	currentUser := middleware.UserFromContext(r.Context())
+	if currentUser != nil && currentUser.ID == userID {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能修改您自己的启用状态"})
+		return
+	}
+
+	if err := h.userService.SetUserStatus(userID, req.IsActive); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"message": "用户状态已更新"})
+}
+
+// UpdateUser handles PUT /api/admin/users/{id}.
+func (h *AdminHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
+	userID := chi.URLParam(r, "id")
+
+	var req struct {
+		DisplayName string `json:"display_name"`
+		Email       string `json:"email"`
+		Username    string `json:"username"`
+		Phone       string `json:"phone"`
+		Role        string `json:"role"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
+		return
+	}
+
+	// Fetch user first to validate current state
+	var user database.User
+	if err := h.db.First(&user, "id = ?", userID).Error; err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "用户不存在"})
+		return
+	}
+
+	// Protect Super Admin
+	isSuperAdmin := user.Username == "admin" || user.Email == "admin@sso.local"
+	if isSuperAdmin {
+		if req.Role != "" && req.Role != "admin" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能更改超级管理员的权限"})
+			return
+		}
+		if req.Username != "" && req.Username != "admin" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能修改超级管理员的用户名"})
+			return
+		}
+		if req.Email != "" && req.Email != "admin@sso.local" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能修改超级管理员的邮箱"})
+			return
+		}
+		if req.Phone != "" && req.Phone != "11111111111" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能修改超级管理员的手机号"})
+			return
+		}
+	} else {
+		// Prevent non-super admin from claiming username "admin" or email "admin@sso.local"
+		if req.Username == "admin" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能将用户名设置为 'admin'"})
+			return
+		}
+		if req.Email == "admin@sso.local" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能将邮箱设置为 'admin@sso.local'"})
+			return
+		}
+	}
+
+	// Prevent admin from changing their own role
+	currentUser := middleware.UserFromContext(r.Context())
+	if currentUser != nil && currentUser.ID == userID && req.Role != "" && req.Role != currentUser.Role {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能修改您自己的角色权限"})
+		return
+	}
+
+	// Validate role
+	if req.Role != "" && req.Role != "user" && req.Role != "admin" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "角色必须是 'user' 或 'admin'"})
+		return
+	}
+
+	// Validate duplicates to return friendly errors
+	if req.Username != "" && req.Username != user.Username {
+		if err := service.ValidateUsername(req.Username); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		var existing database.User
+		if err := h.db.Where("LOWER(username) = LOWER(?) AND id != ?", req.Username, userID).First(&existing).Error; err == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "用户名已被使用"})
+			return
+		}
+	}
+	if req.Email != "" && req.Email != user.Email {
+		var existing database.User
+		if err := h.db.Where("email = ?", req.Email).First(&existing).Error; err == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "邮箱已被使用"})
+			return
+		}
+	}
+	if req.Phone != "" && req.Phone != user.Phone {
+		var existing database.User
+		if err := h.db.Where("phone = ?", req.Phone).First(&existing).Error; err == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "手机号已被使用"})
+			return
+		}
+	}
+
+	updates := map[string]interface{}{}
+	if req.DisplayName != "" {
+		updates["display_name"] = req.DisplayName
+	}
+	if req.Email != "" && req.Email != user.Email {
+		updates["email"] = req.Email
+		updates["email_verified"] = true
+	}
+	if req.Username != "" {
+		updates["username"] = req.Username
+	}
+	if req.Phone != "" && req.Phone != user.Phone {
+		updates["phone"] = req.Phone
+		updates["phone_verified"] = true
+	}
+	if req.Role != "" {
+		updates["role"] = req.Role
+	}
+
+	if len(updates) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "没有需要更新的字段"})
+		return
+	}
+
+	if err := h.db.Model(&user).Updates(updates).Error; err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "更新用户信息失败"})
+		return
+	}
+
+	// Reload
+	h.db.First(&user, "id = ?", userID)
+	writeJSON(w, http.StatusOK, user)
+}
+
+// DeleteUser handles DELETE /api/admin/users/{id}.
+func (h *AdminHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
+	userID := chi.URLParam(r, "id")
+
+	// Ensure the current user is the superadmin
+	currentUser := middleware.UserFromContext(r.Context())
+	if currentUser == nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未登录"})
+		return
+	}
+
+	isSuperAdmin := currentUser.Username == "admin" || currentUser.Email == "admin@sso.local"
+	if !isSuperAdmin {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "只有超级管理员可以删除账号"})
+		return
+	}
+
+	// Prevent superadmin from deleting themselves
+	if userID == currentUser.ID {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能删除超级管理员自身账号"})
+		return
+	}
+
+	// Fetch target user first to validate they exist
+	var user database.User
+	if err := h.db.First(&user, "id = ?", userID).Error; err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "用户不存在"})
+		return
+	}
+
+	// Prevent deleting other admins if they are also superadmin
+	isTargetSuperAdmin := user.Username == "admin" || user.Email == "admin@sso.local"
+	if isTargetSuperAdmin {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能删除超级管理员账号"})
+		return
+	}
+
+	// Trigger backchannel logout for all user sessions before deleting
+	var sessions []database.Session
+	if err := h.db.Where("user_id = ?", userID).Find(&sessions).Error; err == nil {
+		var sessionIDs []string
+		for _, sess := range sessions {
+			sessionIDs = append(sessionIDs, sess.ID)
+		}
+		if len(sessionIDs) > 0 {
+			h.tokenService.TriggerBackchannelLogout(sessionIDs)
+		}
+	}
+
+	// Delete in a transaction to handle foreign key dependencies (like user_identities, sessions, consents, user_passkeys, etc.)
+	err := h.db.Transaction(func(tx *gorm.DB) error {
+		// Delete related records
+		if err := tx.Where("user_id = ?", userID).Delete(&database.UserIdentity{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", userID).Delete(&database.Session{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", userID).Delete(&database.RefreshToken{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", userID).Delete(&database.AuthorizationCode{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", userID).Delete(&database.Consent{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", userID).Delete(&database.UserPasskey{}).Error; err != nil {
+			return err
+		}
+		// Finally delete the user
+		if err := tx.Delete(&user).Error; err != nil {
+			return err
+		}
+		return nil
+	})
+
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "删除用户失败: " + err.Error()})
+		return
+	}
+
+	// Log audit trail
+	h.userService.LogAudit(currentUser.ID, "admin_delete_user", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+		"deleted_user_id":  userID,
+		"deleted_username": user.Username,
+	})
+
+	writeJSON(w, http.StatusOK, map[string]string{"message": "用户删除成功"})
+}
+
+// ListApps handles GET /api/admin/apps.
+func (h *AdminHandler) ListApps(w http.ResponseWriter, r *http.Request) {
+	apps, err := h.oauthService.ListApplications()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "获取应用列表失败"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"applications": apps,
+	})
+}
+
+// CreateApp handles POST /api/admin/apps.
+func (h *AdminHandler) CreateApp(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name                 string   `json:"name"`
+		RedirectURIs         []string `json:"redirect_uris"`
+		AllowedScopes        []string `json:"allowed_scopes"`
+		IsConfidential       bool     `json:"is_confidential"`
+		BackchannelLogoutURI string   `json:"backchannel_logout_uri"`
+		LogoURL              string   `json:"logo_url"`
+		HomepageURL          string   `json:"homepage_url"`
+		ForceHTTPS           bool     `json:"force_https"`
+		IsLaxRedirect        bool     `json:"is_lax_redirect"`
+		AppType              string   `json:"app_type"`
+		AllowAutoRegister    bool     `json:"allow_auto_register"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
+		return
+	}
+
+	if req.Name == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "应用名称不能为空"})
+		return
+	}
+
+	if len(req.RedirectURIs) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "必须填写至少一个回调地址 (Redirect URI)"})
+		return
+	}
+
+	if len(req.AllowedScopes) == 0 {
+		req.AllowedScopes = []string{"openid", "profile", "email"}
+	}
+
+	if req.AppType == "" {
+		req.AppType = "universal"
+	}
+
+	app, clientSecret, err := h.oauthService.CreateApplication(req.Name, req.RedirectURIs, req.AllowedScopes, req.IsConfidential, req.BackchannelLogoutURI, req.LogoURL, req.HomepageURL, req.ForceHTTPS, req.IsLaxRedirect, req.AppType, req.AllowAutoRegister)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "创建应用失败"})
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, map[string]interface{}{
+		"application":   app,
+		"client_secret": clientSecret,
+		"message":       "请立即保存 client_secret，后续将无法再次获取",
+	})
+}
+
+// UpdateApp handles PUT /api/admin/apps/{id}.
+func (h *AdminHandler) UpdateApp(w http.ResponseWriter, r *http.Request) {
+	appID := chi.URLParam(r, "id")
+
+	var req struct {
+		Name                 string   `json:"name"`
+		RedirectURIs         []string `json:"redirect_uris"`
+		AllowedScopes        []string `json:"allowed_scopes"`
+		BackchannelLogoutURI string   `json:"backchannel_logout_uri"`
+		LogoURL              string   `json:"logo_url"`
+		HomepageURL          string   `json:"homepage_url"`
+		ForceHTTPS           bool     `json:"force_https"`
+		IsLaxRedirect        bool     `json:"is_lax_redirect"`
+		AppType              string   `json:"app_type"`
+		AllowAutoRegister    bool     `json:"allow_auto_register"`
+		IsConfidential       bool     `json:"is_confidential"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
+		return
+	}
+
+	if req.AppType == "" {
+		req.AppType = "universal"
+	}
+
+	app, err := h.oauthService.UpdateApplication(appID, req.Name, req.RedirectURIs, req.AllowedScopes, req.BackchannelLogoutURI, req.LogoURL, req.HomepageURL, req.ForceHTTPS, req.IsLaxRedirect, req.AppType, req.AllowAutoRegister, req.IsConfidential)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, app)
+}
+
+// DeleteApp handles DELETE /api/admin/apps/{id}.
+func (h *AdminHandler) DeleteApp(w http.ResponseWriter, r *http.Request) {
+	appID := chi.URLParam(r, "id")
+
+	if err := h.oauthService.DeleteApplication(appID); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"message": "应用已删除"})
+}
+
+// GetAuditLogs handles GET /api/admin/logs.
+func (h *AdminHandler) GetAuditLogs(w http.ResponseWriter, r *http.Request) {
+	userID := r.URL.Query().Get("user_id")
+	action := r.URL.Query().Get("action")
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	if page < 1 {
+		page = 1
+	}
+	pageSize, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
+	if pageSize < 1 || pageSize > 100 {
+		pageSize = 20
+	}
+
+	logs, total, err := h.oauthService.GetAuditLogs(userID, action, page, pageSize)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "获取系统日志失败"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"logs":      logs,
+		"total":     total,
+		"page":      page,
+		"page_size": pageSize,
+	})
+}
+
+// GetStats handles GET /api/admin/stats.
+func (h *AdminHandler) GetStats(w http.ResponseWriter, r *http.Request) {
+	var totalUsers int64
+	h.db.Model(&database.User{}).Count(&totalUsers)
+
+	var todayUsers int64
+	today := time.Now().Truncate(24 * time.Hour)
+	h.db.Model(&database.User{}).Where("created_at >= ?", today).Count(&todayUsers)
+
+	var activeSessions int64
+	h.db.Model(&database.Session{}).Where("expires_at > ?", time.Now()).Count(&activeSessions)
+
+	var totalApps int64
+	h.db.Model(&database.Application{}).Count(&totalApps)
+
+	var recentLogs []database.AuditLog
+	h.db.Order("created_at DESC").Limit(8).Find(&recentLogs)
+
+	// Enrich logs with user info
+	type enrichedLog struct {
+		database.AuditLog
+		User *struct {
+			Username    string `json:"username"`
+			DisplayName string `json:"display_name"`
+			AvatarURL   string `json:"avatar_url"`
+		} `json:"user,omitempty"`
+	}
+
+	enriched := make([]enrichedLog, len(recentLogs))
+	for i, log := range recentLogs {
+		enriched[i] = enrichedLog{AuditLog: log}
+		var user database.User
+		if err := h.db.Select("username, display_name, avatar_url").First(&user, "id = ?", log.UserID).Error; err == nil {
+			enriched[i].User = &struct {
+				Username    string `json:"username"`
+				DisplayName string `json:"display_name"`
+				AvatarURL   string `json:"avatar_url"`
+			}{
+				Username:    user.Username,
+				DisplayName: user.DisplayName,
+				AvatarURL:   user.AvatarURL,
+			}
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"total_users":     totalUsers,
+		"today_users":     todayUsers,
+		"active_sessions": activeSessions,
+		"total_apps":      totalApps,
+		"recent_logs":     enriched,
+	})
+}
+
+// UploadXDB handles POST /api/admin/ip2region/upload.
+func (h *AdminHandler) UploadXDB(w http.ResponseWriter, r *http.Request) {
+	// 大文件上传：为本请求单独放宽读写超时（全局 Server 超时为 120s）
+	rc := http.NewResponseController(w)
+	uploadDeadline := time.Now().Add(15 * time.Minute)
+	_ = rc.SetReadDeadline(uploadDeadline)
+	_ = rc.SetWriteDeadline(uploadDeadline)
+
+	// Parse multipart form
+	// 官方 ip2region base_full_v4.xdb 已达 ~280MB，上限放宽到 512MB
+	err := r.ParseMultipartForm(512 << 20)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "解析表单数据失败（文件不得超过 512MB）"})
+		return
+	}
+
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "文件字段不能为空"})
+		return
+	}
+	defer file.Close()
+
+	dbType := r.FormValue("type") // "v4" or "v6"
+	if dbType != "v4" && dbType != "v6" {
+		// try to guess from filename
+		filename := strings.ToLower(header.Filename)
+		if strings.Contains(filename, "v4") {
+			dbType = "v4"
+		} else if strings.Contains(filename, "v6") {
+			dbType = "v6"
+		} else {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "无效的数据库类型，必须是 'v4' 或 'v6'"})
+			return
+		}
+	}
+
+	// Make sure target directory exists
+	dir := "./data/ip2region"
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "创建目标目录失败"})
+		return
+	}
+
+	targetPath := filepath.Join(dir, "base_full_"+dbType+".xdb")
+
+	// Write the file
+	out, err := os.OpenFile(targetPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存文件失败"})
+		return
+	}
+	defer out.Close()
+
+	_, err = io.Copy(out, file)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "写入文件内容失败"})
+		return
+	}
+
+	// Log audit
+	currentUser := middleware.UserFromContext(r.Context())
+	if currentUser != nil {
+		h.userService.LogAudit(currentUser.ID, "upload_ip2region_db", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"db_type": dbType,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"message": "成功上传 base_full_" + dbType + ".xdb"})
+}
+
+type IPDBStatusResponse struct {
+	V4 IPDBInfo `json:"v4"`
+	V6 IPDBInfo `json:"v6"`
+}
+
+type IPDBInfo struct {
+	Exists    bool   `json:"exists"`
+	Size      string `json:"size"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+func formatFileSize(bytes int64) string {
+	const unit = 1024
+	if bytes < unit {
+		return fmt.Sprintf("%d B", bytes)
+	}
+	div, exp := int64(unit), 0
+	for n := bytes / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
+}
+
+// GetIPDBStatus handles GET /api/admin/ip2region/status.
+func (h *AdminHandler) GetIPDBStatus(w http.ResponseWriter, r *http.Request) {
+	dir := "./data/ip2region"
+	v4Path := filepath.Join(dir, "base_full_v4.xdb")
+	v6Path := filepath.Join(dir, "base_full_v6.xdb")
+
+	getDBInfo := func(path string) IPDBInfo {
+		info, err := os.Stat(path)
+		if err != nil {
+			return IPDBInfo{
+				Exists:    false,
+				Size:      "-",
+				UpdatedAt: "-",
+			}
+		}
+		return IPDBInfo{
+			Exists:    true,
+			Size:      formatFileSize(info.Size()),
+			UpdatedAt: info.ModTime().Format("2006-01-02 15:04:05"),
+		}
+	}
+
+	writeJSON(w, http.StatusOK, IPDBStatusResponse{
+		V4: getDBInfo(v4Path),
+		V6: getDBInfo(v6Path),
+	})
+}
+
+// GetSocialConfigs handles GET /api/admin/social-configs.
+func (h *AdminHandler) GetSocialConfigs(w http.ResponseWriter, r *http.Request) {
+	var configs []database.SocialConfig
+	if err := h.db.Order("provider asc").Find(&configs).Error; err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "获取第三方配置失败"})
+		return
+	}
+
+	type socialConfigResponse struct {
+		Provider       string    `json:"provider"`
+		ClientID       string    `json:"client_id"`
+		HasSecret      bool      `json:"has_secret"`
+		RedirectURL    string    `json:"redirect_url"`
+		TeamID         string    `json:"team_id,omitempty"`
+		KeyID          string    `json:"key_id,omitempty"`
+		HasPrivateKey  bool      `json:"has_private_key"`
+		PrivateKeyPath string    `json:"private_key_path,omitempty"`
+		IsActive       bool      `json:"is_active"`
+		UpdatedAt      time.Time `json:"updated_at"`
+	}
+
+	var responses []socialConfigResponse
+	for _, c := range configs {
+		responses = append(responses, socialConfigResponse{
+			Provider:       c.Provider,
+			ClientID:       c.ClientID,
+			HasSecret:      c.ClientSecret != "",
+			RedirectURL:    c.RedirectURL,
+			TeamID:         c.TeamID,
+			KeyID:          c.KeyID,
+			HasPrivateKey:  c.PrivateKeyPEM != "" || c.PrivateKeyPath != "",
+			PrivateKeyPath: c.PrivateKeyPath,
+			IsActive:       c.IsActive,
+			UpdatedAt:      c.UpdatedAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, responses)
+}
+
+// UpdateSocialConfig handles PUT /api/admin/social-configs/{provider}.
+func (h *AdminHandler) UpdateSocialConfig(w http.ResponseWriter, r *http.Request) {
+	providerName := chi.URLParam(r, "provider")
+
+	var req database.SocialConfig
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
+		return
+	}
+
+	// Fetch existing to preserve fields or make sure it's valid
+	var config database.SocialConfig
+	if err := h.db.First(&config, "provider = ?", providerName).Error; err != nil {
+		// If not found, set the provider name
+		config.Provider = providerName
+	}
+
+	config.ClientID = req.ClientID
+	// 掩码值（含 *）表示前端回显未修改，跳过写入；提交 clear 显式清除；真实值以 AES-256-GCM 加密落库（ENC: 前缀）
+	if strings.EqualFold(strings.TrimSpace(req.ClientSecret), "clear") {
+		config.ClientSecret = ""
+	} else if req.ClientSecret != "" && !strings.Contains(req.ClientSecret, "*") {
+		config.ClientSecret = service.EncryptSecretWithKey(h.cfg.EncryptionKey, req.ClientSecret)
+	}
+	config.RedirectURL = req.RedirectURL
+	config.IsActive = req.IsActive
+	config.TeamID = req.TeamID
+	config.KeyID = req.KeyID
+	config.PrivateKeyPath = req.PrivateKeyPath
+	// Apple 私钥 PEM 同样是高敏感凭据，掩码跳过、真实值加密存储
+	if strings.EqualFold(strings.TrimSpace(req.PrivateKeyPEM), "clear") {
+		config.PrivateKeyPEM = ""
+	} else if req.PrivateKeyPEM != "" && !strings.Contains(req.PrivateKeyPEM, "*") {
+		config.PrivateKeyPEM = service.EncryptSecretWithKey(h.cfg.EncryptionKey, req.PrivateKeyPEM)
+	}
+	config.UpdatedAt = time.Now()
+
+	if err := h.db.Save(&config).Error; err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存第三方配置失败"})
+		return
+	}
+
+	// Log audit
+	currentUser := middleware.UserFromContext(r.Context())
+	if currentUser != nil {
+		h.userService.LogAudit(currentUser.ID, "update_social_config", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"provider":  providerName,
+			"is_active": config.IsActive,
+		})
+	}
+
+	// 响应中不回传任何密钥明文/密文，统一掩码
+	resp := config
+	if resp.ClientSecret != "" {
+		resp.ClientSecret = MaskSecret(service.DecryptSecretWithKey(h.cfg.EncryptionKey, resp.ClientSecret))
+	}
+	if resp.PrivateKeyPEM != "" {
+		resp.PrivateKeyPEM = "****"
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// GetSystemSettings handles GET /api/admin/system-settings.
+func (h *AdminHandler) GetSystemSettings(w http.ResponseWriter, r *http.Request) {
+	var settings []database.SystemSetting
+	if err := h.db.Find(&settings).Error; err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "加载系统设置失败"})
+		return
+	}
+
+	res := make(map[string]string)
+	for _, s := range settings {
+		if strings.HasPrefix(s.Key, "well_known_") || strings.HasPrefix(s.Key, "wechat_verify_") {
+			continue
+		}
+		res[s.Key] = s.Value
+	}
+
+	h.maskSensitiveSettings(res)
+
+	// Fallback to config if session_expiry not configured in database
+	if _, ok := res["session_expiry"]; !ok {
+		res["session_expiry"] = h.cfg.SessionExpiry.String()
+	}
+	if _, ok := res["max_user_sessions"]; !ok {
+		res["max_user_sessions"] = "10"
+	}
+	if _, ok := res["frontend_url"]; !ok {
+		res["frontend_url"] = h.cfg.FrontendURL
+	}
+	if _, ok := res["additional_cors_origins"]; !ok {
+		res["additional_cors_origins"] = strings.Join(h.cfg.AdditionalCORSOrigins, ",")
+	}
+	if _, ok := res["jwt_expiry"]; !ok {
+		res["jwt_expiry"] = h.cfg.JWTExpiry.String()
+	}
+	if _, ok := res["rate_limit_auth"]; !ok {
+		res["rate_limit_auth"] = strconv.Itoa(h.cfg.RateLimitAuth)
+	}
+	if _, ok := res["rate_limit_code"]; !ok {
+		res["rate_limit_code"] = strconv.Itoa(h.cfg.RateLimitCode)
+	}
+	if _, ok := res["rate_limit_general"]; !ok {
+		res["rate_limit_general"] = strconv.Itoa(h.cfg.RateLimitGeneral)
+	}
+	if _, ok := res["auto_consent"]; !ok {
+		res["auto_consent"] = "false"
+	}
+
+	writeJSON(w, http.StatusOK, res)
+}
+
+// UpdateSystemSettings handles PUT /api/admin/system-settings.
+func (h *AdminHandler) UpdateSystemSettings(w http.ResponseWriter, r *http.Request) {
+	var req map[string]string
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
+		return
+	}
+
+	// Begin transaction to save all settings
+	err := h.db.Transaction(func(tx *gorm.DB) error {
+		for key, val := range req {
+			if strings.HasPrefix(key, "well_known_") || strings.HasPrefix(key, "wechat_verify_") {
+				continue
+			}
+
+			// Validate session_expiry if present
+			if key == "session_expiry" {
+				if val == "" {
+					return fmt.Errorf("会话有效时长不能为空")
+				}
+				dur, err := time.ParseDuration(val)
+				if err != nil {
+					return fmt.Errorf("无效的会话有效时长格式: %v", err)
+				}
+				if dur < 1*time.Minute {
+					return fmt.Errorf("会话有效时长不能少于 1 分钟")
+				}
+			}
+
+			// Validate max_user_sessions if present
+			if key == "max_user_sessions" && val != "" {
+				limit, err := strconv.Atoi(val)
+				if err != nil || limit <= 0 {
+					return fmt.Errorf("最大活动会话数必须是大于 0 的有效整数")
+				}
+			}
+
+			// Validate jwt_expiry if present
+			if key == "jwt_expiry" && val != "" {
+				dur, err := time.ParseDuration(val)
+				if err != nil {
+					return fmt.Errorf("无效的 JWT 有效时长格式: %v", err)
+				}
+				if dur <= 0 {
+					return fmt.Errorf("JWT 有效时长必须大于 0")
+				}
+			}
+
+			// Validate rate limits if present (must be integer and > 0)
+			if (key == "rate_limit_auth" || key == "rate_limit_code" || key == "rate_limit_general") && val != "" {
+				limit, err := strconv.Atoi(val)
+				if err != nil || limit <= 0 {
+					return fmt.Errorf("限流值必须是大于 0 的有效整数")
+				}
+			}
+
+			// Validate smtp_port if present (must be integer)
+			if key == "smtp_port" && val != "" {
+				if _, err := strconv.Atoi(val); err != nil {
+					return fmt.Errorf("SMTP 端口必须是有效的整数")
+				}
+			}
+
+			// 全局微信小程序 AppSecret：AES-256-GCM 加密存储；
+			// 前端回填的掩码值（含 *）视为「不修改」，避免覆盖真实密钥。
+			if key == service.SettingMiniAppSecret || key == service.SettingLLMAPIKey {
+				if strings.Contains(val, "*") {
+					continue
+				}
+				if val == "clear" {
+					val = ""
+				} else {
+					val = service.EncryptSecretWithKey(h.cfg.EncryptionKey, val)
+				}
+			}
+
+			// Save or update key
+			var setting database.SystemSetting
+			err := tx.First(&setting, "key = ?", key).Error
+			if err != nil {
+				// Create new
+				setting = database.SystemSetting{
+					Key:       key,
+					Value:     val,
+					UpdatedAt: time.Now(),
+				}
+			} else {
+				// Update existing
+				setting.Value = val
+				setting.UpdatedAt = time.Now()
+			}
+			if err := tx.Save(&setting).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	// Log audit
+	currentUser := middleware.UserFromContext(r.Context())
+	if currentUser != nil {
+		meta := make(map[string]interface{})
+		for k, v := range req {
+			if k == "smtp_password" || k == "sms_access_secret" || k == service.SettingMiniAppSecret || k == service.SettingLLMAPIKey {
+				meta[k] = "****"
+			} else {
+				meta[k] = v
+			}
+		}
+		h.userService.LogAudit(currentUser.ID, "update_system_settings", ExtractIP(r), r.UserAgent(), meta)
+	}
+
+	// Fetch and return the full map of current settings
+	var settings []database.SystemSetting
+	res := make(map[string]string)
+	if err := h.db.Find(&settings).Error; err == nil {
+		for _, s := range settings {
+			if strings.HasPrefix(s.Key, "well_known_") || strings.HasPrefix(s.Key, "wechat_verify_") {
+				continue
+			}
+			res[s.Key] = s.Value
+		}
+	} else {
+		res = req
+	}
+	h.maskSensitiveSettings(res)
+
+	writeJSON(w, http.StatusOK, res)
+}
+
+// GetUserIdentities handles GET /api/admin/users/{id}/identities.
+func (h *AdminHandler) GetUserIdentities(w http.ResponseWriter, r *http.Request) {
+	userID := chi.URLParam(r, "id")
+
+	var identities []database.UserIdentity
+	if err := h.db.Where("user_id = ?", userID).Find(&identities).Error; err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "加载用户绑定关系失败"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, identities)
+}
+
+// DeleteUserIdentity handles DELETE /api/admin/users/{id}/identities/{identityId}.
+func (h *AdminHandler) DeleteUserIdentity(w http.ResponseWriter, r *http.Request) {
+	userID := chi.URLParam(r, "id")
+	identityID := chi.URLParam(r, "identityId")
+
+	var identity database.UserIdentity
+	if err := h.db.Where("id = ? AND user_id = ?", identityID, userID).First(&identity).Error; err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "未找到该绑定关系"})
+		return
+	}
+
+	var user database.User
+	if err := h.db.First(&user, "id = ?", userID).Error; err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "用户不存在"})
+		return
+	}
+
+	if err := h.db.Delete(&identity).Error; err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "解除绑定失败"})
+		return
+	}
+
+	// Log audit
+	currentUser := middleware.UserFromContext(r.Context())
+	if currentUser != nil {
+		h.userService.LogAudit(currentUser.ID, "admin_unbind_social", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"target_user_id":  userID,
+			"target_username": user.Username,
+			"provider":        identity.Provider,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"message": "绑定关系解除成功"})
+}
+
+// UnbindUserEmail handles DELETE /api/admin/users/{id}/email.
+func (h *AdminHandler) UnbindUserEmail(w http.ResponseWriter, r *http.Request) {
+	userID := chi.URLParam(r, "id")
+
+	var user database.User
+	if err := h.db.First(&user, "id = ?", userID).Error; err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "用户不存在"})
+		return
+	}
+
+	oldEmail := user.Email
+	if oldEmail == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "邮箱已处于解绑状态"})
+		return
+	}
+
+	// Protect Super Admin
+	isSuperAdmin := user.Username == "admin" || user.Email == "admin@sso.local"
+	if isSuperAdmin {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能解绑超级管理员的邮箱"})
+		return
+	}
+
+	// Clear email fields
+	err := h.db.Model(&user).Updates(map[string]interface{}{
+		"email":          "",
+		"email_verified": false,
+		"email_bound_at": nil,
+	}).Error
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "解绑邮箱失败"})
+		return
+	}
+
+	// Log audit
+	currentUser := middleware.UserFromContext(r.Context())
+	if currentUser != nil {
+		h.userService.LogAudit(currentUser.ID, "admin_unbind_email", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"target_user_id":  userID,
+			"target_username": user.Username,
+			"email":           oldEmail,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"message": "邮箱解绑成功"})
+}
+
+// UnbindUserPhone handles DELETE /api/admin/users/{id}/phone.
+func (h *AdminHandler) UnbindUserPhone(w http.ResponseWriter, r *http.Request) {
+	userID := chi.URLParam(r, "id")
+
+	var user database.User
+	if err := h.db.First(&user, "id = ?", userID).Error; err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "用户不存在"})
+		return
+	}
+
+	// Protect Super Admin
+	isSuperAdmin := user.Username == "admin" || user.Email == "admin@sso.local"
+	if isSuperAdmin {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能解绑超级管理员的手机号"})
+		return
+	}
+
+	oldPhone := user.Phone
+	if oldPhone == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "手机号已处于解绑状态"})
+		return
+	}
+
+	// Clear phone fields
+	err := h.db.Model(&user).Updates(map[string]interface{}{
+		"phone":          "",
+		"phone_verified": false,
+		"phone_bound_at": nil,
+	}).Error
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "解绑手机号失败"})
+		return
+	}
+
+	// Log audit
+	currentUser := middleware.UserFromContext(r.Context())
+	if currentUser != nil {
+		h.userService.LogAudit(currentUser.ID, "admin_unbind_phone", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"target_user_id":  userID,
+			"target_username": user.Username,
+			"phone":           oldPhone,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"message": "手机号解绑成功"})
+}
+
+// ResetUser2FA handles POST /api/admin/users/{id}/2fa/disable.
+func (h *AdminHandler) ResetUser2FA(w http.ResponseWriter, r *http.Request) {
+	userID := chi.URLParam(r, "id")
+
+	var user database.User
+	if err := h.db.First(&user, "id = ?", userID).Error; err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "用户不存在"})
+		return
+	}
+
+	// Disable 2FA
+	err := h.db.Model(&user).Update("two_factor_enabled", false).Error
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "重置两步验证失败"})
+		return
+	}
+
+	// Log audit
+	currentUser := middleware.UserFromContext(r.Context())
+	if currentUser != nil {
+		h.userService.LogAudit(currentUser.ID, "admin_reset_2fa", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"target_user_id":  userID,
+			"target_username": user.Username,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"message": "两步验证已成功重置为禁用状态"})
+}
+
+// AdminUnbindTOTP handles DELETE /api/admin/users/{id}/totp.
+func (h *AdminHandler) AdminUnbindTOTP(w http.ResponseWriter, r *http.Request) {
+	userID := chi.URLParam(r, "id")
+
+	var user database.User
+	if err := h.db.First(&user, "id = ?", userID).Error; err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "用户不存在"})
+		return
+	}
+
+	_, err := h.userService.UnbindTOTP(userID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "解绑验证器失败"})
+		return
+	}
+
+	// Log audit
+	currentUser := middleware.UserFromContext(r.Context())
+	if currentUser != nil {
+		h.userService.LogAudit(currentUser.ID, "admin_unbind_totp", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"target_user_id":  userID,
+			"target_username": user.Username,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"message": "已成功解绑身份验证器"})
+}
+
+// GenerateUserPasswordResetCode 处理 POST /api/admin/users/{id}/password-reset-code，
+// 为指定用户生成一次性找回密码重置码并记录管理员操作审计（不记录重置码明文）。
+func (h *AdminHandler) GenerateUserPasswordResetCode(w http.ResponseWriter, r *http.Request) {
+	userID := chi.URLParam(r, "id")
+
+	var req struct {
+		ExpiresInMinutes int `json:"expires_in_minutes"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
+			return
+		}
+	}
+
+	expiresInMinutes := 30
+	if req.ExpiresInMinutes != 0 {
+		if req.ExpiresInMinutes < 5 || req.ExpiresInMinutes > 1440 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "有效期需在 5 分钟至 24 小时之间"})
+			return
+		}
+		expiresInMinutes = req.ExpiresInMinutes
+	}
+
+	var user database.User
+	if err := h.db.First(&user, "id = ?", userID).Error; err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "用户不存在"})
+		return
+	}
+
+	currentUser := middleware.UserFromContext(r.Context())
+	isTargetSuperAdmin := user.Username == "admin" || user.Email == "admin@sso.local"
+	if isTargetSuperAdmin && (currentUser == nil || currentUser.Username != "admin") {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权为超级管理员生成密码重置码"})
+		return
+	}
+
+	code, expiresAt, err := h.authService.GenerateAdminPasswordResetCode(user.ID, time.Duration(expiresInMinutes)*time.Minute)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeError(err)})
+		return
+	}
+
+	if currentUser != nil {
+		h.userService.LogAudit(currentUser.ID, "admin_generate_password_reset_code", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"target_user_id":     user.ID,
+			"target_username":    user.Username,
+			"expires_in_minutes": expiresInMinutes,
+			"expires_at":         expiresAt.Format(time.RFC3339),
+		})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"code":               code,
+		"expires_at":         expiresAt.Format(time.RFC3339),
+		"expires_in_minutes": expiresInMinutes,
+		"reset_path":         "/reset-password?code=" + code,
+		"user": map[string]interface{}{
+			"id":           user.ID,
+			"username":     user.Username,
+			"display_name": user.DisplayName,
+		},
+	})
+}
+
+// GetUserSessions handles GET /api/admin/users/{id}/sessions
+func (h *AdminHandler) GetUserSessions(w http.ResponseWriter, r *http.Request) {
+	userID := chi.URLParam(r, "id")
+	var sessions []database.Session
+	err := h.db.Where("user_id = ?", userID).Order("created_at DESC").Find(&sessions).Error
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "获取会话列表失败"})
+		return
+	}
+
+	type ipHistoryResponse struct {
+		IPAddress string    `json:"ip_address"`
+		Location  string    `json:"location"`
+		CreatedAt time.Time `json:"created_at"`
+	}
+
+	type sessionResponse struct {
+		database.Session
+		Location           string              `json:"location"`
+		LastActiveLocation string              `json:"last_active_location"`
+		IPHistory          []ipHistoryResponse `json:"ip_history"`
+	}
+
+	res := make([]sessionResponse, len(sessions))
+	for i, s := range sessions {
+		var history []database.SessionIPHistory
+		h.db.Where("session_id = ?", s.ID).Order("created_at DESC").Find(&history)
+
+		historyRes := make([]ipHistoryResponse, len(history))
+		for j, hItem := range history {
+			historyRes[j] = ipHistoryResponse{
+				IPAddress: hItem.IPAddress, // Admin gets unmasked IP
+				Location:  formatFullLocation(hItem.Location),
+				CreatedAt: hItem.CreatedAt,
+			}
+		}
+
+		res[i] = sessionResponse{
+			Session:            s,
+			Location:           formatFullLocation(h.ipService.Lookup(s.IPAddress)),
+			LastActiveLocation: formatFullLocation(h.ipService.Lookup(s.LastActiveIP)),
+			IPHistory:          historyRes,
+		}
+	}
+
+	writeJSON(w, http.StatusOK, res)
+}
+
+func formatFullLocation(loc string) string {
+	if loc == "本地内网" || loc == "未知" || loc == "" {
+		return loc
+	}
+	loc = strings.ReplaceAll(loc, " 0 ", " ")
+	loc = strings.TrimSuffix(loc, " 0")
+	return loc
+}
+
+// RevokeUserSession handles DELETE /api/admin/users/{id}/sessions/{sessionId}
+func (h *AdminHandler) RevokeUserSession(w http.ResponseWriter, r *http.Request) {
+	userID := chi.URLParam(r, "id")
+	sessionID := chi.URLParam(r, "sessionId")
+	h.tokenService.TriggerBackchannelLogout([]string{sessionID})
+	err := h.db.Where("id = ? AND user_id = ?", sessionID, userID).Delete(&database.Session{}).Error
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "撤销会话失败"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"message": "会话已成功撤销"})
+}
+
+// GetUserPasskeys handles GET /api/admin/users/{id}/passkeys.
+func (h *AdminHandler) GetUserPasskeys(w http.ResponseWriter, r *http.Request) {
+	userID := chi.URLParam(r, "id")
+
+	var passkeys []database.UserPasskey
+	if err := h.db.Where("user_id = ?", userID).Find(&passkeys).Error; err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "加载用户通行密钥失败"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, passkeys)
+}
+
+// DeleteUserPasskey handles DELETE /api/admin/users/{id}/passkeys/{passkeyId}.
+func (h *AdminHandler) DeleteUserPasskey(w http.ResponseWriter, r *http.Request) {
+	userID := chi.URLParam(r, "id")
+	passkeyID := chi.URLParam(r, "passkeyId")
+
+	var passkey database.UserPasskey
+	if err := h.db.Where("id = ? AND user_id = ?", passkeyID, userID).First(&passkey).Error; err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "未找到该通行密钥"})
+		return
+	}
+
+	var user database.User
+	if err := h.db.First(&user, "id = ?", userID).Error; err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "用户不存在"})
+		return
+	}
+
+	if err := h.db.Delete(&passkey).Error; err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "删除通行密钥失败"})
+		return
+	}
+
+	// Log audit
+	currentUser := middleware.UserFromContext(r.Context())
+	if currentUser != nil {
+		h.userService.LogAudit(currentUser.ID, "admin_unbind_passkey", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"target_user_id":  userID,
+			"target_username": user.Username,
+			"credential_id":   passkeyID,
+			"display_name":    passkey.DisplayName,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"message": "通行密钥解绑成功"})
+}
+
+// GetAppAuthorizedUsers handles GET /api/admin/apps/{id}/authorized-users.
+func (h *AdminHandler) GetAppAuthorizedUsers(w http.ResponseWriter, r *http.Request) {
+	appID := chi.URLParam(r, "id")
+	if appID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "缺少应用 ID"})
+		return
+	}
+
+	type AuthUser struct {
+		ConsentID     string    `json:"consent_id"`
+		UserID        string    `json:"user_id"`
+		Username      string    `json:"username"`
+		DisplayName   string    `json:"display_name"`
+		Email         string    `json:"email"`
+		Phone         string    `json:"phone"`
+		AvatarURL     string    `json:"avatar_url"`
+		GrantedScopes string    `json:"granted_scopes"`
+		AuthorizedAt  time.Time `json:"authorized_at"`
+	}
+
+	var users []AuthUser
+	err := h.db.Table("consents").
+		Select("consents.id as consent_id, consents.user_id, users.username, users.display_name, users.email, users.phone, users.avatar_url, consents.granted_scopes, consents.created_at as authorized_at").
+		Joins("JOIN users ON consents.user_id = users.id").
+		Where("consents.app_id = ?", appID).
+		Order("consents.created_at DESC").
+		Scan(&users).Error
+
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "获取已授权用户列表失败"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, users)
+}
+
+// GetAppLogs handles GET /api/admin/apps/{id}/logs.
+func (h *AdminHandler) GetAppLogs(w http.ResponseWriter, r *http.Request) {
+	appID := chi.URLParam(r, "id")
+	if appID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "缺少应用 ID"})
+		return
+	}
+
+	// Fetch client ID of the app
+	var app database.Application
+	if err := h.db.First(&app, "id = ?", appID).Error; err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "应用不存在"})
+		return
+	}
+
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	if page < 1 {
+		page = 1
+	}
+	pageSize, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
+	if pageSize < 1 || pageSize > 100 {
+		pageSize = 10
+	}
+
+	// Count total logs matching client_id
+	var total int64
+	query := h.db.Model(&database.AuditLog{}).Where("metadata LIKE ?", "%\"client_id\":\""+app.ClientID+"\"%")
+	if err := query.Count(&total).Error; err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "统计日志数量失败"})
+		return
+	}
+
+	// Fetch logs where metadata contains client_id with pagination
+	type enrichedLog struct {
+		database.AuditLog
+		User *struct {
+			Username    string `json:"username"`
+			DisplayName string `json:"display_name"`
+			AvatarURL   string `json:"avatar_url"`
+		} `json:"user,omitempty"`
+	}
+
+	var logs []database.AuditLog
+	offset := (page - 1) * pageSize
+	err := query.Order("created_at DESC").Offset(offset).Limit(pageSize).Find(&logs).Error
+
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "获取日志失败"})
+		return
+	}
+
+	// Enrich logs with user info
+	enriched := make([]enrichedLog, len(logs))
+	for i, log := range logs {
+		enriched[i] = enrichedLog{AuditLog: log}
+		var user database.User
+		if err := h.db.Select("username, display_name, avatar_url").First(&user, "id = ?", log.UserID).Error; err == nil {
+			enriched[i].User = &struct {
+				Username    string `json:"username"`
+				DisplayName string `json:"display_name"`
+				AvatarURL   string `json:"avatar_url"`
+			}{
+				Username:    user.Username,
+				DisplayName: user.DisplayName,
+				AvatarURL:   user.AvatarURL,
+			}
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"logs":      enriched,
+		"total":     total,
+		"page":      page,
+		"page_size": pageSize,
+	})
+}
+
+// RevokeConsentByAdmin handles DELETE /api/admin/consents/{id}.
+func (h *AdminHandler) RevokeConsentByAdmin(w http.ResponseWriter, r *http.Request) {
+	consentID := chi.URLParam(r, "id")
+	if consentID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "缺少授权 ID"})
+		return
+	}
+
+	// Fetch consent first
+	var consent database.Consent
+	if err := h.db.First(&consent, "id = ?", consentID).Error; err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "未找到授权记录"})
+		return
+	}
+
+	// Fetch app name and client id
+	var app database.Application
+	_ = h.db.Select("name, client_id").First(&app, "id = ?", consent.AppID)
+
+	// Delete consent
+	if err := h.db.Delete(&consent).Error; err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "取消授权失败"})
+		return
+	}
+
+	// Log audit event
+	h.userService.LogAudit(consent.UserID, "app_unauthorize", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+		"app_name":  app.Name,
+		"client_id": app.ClientID,
+		"by_admin":  true,
+	})
+
+	writeJSON(w, http.StatusOK, map[string]string{"message": "已成功取消该用户的应用授权"})
+}
+
+// UploadAppLogo handles POST /api/admin/apps/upload-logo.
+func (h *AdminHandler) UploadAppLogo(w http.ResponseWriter, r *http.Request) {
+	// Limit body size to 2MB
+	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+	if err := r.ParseMultipartForm(2 << 20); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "文件大小超出 2MB 限制"})
+		return
+	}
+
+	file, header, err := r.FormFile("logo")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "未找到上传的文件"})
+		return
+	}
+	defer file.Close()
+
+	// Check content type
+	contentType := header.Header.Get("Content-Type")
+	allowedTypes := map[string]string{
+		"image/jpeg": ".jpg",
+		"image/png":  ".png",
+		"image/gif":  ".gif",
+		"image/webp": ".webp",
+	}
+
+	ext, ok := allowedTypes[contentType]
+	if !ok {
+		origExt := filepath.Ext(header.Filename)
+		if origExt == ".jpg" || origExt == ".jpeg" {
+			ext = ".jpg"
+		} else if origExt == ".png" {
+			ext = ".png"
+		} else if origExt == ".gif" {
+			ext = ".gif"
+		} else if origExt == ".webp" {
+			ext = ".webp"
+		} else {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "仅支持 JPG, PNG, GIF, WEBP 格式图片"})
+			return
+		}
+	}
+
+	// Generate filename using UUID
+	filename := uuid.New().String() + ext
+	uploadDir := "./data/uploads"
+
+	if err := os.MkdirAll(uploadDir, 0755); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "无法创建上传目录"})
+		return
+	}
+
+	destPath := filepath.Join(uploadDir, filename)
+	out, err := os.Create(destPath)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "无法保存文件"})
+		return
+	}
+	defer out.Close()
+
+	if _, err := io.Copy(out, file); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "复制文件失败"})
+		return
+	}
+
+	logoURL := "/uploads/" + filename
+	writeJSON(w, http.StatusOK, map[string]string{"logo_url": logoURL})
+}
+
+// GetMiniAppCredentials handles GET /api/admin/apps/{id}/miniapp-credentials.
+//
+// 返回该应用独立的微信小程序凭据。AppSecret 永不回传明文，只给出掩码与配置状态。
+func (h *AdminHandler) GetMiniAppCredentials(w http.ResponseWriter, r *http.Request) {
+	appID := chi.URLParam(r, "id")
+
+	if _, err := h.applicationOr404(w, appID); err != nil {
+		return
+	}
+
+	rows, err := h.miniappService.ListMiniapps(appID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": sanitizeError(err)})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"items": h.miniappItemsJSON(rows),
+		// 应用未挂任何小程序时，请求回落到全局设置（系统设置中的 wechat_miniapp_app_id / _secret）。
+		"global_fallback": h.globalMiniAppConfigured(),
+	})
+}
+
+// UpdateMiniAppCredentials handles PUT /api/admin/apps/{id}/miniapp-credentials.
+//
+// 入参：{ "app_id": "wx...", "app_secret": "..." }
+// AppSecret 以 AES-256-GCM 加密存储（ENC: 前缀，需配置 ENCRYPTION_KEY）；
+// 若提交的是掩码值（含 *）则保留原有密文，避免前端回填导致密钥被覆盖。
+func (h *AdminHandler) UpdateMiniAppCredentials(w http.ResponseWriter, r *http.Request) {
+	appID := chi.URLParam(r, "id")
+
+	app, err := h.applicationOr404(w, appID)
+	if err != nil {
+		return
+	}
+
+	var req struct {
+		Items []service.MiniAppInput `json:"items"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
+		return
+	}
+
+	// 掩码值 = 不修改密钥：置空后 service 层视为保留原密文
+	for i := range req.Items {
+		if strings.Contains(req.Items[i].WxSecret, "*") {
+			req.Items[i].WxSecret = ""
+		}
+	}
+
+	rows, err := h.miniappService.ReplaceMiniApps(appID, req.Items)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeError(err)})
+		return
+	}
+
+	if currentUser := middleware.UserFromContext(r.Context()); currentUser != nil {
+		wxIDs := make([]string, 0, len(rows))
+		for _, row := range rows {
+			wxIDs = append(wxIDs, row.WxAppID)
+		}
+		h.userService.LogAudit(currentUser.ID, "update_app_miniapp_credentials", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"app_id":     app.ID,
+			"app_name":   app.Name,
+			"wx_app_ids": wxIDs,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"message": "微信小程序凭据已保存",
+		"items":   h.miniappItemsJSON(rows),
+	})
+}
+
+// applicationOr404 校验应用存在；不存在时写 404 响应并返回错误。
+func (h *AdminHandler) applicationOr404(w http.ResponseWriter, appID string) (*database.Application, error) {
+	var app database.Application
+	if err := h.db.First(&app, "id = ?", appID).Error; err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "应用不存在"})
+		return nil, err
+	}
+	return &app, nil
+}
+
+// miniappItemsJSON 将小程序凭据条目转为管理端视图（secret 仅掩码）。
+func (h *AdminHandler) miniappItemsJSON(rows []database.ApplicationMiniapp) []map[string]interface{} {
+	items := make([]map[string]interface{}, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, map[string]interface{}{
+			"id":                row.ID,
+			"wx_app_id":         row.WxAppID,
+			"remark":            row.Remark,
+			"app_secret_masked": MaskSecret(service.DecryptSecretWithKey(h.cfg.EncryptionKey, row.WxSecret)),
+			"configured":        row.WxAppID != "" && row.WxSecret != "",
+			"encrypted":         service.IsEncryptedSecret(row.WxSecret),
+		})
+	}
+	return items
+}
+
+// globalMiniAppConfigured 报告系统设置中是否配置了全局兜底的小程序凭据。
+func (h *AdminHandler) globalMiniAppConfigured() bool {
+	return database.GetSetting(h.db, service.SettingMiniAppID, "") != "" &&
+		database.GetSetting(h.db, service.SettingMiniAppSecret, "") != ""
+}
+
+// maskSensitiveSettings 将系统设置中的敏感值替换为掩码后再回传给管理端，
+// 目前覆盖全局微信小程序 AppSecret（以 ENC: 密文存储，需先解密再掩码）。
+func (h *AdminHandler) maskSensitiveSettings(res map[string]string) {
+	if res == nil {
+		return
+	}
+	if v, ok := res[service.SettingMiniAppSecret]; ok && v != "" {
+		res[service.SettingMiniAppSecret] = MaskSecret(service.DecryptSecretWithKey(h.cfg.EncryptionKey, v))
+	}
+	if v, ok := res[service.SettingLLMAPIKey]; ok && v != "" {
+		res[service.SettingLLMAPIKey] = MaskSecret(service.DecryptSecretWithKey(h.cfg.EncryptionKey, v))
+	}
+}

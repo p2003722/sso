@@ -1,0 +1,1 @@
+ALTER TABLE applications ADD COLUMN app_type VARCHAR(20) NOT NULL DEFAULT 'web';

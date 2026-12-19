@@ -1,0 +1,46 @@
+{
+  "name": "sso-miniapp-sdk",
+  "version": "1.0.0",
+  "description": "SSO 统一身份认证中心 —— 微信小程序 / App / H5 / uni-app 通用客户端 SDK（零第三方依赖）",
+  "keywords": [
+    "sso",
+    "oidc",
+    "oauth2",
+    "wechat",
+    "miniprogram",
+    "小程序",
+    "sdk"
+  ],
+  "license": "MIT",
+  "sideEffects": false,
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "npm run clean && npm run build:esm && npm run build:cjs && npm run build:types && npm run build:pkgmarkers",
+    "build:esm": "tsc -p tsconfig.json --module es2020 --outDir dist/esm",
+    "build:cjs": "tsc -p tsconfig.json --module commonjs --outDir dist/cjs",
+    "build:types": "tsc -p tsconfig.json --declaration --emitDeclarationOnly --outDir dist/types",
+    "test": "npm run build && node --test test/*.test.js",
+    "build:pkgmarkers": "node -e \"const fs=require('fs');fs.writeFileSync('dist/esm/package.json',JSON.stringify({type:'module'},null,2));fs.writeFileSync('dist/cjs/package.json',JSON.stringify({type:'commonjs'},null,2));\""
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

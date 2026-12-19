@@ -1,0 +1,1 @@
+ALTER TABLE applications ADD COLUMN allow_auto_register BOOLEAN NOT NULL DEFAULT FALSE;

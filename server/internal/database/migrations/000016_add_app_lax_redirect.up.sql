@@ -1,0 +1,1 @@
+ALTER TABLE applications ADD COLUMN is_lax_redirect BOOLEAN NOT NULL DEFAULT FALSE;

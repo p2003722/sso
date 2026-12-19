@@ -1,0 +1,332 @@
+package router
+
+import (
+	"net/http"
+	"os"
+	"time"
+
+	"sso-server/internal/handler"
+	"sso-server/internal/middleware"
+
+	"github.com/go-chi/chi/v5"
+)
+
+// New creates and configures the Chi router with all routes and middleware.
+func New(
+	authHandler *handler.AuthHandler,
+	socialHandler *handler.SocialHandler,
+	userHandler *handler.UserHandler,
+	oauthHandler *handler.OAuthHandler,
+	adminHandler *handler.AdminHandler,
+	passkeyHandler *handler.PasskeyHandler,
+	miniappHandler *handler.MiniappHandler,
+	verifyHandler *handler.VerifyHandler,
+	docsHandler *handler.DocsHandler,
+	agentHandler *handler.AgentHandler,
+	aiHandler *handler.AIHandler,
+	authMiddleware *middleware.AuthMiddleware,
+	sigManager *middleware.SignatureManager,
+	frontendURLFunc func() string,
+	additionalOriginsFunc func() []string,
+	rateLimitAuth func() int,
+	rateLimitCode func() int,
+	rateLimitGeneral func() int,
+) *chi.Mux {
+	r := chi.NewRouter()
+	isDev := os.Getenv("APP_ENV") == "development"
+
+	// Global middleware（RequestID 最外层：panic 日志也能携带请求 ID）
+	r.Use(middleware.RequestID)
+	r.Use(middleware.Recoverer)
+	r.Use(middleware.Logger)
+	r.Use(middleware.CORSMiddleware(frontendURLFunc, additionalOriginsFunc, isDev))
+	if sigManager != nil {
+		r.Use(sigManager.Middleware)
+	}
+
+	// Rate limiters (configurable via env)
+	authRateLimiter := middleware.NewRateLimiter(rateLimitAuth, 1*time.Minute)
+	codeRateLimiter := middleware.NewRateLimiter(rateLimitCode, 1*time.Minute)
+	generalRateLimiter := middleware.NewRateLimiter(rateLimitGeneral, 1*time.Minute)
+
+	// Health check
+	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"status":"ok"}`))
+	})
+
+	// AI & Developer Documentation (LLM-friendly, unauthenticated)
+	r.Get("/llms.txt", docsHandler.HandleAIDocs)
+
+	// WeChat & third-party domain verification files (e.g. GET /MP_verify_xxxx.txt)
+	r.Get("/{filename:[a-zA-Z0-9_-]+\\.txt}", verifyHandler.HandleVerifyFile)
+
+	// OIDC Discovery (item 17) & Mobile App Links (Android Asset Links / iOS Universal Links)
+	r.Get("/.well-known/openid-configuration", oauthHandler.OIDCDiscovery)
+	r.Get("/.well-known/jwks.json", oauthHandler.JWKSEndpoint)
+	r.Get("/.well-known/assetlinks.json", verifyHandler.HandleAssetLinks)
+	r.Get("/.well-known/apple-app-site-association", verifyHandler.HandleAppleAppSiteAssociation)
+	r.Get("/apple-app-site-association", verifyHandler.HandleAppleAppSiteAssociation)
+
+	// Serve static files from the uploads directory with security headers
+	r.Route("/uploads", func(r chi.Router) {
+		r.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-Content-Type-Options", "nosniff")
+				w.Header().Set("Content-Security-Policy", "default-src 'none'")
+				w.Header().Set("X-Frame-Options", "DENY")
+				next.ServeHTTP(w, r)
+			})
+		})
+		r.Handle("/*", http.StripPrefix("/uploads/", http.FileServer(http.Dir("./data/uploads"))))
+	})
+
+	r.Route("/api", func(r chi.Router) {
+		r.Use(generalRateLimiter.Limit)
+		r.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// 上传类端点在各自 handler 内有更精确的大小限制（头像 2MB / xdb 512MB），
+				// 此处不做 1MB 全局截断，否则大文件上传会被提前掐断。
+				switch r.URL.Path {
+				case "/api/user/upload-avatar",
+					"/api/admin/apps/upload-logo",
+					"/api/admin/ip2region/upload":
+				default:
+					r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1MB
+				}
+				next.ServeHTTP(w, r)
+			})
+		})
+
+		// Auth routes (public)
+		r.Route("/auth", func(r chi.Router) {
+			r.With(authRateLimiter.Limit).Post("/register", authHandler.Register)
+			r.With(authRateLimiter.Limit).Post("/login", authHandler.Login)
+			r.With(authRateLimiter.Limit).Post("/login/code", authHandler.LoginWithCode)
+			r.With(codeRateLimiter.Limit).Post("/send-code", authHandler.SendCode)
+			r.With(authRateLimiter.Limit).Get("/check-username", authHandler.CheckUsername)
+			r.With(authRateLimiter.Limit).Get("/check-email", authHandler.CheckEmail)
+			r.With(authRateLimiter.Limit).Post("/recover-account", authHandler.RecoverAccount)
+			r.With(authRateLimiter.Limit).Post("/miniapp/exchange", socialHandler.MiniAppExchange)
+
+			r.Route("/passkey", func(r chi.Router) {
+				r.With(authRateLimiter.Limit).Post("/login/init", passkeyHandler.LoginInit)
+				r.With(authRateLimiter.Limit).Post("/login/confirm", passkeyHandler.LoginConfirm)
+			})
+
+			// Password reset (item 11)
+			r.With(codeRateLimiter.Limit).Post("/forgot-password", authHandler.ForgotPassword)
+			r.Route("/forgot-password", func(r chi.Router) {
+				r.Post("/init", authHandler.InitForgotPassword)
+				r.With(codeRateLimiter.Limit).Post("/send-code", authHandler.SendForgotPasswordCode)
+				r.Post("/verify", authHandler.VerifyForgotPasswordCode)
+			})
+			r.With(authRateLimiter.Limit).Post("/reset-password", authHandler.ResetPassword)
+			r.With(authRateLimiter.Limit).Post("/reset-password/code", authHandler.ResetPasswordWithCode)
+
+			// 跨端链接授权登录（Login Relay）
+			r.Route("/relay", func(r chi.Router) {
+				r.With(authRateLimiter.Limit).Post("/create", authHandler.CreateLoginRelay)
+				r.Post("/poll", authHandler.PollLoginRelay)
+				r.With(authRateLimiter.Limit).Post("/consume", authHandler.ConsumeLoginRelay)
+				r.With(authMiddleware.OptionalAuth).Get("/{id}", authHandler.GetLoginRelay)
+				r.With(authMiddleware.Authenticate).Post("/{id}/prepare", authHandler.PrepareLoginRelay)
+				r.With(authRateLimiter.Limit, authMiddleware.OptionalAuth).Post("/{id}/approve", authHandler.ApproveLoginRelay)
+				r.With(authRateLimiter.Limit, authMiddleware.OptionalAuth).Post("/{id}/deny", authHandler.DenyLoginRelay)
+			})
+
+			// 2FA endpoints
+			r.Route("/2fa", func(r chi.Router) {
+				r.Use(authMiddleware.OptionalAuth)
+				r.With(authRateLimiter.Limit).Post("/verify", authHandler.Verify2FA)
+				r.Post("/setup-init", authHandler.Init2FASetup)
+				r.Post("/setup-confirm", authHandler.Confirm2FASetup)
+				r.Post("/setup-confirm/phone", authHandler.ConfirmPhone2FASetup)
+				r.Post("/setup-confirm/email", authHandler.ConfirmEmail2FASetup)
+				r.Get("/methods", authHandler.Get2FAMethods)
+				r.With(codeRateLimiter.Limit).Post("/send-code", authHandler.Send2FACode)
+				r.Post("/enable", authHandler.Enable2FA)
+				r.With(authRateLimiter.Limit).Post("/passkey/init", passkeyHandler.Login2FAInit)
+				r.With(authRateLimiter.Limit).Post("/passkey/confirm", passkeyHandler.Login2FAConfirm)
+			})
+
+			r.With(authMiddleware.OptionalAuth).Get("/logout", authHandler.Logout)
+			r.With(authMiddleware.OptionalAuth).Post("/logout", authHandler.Logout)
+
+			// These require authentication
+			r.Group(func(r chi.Router) {
+				r.Use(authMiddleware.Authenticate)
+				r.Get("/me", authHandler.Me)
+				r.Post("/2fa/disable", authHandler.Disable2FA)
+				r.Post("/passkey/register/init", passkeyHandler.RegisterInit)
+				r.Post("/passkey/register/confirm", passkeyHandler.RegisterConfirm)
+			})
+		})
+
+		// Social login routes (public)
+		r.Route("/social", func(r chi.Router) {
+			r.Get("/providers", socialHandler.GetProviders)
+			r.Get("/temp-info", socialHandler.GetTempInfo)
+			r.Post("/bind-exist", socialHandler.BindExist)
+			r.Post("/bind-exist/passkey/confirm", passkeyHandler.BindSocialConfirm)
+			r.Post("/bind-new", socialHandler.BindNew)
+			r.Route("/{provider}", func(r chi.Router) {
+				r.Get("/authorize", socialHandler.Authorize)
+				r.Get("/callback", socialHandler.Callback)
+				r.Post("/callback", socialHandler.Callback)
+
+				// Link account requires authentication
+				r.With(authMiddleware.Authenticate).Get("/link", socialHandler.LinkAccount)
+			})
+		})
+
+		// 小程序 / 原生 App 端点：全部以 Bearer Access Token 为凭证，不依赖 Cookie 与设备指纹。
+		r.Route("/miniapp", func(r chi.Router) {
+			// 服务端代为执行 jscode2session，小程序端无需自建后端、也不接触 AppSecret。
+			r.With(authRateLimiter.Limit).Post("/login", miniappHandler.Login)
+
+			r.Group(func(r chi.Router) {
+				r.Use(authMiddleware.Authenticate)
+				// 微信 getPhoneNumber 动态 code 换手机号并绑定。
+				r.With(authRateLimiter.Limit).Post("/phone-bind", miniappHandler.BindPhoneNumber)
+			})
+		})
+
+		// Documentation routes (public, unauthenticated for AI and developers)
+		r.Route("/docs", func(r chi.Router) {
+			r.Get("/ai", docsHandler.HandleAIDocs)
+			r.Get("/integration", docsHandler.HandleAIDocs)
+		})
+
+		r.Route("/user", func(r chi.Router) {
+			r.Use(authMiddleware.Authenticate)
+			r.Get("/profile", userHandler.GetProfile)
+			r.Put("/profile", userHandler.UpdateProfile)
+			r.Put("/profile/2fa-mode", userHandler.UpdateTwoFactorMode)
+			r.Get("/consents", userHandler.GetConsents)
+			r.Delete("/consents/{id}", userHandler.RevokeConsent)
+			r.Get("/identities", userHandler.GetIdentities)
+			r.Delete("/identities/{id}", userHandler.UnlinkIdentity)
+			r.Get("/sessions", userHandler.GetSessions)
+			r.Delete("/sessions/{id}", userHandler.RevokeSession)
+			r.Post("/sessions/revoke-others", userHandler.RevokeOtherSessions) // item 15
+			r.Post("/bind-email", userHandler.BindEmail)
+			r.Delete("/unbind-email", userHandler.UnbindEmail)
+			r.Post("/bind-phone", userHandler.BindPhone)
+			r.Delete("/unbind-phone", userHandler.UnbindPhone)
+			r.Delete("/unbind-totp", userHandler.UnbindTOTP)
+			r.Post("/password", userHandler.UpdatePassword)
+			r.Post("/upload-avatar", userHandler.UploadAvatar)
+			r.Post("/cancel-account", userHandler.CancelAccount)
+			r.Get("/logs", userHandler.GetAuditLogs)
+			r.Get("/agent-delegations", agentHandler.ListMyDelegations)
+			r.Get("/passkeys", passkeyHandler.ListPasskeys)
+			r.Delete("/passkeys/{id}", passkeyHandler.DeletePasskey)
+			r.Post("/passkey/verify/init", passkeyHandler.VerifyInit)
+			r.Post("/passkey/verify/confirm", passkeyHandler.VerifyConfirm)
+		})
+
+		// OAuth 2.0 endpoints
+		r.Route("/oauth", func(r chi.Router) {
+			r.With(authMiddleware.OptionalAuth).Get("/authorize", oauthHandler.Authorize)
+			r.Post("/token", oauthHandler.Token)
+			r.Post("/token/revoke", oauthHandler.RevokeToken)
+			r.Post("/introspect", oauthHandler.TokenIntrospection) // item 16
+			r.With(authMiddleware.Authenticate).Get("/userinfo", oauthHandler.UserInfoEndpoint)
+
+			// Device Authorization Grant (RFC 8628) —— 供无浏览器的 AI Agent / CLI / IoT 换取用户令牌
+			r.With(authRateLimiter.Limit).Post("/device_authorization", agentHandler.DeviceAuthorize)
+			r.Get("/device/verify", agentHandler.DeviceVerifyInfo)
+			r.Group(func(r chi.Router) {
+				r.Use(authMiddleware.Authenticate)
+				r.Post("/device/approve", agentHandler.DeviceApprove)
+				r.Post("/device/deny", agentHandler.DeviceDeny)
+			})
+
+			// Dynamic Client Registration (RFC 7591) —— 默认关闭，开启后供 MCP 客户端/自助 Agent 注册
+			// 无需登录（开放注册语义），但用 authRateLimiter 限流防刷
+			r.With(authRateLimiter.Limit).Post("/register", oauthHandler.RegisterClient)
+
+			// Consent flow endpoints (OptionalAuth to support miniapp consent_token)
+			r.Group(func(r chi.Router) {
+				r.Use(authMiddleware.OptionalAuth)
+				r.Get("/consent", oauthHandler.GetConsentInfo)
+				r.Post("/consent/approve", oauthHandler.ApproveConsent)
+				r.Post("/consent/deny", oauthHandler.DenyConsent)
+			})
+		})
+
+		// Agent 委托授权（Phase C）—— Agent 代人操作前的实时人工确认
+		r.Route("/agent-auth", func(r chi.Router) {
+			// Agent 用 client 凭证发起委托 / 轮询领取委托令牌
+			r.With(authRateLimiter.Limit).Post("/request", agentHandler.CreateDelegation)
+			r.With(authRateLimiter.Limit).Post("/poll", agentHandler.PollDelegation)
+			// 目标用户确认 / 拒绝（需登录）
+			r.Group(func(r chi.Router) {
+				r.Use(authMiddleware.Authenticate)
+				r.With(codeRateLimiter.Limit).Post("/confirm", agentHandler.ConfirmDelegation)
+				r.Post("/deny", agentHandler.DenyDelegation)
+			})
+		})
+
+		// Admin routes (authenticated + admin only)
+		r.Route("/admin", func(r chi.Router) {
+			r.Use(authMiddleware.Authenticate)
+			r.Use(authMiddleware.AdminOnly)
+
+			r.Get("/users", adminHandler.ListUsers)
+			r.Put("/users/{id}/status", adminHandler.SetUserStatus)
+			r.Put("/users/{id}", adminHandler.UpdateUser)
+			r.Delete("/users/{id}", adminHandler.DeleteUser)
+			r.Get("/apps", adminHandler.ListApps)
+			r.Post("/apps", adminHandler.CreateApp)
+			r.Post("/apps/upload-logo", adminHandler.UploadAppLogo)
+			r.Put("/apps/{id}", adminHandler.UpdateApp)
+			r.Delete("/apps/{id}", adminHandler.DeleteApp)
+			r.Get("/apps/{id}/authorized-users", adminHandler.GetAppAuthorizedUsers)
+			r.Get("/apps/{id}/miniapp-credentials", adminHandler.GetMiniAppCredentials)
+			r.Put("/apps/{id}/miniapp-credentials", adminHandler.UpdateMiniAppCredentials)
+			r.Get("/apps/{id}/logs", adminHandler.GetAppLogs)
+			r.Delete("/consents/{id}", adminHandler.RevokeConsentByAdmin)
+			r.Get("/logs", adminHandler.GetAuditLogs)
+			r.Get("/stats", adminHandler.GetStats)
+
+			// Settings endpoints
+			r.Post("/ip2region/upload", adminHandler.UploadXDB)
+			r.Get("/ip2region/status", adminHandler.GetIPDBStatus)
+			r.Get("/social-configs", adminHandler.GetSocialConfigs)
+			r.Put("/social-configs/{provider}", adminHandler.UpdateSocialConfig)
+
+			// Domain verification file & Mobile App Links endpoints
+			r.Get("/domain-verifications", verifyHandler.ListDomainVerifications)
+			r.Post("/domain-verifications", verifyHandler.SetDomainVerification)
+			r.Delete("/domain-verifications/{filename}", verifyHandler.DeleteDomainVerification)
+			r.Get("/app-links", verifyHandler.GetAppLinksConfig)
+			r.Put("/app-links", verifyHandler.UpdateAppLinksConfig)
+
+			// System settings
+			r.Get("/system-settings", adminHandler.GetSystemSettings)
+			r.Put("/system-settings", adminHandler.UpdateSystemSettings)
+
+			// AI 运维：安全巡检报告 + 对话式助手（写操作经二段确认）
+			r.Get("/ai/report", aiHandler.Report)
+			r.Post("/ai/chat", aiHandler.Chat)
+			r.Post("/ai/action", aiHandler.Action)
+
+			// Admin User identity/binding management
+			r.Get("/users/{id}/identities", adminHandler.GetUserIdentities)
+			r.Delete("/users/{id}/identities/{identityId}", adminHandler.DeleteUserIdentity)
+			r.Get("/users/{id}/passkeys", adminHandler.GetUserPasskeys)
+			r.Delete("/users/{id}/passkeys/{passkeyId}", adminHandler.DeleteUserPasskey)
+			r.Delete("/users/{id}/email", adminHandler.UnbindUserEmail)
+			r.Delete("/users/{id}/phone", adminHandler.UnbindUserPhone)
+			r.Post("/users/{id}/2fa/disable", adminHandler.ResetUser2FA)
+			r.Delete("/users/{id}/totp", adminHandler.AdminUnbindTOTP)
+			r.Post("/users/{id}/password-reset-code", adminHandler.GenerateUserPasswordResetCode)
+			r.Get("/users/{id}/sessions", adminHandler.GetUserSessions)
+			r.Delete("/users/{id}/sessions/{sessionId}", adminHandler.RevokeUserSession)
+		})
+	})
+
+	return r
+}

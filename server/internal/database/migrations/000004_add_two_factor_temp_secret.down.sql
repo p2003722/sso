@@ -1,0 +1,3 @@
+-- 000004_add_two_factor_temp_secret.down.sql
+-- Rollback temporary 2FA secret and backup codes from users table.
+-- Since SQLite does not easily support dropping columns without recreating tables, we do nothing here.

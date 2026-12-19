@@ -1,0 +1,2 @@
+-- 000020_add_app_miniapp_credentials.down.sql
+-- SQLite does not support ALTER TABLE DROP COLUMN in older versions; no-op for rollback.

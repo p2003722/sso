@@ -1,0 +1,189 @@
+package handler
+
+import (
+	"log"
+	"net"
+	"net/http"
+	"strings"
+	"unicode"
+
+	"sso-server/internal/middleware"
+)
+
+// ExtractIP extracts the client IP from the request.
+//
+// 安全策略委托给 middleware.ClientIP：仅当直连对端命中 TRUSTED_PROXIES 白名单时
+// 才采信 X-Real-IP / X-Forwarded-For，否则使用 TCP RemoteAddr，防止伪造头
+// 绕过 IP 限流、污染审计日志与异地风控定位。
+func ExtractIP(r *http.Request) string {
+	return middleware.ClientIP(r)
+}
+
+// MaskSecret masks a secret string, showing only the first 4 and last 4 characters.
+// Returns the original string if it's too short to meaningfully mask.
+func MaskSecret(secret string) string {
+	if len(secret) <= 8 {
+		return "****"
+	}
+	return secret[:4] + strings.Repeat("*", len(secret)-8) + secret[len(secret)-4:]
+}
+
+// ValidatePasswordStrength checks password against security policy:
+// min 8 chars, max 128 chars, must contain at least 3 of 4 categories
+// (uppercase, lowercase, digit, special character).
+func ValidatePasswordStrength(password string) string {
+	if len(password) < 8 {
+		return "密码长度不能少于8位"
+	}
+	if len(password) > 128 {
+		return "密码长度不能超过128位"
+	}
+
+	var hasUpper, hasLower, hasDigit, hasSpecial bool
+	for _, ch := range password {
+		switch {
+		case unicode.IsUpper(ch):
+			hasUpper = true
+		case unicode.IsLower(ch):
+			hasLower = true
+		case unicode.IsDigit(ch):
+			hasDigit = true
+		default:
+			hasSpecial = true
+		}
+	}
+
+	categories := 0
+	if hasUpper {
+		categories++
+	}
+	if hasLower {
+		categories++
+	}
+	if hasDigit {
+		categories++
+	}
+	if hasSpecial {
+		categories++
+	}
+	if categories < 3 {
+		return "密码需包含大写字母、小写字母、数字、特殊字符中的至少三种"
+	}
+	return ""
+}
+
+// MaskEmail masks an email string, showing only the first 2 characters of the name and the domain.
+func MaskEmail(email string) string {
+	parts := strings.Split(email, "@")
+	if len(parts) != 2 {
+		return email
+	}
+	name, domain := parts[0], parts[1]
+	if len(name) <= 2 {
+		if len(name) > 0 {
+			return name[:1] + "***@" + domain
+		}
+		return "***@" + domain
+	}
+	return name[:2] + "***@" + domain
+}
+
+// MaskPhone masks a phone number, showing only the first 3 and last 4 digits.
+func MaskPhone(phone string) string {
+	if len(phone) < 7 {
+		return phone
+	}
+	return phone[:3] + "****" + phone[len(phone)-4:]
+}
+
+// MaskIP 对 IP 地址进行隐私脱敏展示（IPv4 保留前两段，IPv6 保留前两块）。
+func MaskIP(rawIP string) string {
+	ipStr := strings.TrimSpace(rawIP)
+	if ipStr == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(ipStr); err == nil {
+		ipStr = host
+	}
+	ip := net.ParseIP(ipStr)
+	if ip == nil {
+		return "***"
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String()[:strings.Index(v4.String(), ".")+1] + strings.Split(v4.String(), ".")[1] + ".*.*"
+	}
+	parts := strings.Split(ip.String(), ":")
+	if len(parts) >= 2 {
+		return parts[0] + ":" + parts[1] + ":*:*"
+	}
+	return "***"
+}
+
+// sanitizeError prevents raw internal error messages from leaking to API clients.
+// Known safe error messages (predefined Chinese messages) are returned as-is.
+// Unknown errors are logged server-side and replaced with a generic message.
+func sanitizeError(err error) string {
+	if err == nil {
+		return ""
+	}
+	errMsg := err.Error()
+
+	// 防账号枚举攻击 (Username Enumeration Protection)：将存在性与密码错误统一收敛为通用提示
+	if errMsg == "用户不存在" || errMsg == "密码错误" || errMsg == "密码错误或用户不存在" {
+		return "用户名或密码错误"
+	}
+
+	knownErrors := map[string]bool{
+		"用户名或密码错误":             true,
+		"用户名已存在":               true,
+		"邮箱已注册":                true,
+		"手机号已注册":               true,
+		"账户已被锁定":               true,
+		"验证码错误或已过期":             true,
+		"验证码已失效，请重新获取":          true,
+		"不能使用最近使用过的密码":          true,
+		"验证码发送过于频繁":             true,
+		"令牌已过期":                true,
+		"无效的令牌":                true,
+		"验证码无效或已过期":             true,
+		"无效或已过期的重置链接":           true,
+		"该第三方账号已被绑定到其他用户":       true,
+		"无效的重置会话令牌":             true,
+		"重置会话令牌已过期，请重新发起":       true,
+		"标识符不能为空":               true,
+		"该账户没有绑定已验证的邮箱、手机或验证器，无法重置密码": true,
+		"账号正在等待注销":              true,
+		"账号已被禁用":               true,
+		"账号已被临时锁定，请稍后再试":        true,
+	}
+	if knownErrors[errMsg] {
+		return errMsg
+	}
+	// Check if the error message contains Chinese characters (likely a predefined safe message)
+	for _, r := range errMsg {
+		if r >= 0x4e00 && r <= 0x9fff {
+			return errMsg
+		}
+	}
+	// Unknown/unsafe error message — log it and return generic response
+	log.Printf("[ERROR] %v", err)
+	return "操作失败，请稍后重试"
+}
+
+// FormatAvatarURL ensures the avatar URL is a complete absolute URL (e.g. https://sso.example.com/uploads/...)
+func FormatAvatarURL(rawURL, baseURL string) string {
+	if rawURL == "" {
+		return ""
+	}
+	if strings.HasPrefix(rawURL, "http://") || strings.HasPrefix(rawURL, "https://") {
+		return rawURL
+	}
+	baseURL = strings.TrimRight(baseURL, "/")
+	if baseURL == "" {
+		baseURL = "http://localhost:3000"
+	}
+	if !strings.HasPrefix(rawURL, "/") {
+		rawURL = "/" + rawURL
+	}
+	return baseURL + rawURL
+}
