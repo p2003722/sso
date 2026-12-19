@@ -168,7 +168,9 @@ func (h *PasskeyHandler) RegisterInit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	options, sessionData, err := wAuthn.BeginRegistration(userWrapper, webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{
-		UserVerification: protocol.VerificationRequired,
+		RequireResidentKey: protocol.ResidentKeyRequired(),
+		ResidentKey:        protocol.ResidentKeyRequirementRequired,
+		UserVerification:   protocol.VerificationRequired,
 	}))
 	if err != nil {
 		log.Printf("[PASSKEY] failed to begin registration: %v", err)

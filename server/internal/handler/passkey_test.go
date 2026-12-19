@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -13,11 +14,13 @@ import (
 
 	"sso-server/internal/config"
 	"sso-server/internal/database"
+	"sso-server/internal/middleware"
 	"sso-server/internal/service"
 
 	"github.com/glebarez/sqlite"
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
+	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -165,5 +168,66 @@ func TestPasskeyLoginConfirm_UnknownCredentialReturns404(t *testing.T) {
 	}
 	if errResp["code"] != "credential_not_found" {
 		t.Errorf("期望 code=credential_not_found，实际 %q", errResp["code"])
+	}
+}
+
+func TestPasskeyRegisterInit_RequiresDiscoverableCredential(t *testing.T) {
+	h, db := setupPasskeyHandlerTestEnv(t)
+
+	pwHash, err := bcrypt.GenerateFromPassword([]byte("Passw0rd!234"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatalf("生成测试密码哈希失败: %v", err)
+	}
+	user := &database.User{
+		ID:           "passkey-reg-test-user",
+		Username:     "passkeytester",
+		DisplayName:  "Passkey 测试用户",
+		PasswordHash: string(pwHash),
+		Role:         "user",
+		IsActive:     true,
+	}
+	if err := db.Create(user).Error; err != nil {
+		t.Fatalf("创建测试用户失败: %v", err)
+	}
+
+	req := httptest.NewRequest(
+		http.MethodPost,
+		"https://sso.example.com/api/user/passkey/register/init",
+		bytes.NewReader([]byte(`{"password":"Passw0rd!234"}`)),
+	)
+	req.Host = "sso.example.com"
+	req.Header.Set("Origin", "https://sso.example.com")
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserContextKey, user))
+
+	w := httptest.NewRecorder()
+	h.RegisterInit(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("RegisterInit 期望 200，实际 %d: %s", w.Code, w.Body.String())
+	}
+
+	var resp struct {
+		PublicKey struct {
+			AuthenticatorSelection struct {
+				RequireResidentKey *bool  `json:"requireResidentKey"`
+				ResidentKey        string `json:"residentKey"`
+				UserVerification   string `json:"userVerification"`
+			} `json:"authenticatorSelection"`
+		} `json:"publicKey"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("解析 RegisterInit 响应失败: %v", err)
+	}
+
+	sel := resp.PublicKey.AuthenticatorSelection
+	if sel.ResidentKey != string(protocol.ResidentKeyRequirementRequired) {
+		t.Errorf("期望 residentKey=required，实际 %q", sel.ResidentKey)
+	}
+	if sel.RequireResidentKey == nil || !*sel.RequireResidentKey {
+		t.Errorf("期望 requireResidentKey=true，实际 %v", sel.RequireResidentKey)
+	}
+	if sel.UserVerification != string(protocol.VerificationRequired) {
+		t.Errorf("期望 userVerification=required，实际 %q", sel.UserVerification)
 	}
 }

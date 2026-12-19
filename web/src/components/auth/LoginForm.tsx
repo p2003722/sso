@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback, type FormEvent } from 'react';
+import { useState, useEffect, useRef, useCallback, useSyncExternalStore, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Icon } from '@iconify/react';
@@ -23,6 +23,13 @@ import { useWebOTP } from '@/hooks/useWebOTP';
 
 type LoginTab = 'password' | 'email_code' | 'sms_code' | 'webauthn';
 
+const subscribeNoop = () => () => {};
+const getWebAuthnSupported = () =>
+  typeof window !== 'undefined' &&
+  'PublicKeyCredential' in window &&
+  Boolean(navigator.credentials?.get);
+const getServerWebAuthnSupported = () => false;
+
 export default function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -42,9 +49,13 @@ export default function LoginForm() {
 
   const [activeProviders, setActiveProviders] = useState<string[]>([]);
   const [relayModalOpen, setRelayModalOpen] = useState(false);
-  const [sessionCheckedUnauth, setSessionCheckedUnauth] = useState(false);
   const [smsOtpTrigger, setSmsOtpTrigger] = useState(0);
   const passkeyAbortRef = useRef<AbortController | null>(null);
+  const webAuthnSupported = useSyncExternalStore(
+    subscribeNoop,
+    getWebAuthnSupported,
+    getServerWebAuthnSupported,
+  );
 
   useEffect(() => {
     let active = true;
@@ -58,13 +69,9 @@ export default function LoginForm() {
               navigateAfterAuth(router, redirect, { fromLogin: false });
             }
           });
-        } else {
-          setSessionCheckedUnauth(true);
         }
       })
-      .catch(() => {
-        if (active) setSessionCheckedUnauth(true);
-      });
+      .catch(() => {});
 
     fetch('/api/social/providers', { credentials: 'include' })
       .then((res) => res.json())
@@ -152,14 +159,16 @@ export default function LoginForm() {
     [getRedirectUrl, refreshUser, router, searchParams],
   );
 
-  // 在密码登录页静默启用 Passkey Conditional UI（自动填充下拉提示）
+  const submitPasskeyAssertionRef = useRef(submitPasskeyAssertion);
   useEffect(() => {
-    if (!sessionCheckedUnauth) return;
+    submitPasskeyAssertionRef.current = submitPasskeyAssertion;
+  }, [submitPasskeyAssertion]);
+
+  // 在密码登录页挂载后立即静默启用 Passkey Conditional UI（自动填充下拉提示）
+  useEffect(() => {
+    if (!webAuthnSupported) return;
     if (activeTab !== 'password') return;
     if (isSeamlessMode && !forceShowPasswordLogin) return;
-    if (typeof window === 'undefined' || !('PublicKeyCredential' in window) || !navigator.credentials?.get) {
-      return;
-    }
 
     const ac = new AbortController();
     passkeyAbortRef.current = ac;
@@ -206,7 +215,7 @@ export default function LoginForm() {
         setError('');
         setLoading(true);
         try {
-          await submitPasskeyAssertion(assertion, rpId);
+          await submitPasskeyAssertionRef.current(assertion, rpId);
         } catch (err: unknown) {
           devError('条件通行密钥登录失败:', err);
           setError(formatWebAuthnError(err));
@@ -224,7 +233,7 @@ export default function LoginForm() {
         passkeyAbortRef.current = null;
       }
     };
-  }, [sessionCheckedUnauth, activeTab, isSeamlessMode, forceShowPasswordLogin, submitPasskeyAssertion]);
+  }, [activeTab, isSeamlessMode, forceShowPasswordLogin, webAuthnSupported]);
 
   const handlePasskeyLogin = async () => {
     // 显式触发前先中止后台 Conditional UI 请求，防止 OperationError 并发冲突
@@ -445,7 +454,6 @@ export default function LoginForm() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
-                  autoFocus
                 />
                 <Input
                   label="密码"
@@ -593,6 +601,20 @@ export default function LoginForm() {
                 className="mt-1"
               >
                 登录
+              </Button>
+            )}
+
+            {activeTab === 'password' && webAuthnSupported && (
+              <Button
+                type="button"
+                variant="secondary"
+                fullWidth
+                size="lg"
+                disabled={loading}
+                onClick={handlePasskeyLogin}
+                icon={<Icon icon="lucide:fingerprint" width={17} height={17} className="text-[var(--accent)]" />}
+              >
+                使用通行密钥登录
               </Button>
             )}
           </form>
