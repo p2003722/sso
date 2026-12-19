@@ -11,7 +11,7 @@ import Pagination from '@/components/ui/Pagination';
 import TableSkeleton from '@/components/skeleton/TableSkeleton';
 import Select from '@/components/ui/Select';
 import Card from '@/components/ui/Card';
-import Modal from '@/components/ui/Modal';
+import AuditLogDetailModal from '@/components/audit/AuditLogDetailModal';
 import { Icon } from '@iconify/react';
 import { formatProviderName } from '@/lib/utils';
 
@@ -92,6 +92,7 @@ interface LogEntry {
   user?: {
     username: string;
     display_name: string;
+    email?: string;
     avatar_url: string | null;
   };
   action: ActionType;
@@ -627,10 +628,10 @@ export default function AdminLogsPage() {
                       }}
                       className="cursor-pointer transition-colors hover:bg-[var(--bg-hover)]"
                     >
-                      <td className="tnum whitespace-nowrap px-4 py-3.5 font-mono text-[12px] text-[var(--ink-3)]">
+                      <td className="tnum whitespace-nowrap px-4 py-3.5 align-middle font-mono text-[12px] text-[var(--ink-3)]">
                         {formatTime(log.created_at)}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3.5">
+                      <td className="whitespace-nowrap px-4 py-3.5 align-middle">
                         <div className="flex items-center gap-2">
                           <Avatar
                             src={log.user?.avatar_url}
@@ -642,15 +643,15 @@ export default function AdminLogsPage() {
                           </span>
                         </div>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3.5">
+                      <td className="whitespace-nowrap px-4 py-3.5 align-middle">
                         <Badge variant={actionTypeBadge[log.action] || 'default'}>
                           {getActionLabel(log.action, log.metadata)}
                         </Badge>
                       </td>
-                      <td className="min-w-[200px] px-4 py-3.5 text-[var(--ink-2)]">
+                      <td className="min-w-[200px] px-4 py-3.5 align-middle text-[var(--ink-2)]">
                         {getActionDescription(log)}
                       </td>
-                      <td className="px-4 py-3.5">
+                      <td className="px-4 py-3.5 align-middle">
                         <div className="tnum font-mono text-[12.5px] text-[var(--ink-1)]">
                           {log.ip_address || '—'}
                         </div>
@@ -684,81 +685,16 @@ export default function AdminLogsPage() {
       </Card>
 
       {/* Log Details Modal */}
-      <Modal
+      <AuditLogDetailModal
         open={showDetailModal}
         onClose={() => {
           setShowDetailModal(false);
           setSelectedLog(null);
         }}
-        title="日志详情"
-        size="md"
-      >
-        {selectedLog && (
-          <div className="flex flex-col gap-4">
-            <div className="grid grid-cols-1 gap-x-4 gap-y-3 text-[13px] sm:grid-cols-[96px_1fr]">
-              <div className="font-medium text-[var(--ink-3)]">时间：</div>
-              <div className="tnum font-mono text-[var(--ink-1)]">
-                {new Date(selectedLog.created_at).toLocaleString()}
-              </div>
-
-              <div className="font-medium text-[var(--ink-3)]">操作用户：</div>
-              <div className="text-[var(--ink-1)]">
-                {selectedLog.user?.display_name || selectedLog.user?.username || `用户 (${selectedLog.user_id})`}
-              </div>
-
-              <div className="font-medium text-[var(--ink-3)]">操作类型：</div>
-              <div>
-                <Badge variant={actionTypeBadge[selectedLog.action] || 'default'}>
-                  {getActionLabel(selectedLog.action, selectedLog.metadata)}
-                </Badge>
-              </div>
-
-              <div className="font-medium text-[var(--ink-3)]">操作描述：</div>
-              <div className="font-medium text-[var(--ink-1)]">{getActionDescription(selectedLog)}</div>
-
-              <div className="font-medium text-[var(--ink-3)]">IP 地址：</div>
-              <div className="tnum font-mono text-[var(--ink-1)]">
-                {selectedLog.ip_address || '—'} {selectedLog.location ? `(${selectedLog.location})` : ''}
-              </div>
-
-              <div className="font-medium text-[var(--ink-3)]">客户端 UA：</div>
-              <div className="break-all font-mono text-[12px] text-[var(--ink-2)]">
-                {selectedLog.user_agent || '—'}
-              </div>
-
-              {selectedLog.metadata && selectedLog.metadata !== '{}' && (
-                <>
-                  <div className="font-medium text-[var(--ink-3)]">详细数据：</div>
-                  <div className="min-w-0">
-                    <pre className="m-0 overflow-x-auto rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-3 font-mono text-[12px] leading-relaxed text-[var(--ink-1)]">
-                      {(() => {
-                        try {
-                          return JSON.stringify(JSON.parse(selectedLog.metadata), null, 2);
-                        } catch {
-                          return selectedLog.metadata;
-                        }
-                      })()}
-                    </pre>
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="mt-2 flex justify-end">
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => {
-                  setShowDetailModal(false);
-                  setSelectedLog(null);
-                }}
-              >
-                关闭
-              </Button>
-            </div>
-          </div>
-        )}
-      </Modal>
+        log={selectedLog}
+        badgeVariant={selectedLog ? actionTypeBadge[selectedLog.action] || 'default' : 'default'}
+        description={selectedLog ? getActionDescription(selectedLog) : undefined}
+      />
     </div>
   );
 }

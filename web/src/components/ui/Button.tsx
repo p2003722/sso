@@ -26,7 +26,8 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 /**
  * 统一按钮家族（支持 Radix Trigger asChild 透传 ref 与事件）：
- * - primary 默认全圆胶囊（shape="pill"），配对 --accent 与 --accent-ink
+ * - 所有常规按钮默认采用圆角矩形（shape="rounded"），配对 --accent 与 --accent-ink；
+ *   需要全圆胶囊时请同组按钮显式成对传递 shape="pill"
  * - danger-outline 使用 --err 语义描边（破坏性操作推荐）
  * - 按压触感 :active scale(0.98)
  */
@@ -58,7 +59,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   const resolvedShape =
     resolvedVariant === 'social'
       ? 'pill'
-      : shape ?? (resolvedVariant === 'primary' ? 'pill' : 'rounded');
+      : shape ?? 'rounded';
 
   const variantClasses: Record<ButtonVariant, string> = {
     primary:

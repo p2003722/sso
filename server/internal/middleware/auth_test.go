@@ -379,3 +379,47 @@ func TestAuthenticate_AgentDelegationJWT_DoesNotMutateSession(t *testing.T) {
 		t.Fatalf("Agent 委托令牌调用不应产生浏览器变更审计，实际 %d 条", n)
 	}
 }
+
+func TestTrackDeviceChange_IgnoresBackendHTTPClientUA(t *testing.T) {
+	m, _, db := setupAuthMiddlewareTestEnv(t)
+	_, session, _ := seedMiddlewareUserAndSession(t, db, uaEdge, "203.0.113.30")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/auth/me", nil)
+	req.Header.Set("User-Agent", "Go-http-client/2.0")
+	req.RemoteAddr = "203.0.113.30:55555"
+
+	m.trackDeviceChange(req, session)
+
+	var reloaded database.Session
+	if err := db.First(&reloaded, "id = ?", session.ID).Error; err != nil {
+		t.Fatalf("查询会话失败: %v", err)
+	}
+	if reloaded.UserAgent != uaEdge {
+		t.Errorf("后端 HTTP 客户端 UA 不应覆写浏览器会话 UA，期望 %q，实为 %q", uaEdge, reloaded.UserAgent)
+	}
+	if n := countBrowserAudit(t, db); n != 0 {
+		t.Fatalf("后端 HTTP 客户端 UA 不应产生浏览器变更审计，实际 %d 条", n)
+	}
+}
+
+func TestTrackDeviceChange_SilentlyHealsLegacyPollutedSession(t *testing.T) {
+	m, _, db := setupAuthMiddlewareTestEnv(t)
+	_, session, _ := seedMiddlewareUserAndSession(t, db, "Go-http-client/1.1", "203.0.113.40")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/oauth/authorize", nil)
+	req.Header.Set("User-Agent", uaEdge)
+	req.RemoteAddr = "203.0.113.40:55556"
+
+	m.trackDeviceChange(req, session)
+
+	var reloaded database.Session
+	if err := db.First(&reloaded, "id = ?", session.ID).Error; err != nil {
+		t.Fatalf("查询会话失败: %v", err)
+	}
+	if reloaded.UserAgent != uaEdge {
+		t.Errorf("历史被污染会话在真实浏览器访问时应静默恢复 UA，期望 %q，实为 %q", uaEdge, reloaded.UserAgent)
+	}
+	if n := countBrowserAudit(t, db); n != 0 {
+		t.Fatalf("历史污染会话静默恢复不应触发误报审计，实际 %d 条", n)
+	}
+}

@@ -116,7 +116,7 @@ export default function AvatarCropper({ open, onClose, imageSrc, onCrop }: Avata
         </p>
 
         <div className="mt-2 flex w-full gap-3">
-          <Button variant="secondary" shape="pill" onClick={onClose} className="flex-1">
+          <Button variant="secondary" onClick={onClose} className="flex-1">
             取消
           </Button>
           <Button variant="primary" onClick={handleSave} loading={loading} className="flex-1">

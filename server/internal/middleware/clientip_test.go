@@ -59,6 +59,30 @@ func TestClientIP_IPv6RemoteAddr(t *testing.T) {
 	}
 }
 
+func TestClientIP_IPv4MappedIPv6TrustedProxy(t *testing.T) {
+	SetTrustedProxies([]string{"127.0.0.1/32", "10.0.10.1/32", "172.31.0.2/32"})
+	defer SetTrustedProxies(nil)
+
+	r := newReq("[::ffff:127.0.0.1]:54321", map[string]string{
+		"X-Forwarded-For": "203.0.113.88, 10.0.10.1, ::ffff:172.31.0.2",
+	})
+	if got := ClientIP(r); got != "203.0.113.88" {
+		t.Fatalf("IPv4-mapped IPv6 可信代理应剥离并识别真实客户端 IP，得到 %q", got)
+	}
+}
+
+func TestClientIP_TrustedProxyIgnoresTrustedXRealIP(t *testing.T) {
+	SetTrustedProxies([]string{"127.0.0.1/32", "10.0.10.1/32"})
+	defer SetTrustedProxies(nil)
+
+	r := newReq("127.0.0.1:8080", map[string]string{
+		"X-Real-IP": "10.0.10.1",
+	})
+	if got := ClientIP(r); got != "127.0.0.1" {
+		t.Fatalf("X-Real-IP 若本身为可信代理不应被误当成客户端源 IP，得到 %q", got)
+	}
+}
+
 func TestRateLimiter_SlidingWindowBlocksBurst(t *testing.T) {
 	SetTrustedProxies(nil)
 	rl := NewRateLimiter(func() int { return 5 }, time.Minute)

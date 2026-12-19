@@ -389,7 +389,7 @@ export default function CancelAccountModal({
 
             {!totpValid && !emailValid && !phoneValid && (
               <div className="flex items-start gap-2 rounded-[var(--rad-sm)] border border-[var(--warn)]/25 bg-[var(--warn-soft)] px-3 py-2.5 text-[13px] leading-relaxed text-[var(--warn)]">
-                <Icon icon="lucide:triangle-alert" width={15} height={15} className="mt-0.5 shrink-0" />
+                <Icon icon="lucide:triangle-alert" width={15} height={15} className="mt-[3px] shrink-0" />
                 <span>
                   <strong className="font-semibold">未满足注销安全要求</strong>
                   ：为了防止账号被恶意注销，您必须启用两步验证（TOTP），或使用已绑定且验证

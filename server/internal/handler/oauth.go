@@ -218,6 +218,9 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 			"client_id":    app.ClientID,
 			"silent":       true,
 			"redirect_uri": redirectURI,
+			"scope":        scope,
+			"pkce":         codeChallenge != "",
+			"session_id":   sessionID,
 		})
 
 		redirectURL, _ := url.Parse(redirectURI)
@@ -830,17 +833,21 @@ func (h *OAuthHandler) ApproveConsent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.authService.LogAudit(user.ID, "app_authorize", ExtractIP(r), r.UserAgent(), map[string]interface{}{
-		"app_name":     app.Name,
-		"client_id":    app.ClientID,
-		"redirect_uri": authReq.RedirectURI,
-	})
-
 	session := middleware.SessionFromContext(r.Context())
 	var sessionID string
 	if session != nil {
 		sessionID = session.ID
 	}
+
+	h.authService.LogAudit(user.ID, "app_authorize", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+		"app_name":     app.Name,
+		"client_id":    app.ClientID,
+		"silent":       false,
+		"redirect_uri": authReq.RedirectURI,
+		"scope":        scopesString,
+		"pkce":         authReq.CodeChallenge != "",
+		"session_id":   sessionID,
+	})
 
 	// Generate authorization code
 	code, err := h.oauthService.CreateAuthorizationCode(user.ID, app.ID, authReq.RedirectURI, scopesString, authReq.CodeChallenge, authReq.CodeChallengeMethod, sessionID, authReq.Nonce)

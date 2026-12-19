@@ -267,7 +267,7 @@ export default function AgentDelegationsPage() {
               className="tnum text-center font-mono text-[20px] tracking-[0.25em]"
             />
             <div className="mt-5 flex gap-3">
-              <Button variant="secondary" shape="pill" className="flex-1" onClick={() => setConfirmTarget(null)} disabled={submitting}>
+              <Button variant="secondary" className="flex-1" onClick={() => setConfirmTarget(null)} disabled={submitting}>
                 取消
               </Button>
               <Button

@@ -392,7 +392,7 @@ export default function ForgotPasswordPage() {
               </button>
             );
           })}
-          <Button variant="secondary" shape="pill" onClick={() => setStep(0)} fullWidth className="mt-2">
+          <Button variant="secondary" onClick={() => setStep(0)} fullWidth className="mt-2">
             上一步
           </Button>
         </div>
@@ -435,7 +435,6 @@ export default function ForgotPasswordPage() {
             <Button
               type="button"
               variant="secondary"
-              shape="pill"
               onClick={() => {
                 setError('');
                 setCode('');

@@ -289,16 +289,24 @@ func (m *AuthMiddleware) trackDeviceChange(r *http.Request, session *database.Se
 	updates := map[string]interface{}{}
 
 	// Detect UserAgent change
-	if session.UserAgent != "" && currentUA != "" && session.UserAgent != currentUA {
-		updates["user_agent"] = currentUA
-		oldFamily, newFamily := uaBrowserFamily(session.UserAgent), uaBrowserFamily(currentUA)
-		if oldFamily != newFamily {
-			fmt.Printf("[AUTH] Browser family change for session %s: %s -> %s\n", session.ID, oldFamily, newFamily)
-			m.authService.LogAudit(session.UserID, "session_browser_changed", currentIP, currentUA, map[string]interface{}{
-				"session_id":   session.ID,
-				"from_browser": oldFamily,
-				"to_browser":   newFamily,
-			})
+	if currentUA != "" && !isNonBrowserBackendUA(currentUA) && session.UserAgent != currentUA {
+		if session.UserAgent == "" || isNonBrowserBackendUA(session.UserAgent) {
+			// 历史遗留被后端 HTTP 客户端污染或为空的会话：静默恢复为真实浏览器 UA，不写误报审计
+			updates["user_agent"] = currentUA
+		} else {
+			updates["user_agent"] = currentUA
+			oldFamily, newFamily := uaBrowserFamily(session.UserAgent), uaBrowserFamily(currentUA)
+			if oldFamily != newFamily {
+				fmt.Printf("[AUTH] Browser family change for session %s: %s -> %s\n", session.ID, oldFamily, newFamily)
+				m.authService.LogAudit(session.UserID, "session_browser_changed", currentIP, currentUA, map[string]interface{}{
+					"session_id":   session.ID,
+					"from_browser": oldFamily,
+					"to_browser":   newFamily,
+					"from_ua":      session.UserAgent,
+					"to_ua":        currentUA,
+					"request_path": r.URL.Path,
+				})
+			}
 		}
 		session.UserAgent = currentUA
 	}
@@ -312,6 +320,37 @@ func (m *AuthMiddleware) trackDeviceChange(r *http.Request, session *database.Se
 	if len(updates) > 0 {
 		m.db.Model(session).Updates(updates)
 	}
+}
+
+// isNonBrowserBackendUA 识别纯后端或 CLI HTTP 客户端的 User-Agent，
+// 这类请求绝不应覆写用户的浏览器会话 UA 或触发浏览器变更告警。
+func isNonBrowserBackendUA(ua string) bool {
+	if ua == "" {
+		return true
+	}
+	lower := strings.ToLower(ua)
+	markers := []string{
+		"go-http-client",
+		"ureq/",
+		"curl/",
+		"python-requests",
+		"python-urllib",
+		"okhttp/",
+		"axios/",
+		"node-fetch",
+		"undici",
+		"apache-httpclient",
+		"java/",
+		"libwww-perl",
+		"wget/",
+		"httpie",
+	}
+	for _, m := range markers {
+		if strings.Contains(lower, m) {
+			return true
+		}
+	}
+	return false
 }
 
 // uaBrowserFamily 从 User-Agent 解析浏览器家族名（不含版本号），

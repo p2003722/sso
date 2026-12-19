@@ -11,6 +11,7 @@ import TableSkeleton from '@/components/skeleton/TableSkeleton';
 import Pagination from '@/components/ui/Pagination';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import { InfoModule, LinksModule } from '@/components/layout/modules';
+import AuditLogDetailModal from '@/components/audit/AuditLogDetailModal';
 
 interface LogEntry {
   id: string;
@@ -221,6 +222,7 @@ export default function LogsPage() {
   const [logsTotal, setLogsTotal] = useState(0);
   const [pageSize, setPageSize] = useState(10);
   const [loadingLogs, setLoadingLogs] = useState(true);
+  const [selectedLog, setSelectedLog] = useState<LogEntry | null>(null);
 
   const fetchLogs = async (page: number, size: number = pageSize) => {
     setLoadingLogs(true);
@@ -316,7 +318,11 @@ export default function LogsPage() {
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]">
                 {logs.map((log) => (
-                  <tr key={log.id} className="transition-colors hover:bg-[var(--bg-hover)]">
+                  <tr
+                    key={log.id}
+                    onClick={() => setSelectedLog(log)}
+                    className="cursor-pointer transition-colors hover:bg-[var(--bg-hover)]"
+                  >
                     <td className="px-4 py-3.5 align-middle">
                       <Badge variant={actionTypeBadge[log.action] || 'default'}>
                         {formatActionLabel(log)}
@@ -357,6 +363,14 @@ export default function LogsPage() {
           loading={loadingLogs}
         />
       )}
+      <AuditLogDetailModal
+        open={Boolean(selectedLog)}
+        onClose={() => setSelectedLog(null)}
+        log={selectedLog}
+        badgeVariant={selectedLog ? actionTypeBadge[selectedLog.action] || 'default' : 'default'}
+        description={selectedLog ? formatActionLabel(selectedLog) : undefined}
+        hideUserSection
+      />
     </div>
   );
 }

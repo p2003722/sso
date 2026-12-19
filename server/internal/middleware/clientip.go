@@ -46,22 +46,37 @@ func SetTrustedProxies(cidrs []string) {
 	trustedMu.Unlock()
 }
 
-// remoteIP 从 RemoteAddr 中剥离端口，返回纯 IP 字符串。
+// normalizeIP 清洗 IP 字符串：去空白、剥离端口，并将 IPv4-mapped IPv6（如 ::ffff:127.0.0.1）
+// 归一化为标准 IPv4 字符串，确保 CIDR 白名单比对准确。
+func normalizeIP(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(s); err == nil {
+		s = host
+	} else if idx := strings.LastIndexByte(s, ':'); idx != -1 && !strings.Contains(s, "]") && strings.Count(s, ":") == 1 {
+		// 兼容未加方括号的 IPv4:port 形式
+		s = s[:idx]
+	}
+	s = strings.Trim(s, "[]")
+	if ip := net.ParseIP(s); ip != nil {
+		if ip4 := ip.To4(); ip4 != nil {
+			return ip4.String()
+		}
+		return ip.String()
+	}
+	return s
+}
+
+// remoteIP 从 RemoteAddr 中剥离端口并规范化，返回纯 IP 字符串。
 func remoteIP(r *http.Request) string {
-	addr := r.RemoteAddr
-	if host, _, err := net.SplitHostPort(addr); err == nil {
-		return host
-	}
-	// 兼容 IPv6 裸地址（无端口）
-	if idx := strings.LastIndexByte(addr, ':'); idx != -1 && !strings.Contains(addr, "]") {
-		return addr[:idx]
-	}
-	return addr
+	return normalizeIP(r.RemoteAddr)
 }
 
 // isTrustedProxy 判断直连对端是否为可信代理。
 func isTrustedProxy(ipStr string) bool {
-	ip := net.ParseIP(ipStr)
+	ip := net.ParseIP(normalizeIP(ipStr))
 	if ip == nil {
 		return false
 	}
@@ -80,7 +95,7 @@ func isTrustedProxy(ipStr string) bool {
 // 安全策略：
 //   - 直连对端不是可信代理 → 只用 RemoteAddr（忽略一切转发头）。
 //   - 直连对端是可信代理 → 从 X-Forwarded-For 最右向左剥离可信代理，取第一个不可信 IP；
-//     无 XFF 时回落到 X-Real-IP；仍无则使用 RemoteAddr。
+//     无 XFF 时回落到 X-Real-IP（非可信代理时）；仍无则使用 RemoteAddr。
 func ClientIP(r *http.Request) string {
 	remote := remoteIP(r)
 	if !isTrustedProxy(remote) {
@@ -90,7 +105,7 @@ func ClientIP(r *http.Request) string {
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 		parts := strings.Split(xff, ",")
 		for i := len(parts) - 1; i >= 0; i-- {
-			candidate := strings.TrimSpace(parts[i])
+			candidate := normalizeIP(parts[i])
 			if candidate == "" {
 				continue
 			}
@@ -99,7 +114,7 @@ func ClientIP(r *http.Request) string {
 			}
 		}
 	}
-	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+	if xri := normalizeIP(r.Header.Get("X-Real-IP")); xri != "" && !isTrustedProxy(xri) {
 		return xri
 	}
 	return remote

@@ -469,7 +469,7 @@ function Forced2FASetupForm() {
             </div>
 
             <div className="flex gap-2.5">
-              <Button type="button" variant="secondary" shape="pill" className="flex-1" onClick={() => setStep(0)}>
+              <Button type="button" variant="secondary" className="flex-1" onClick={() => setStep(0)}>
                 返回选择
               </Button>
               <Button type="button" variant="primary" className="flex-1" onClick={() => setStep(2)}>
@@ -526,7 +526,6 @@ function Forced2FASetupForm() {
               <Button
                 type="button"
                 variant="secondary"
-                shape="pill"
                 className="flex-1"
                 onClick={() => {
                   setStep(0);
@@ -572,7 +571,7 @@ function Forced2FASetupForm() {
           />
 
           <div className="flex gap-2.5">
-            <Button type="button" variant="secondary" shape="pill" className="flex-1" onClick={() => setStep(1)} disabled={loading}>
+            <Button type="button" variant="secondary" className="flex-1" onClick={() => setStep(1)} disabled={loading}>
               上一步
             </Button>
             <Button type="submit" variant="primary" loading={loading} disabled={code.length !== 6} className="flex-1">

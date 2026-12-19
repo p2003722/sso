@@ -834,7 +834,6 @@ function SocialBindContent() {
             <Button
               type="button"
               variant="secondary"
-              shape="pill"
               onClick={() => {
                 setError('');
                 setRequires2FA(false);

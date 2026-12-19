@@ -117,6 +117,11 @@ func main() {
 	// 设置可信代理白名单：仅白名单内直连对端才允许采信 X-Real-IP / X-Forwarded-For，
 	// 防止伪造头绕过 IP 限流与审计定位。
 	middleware.SetTrustedProxies(cfg.TrustedProxies)
+	if len(cfg.TrustedProxies) > 0 {
+		log.Printf("已启用可信代理白名单（%d 条 CIDR）: %s", len(cfg.TrustedProxies), strings.Join(cfg.TrustedProxies, ", "))
+	} else {
+		log.Println("未配置 TRUSTED_PROXIES，客户端源 IP 将一律采用直连 TCP RemoteAddr")
+	}
 
 	// Initialize API signature manager
 	sigManager := middleware.NewSignatureManager(cfg.SignKey, 60, 120)

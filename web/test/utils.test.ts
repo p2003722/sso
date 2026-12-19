@@ -6,6 +6,7 @@ import {
   preparePostAuthRedirectUrl,
   isIMEComposingEvent,
 } from '../src/lib/utils';
+import { formatAuditActionLabel, formatAuditMetadataEntries } from '../src/lib/audit-labels';
 
 describe('parseUA 与 formatUA 浏览器识别', () => {
   it('正确识别 Windows 上的 Chromium Edge（不误判为 Chrome）', () => {
@@ -114,5 +115,29 @@ describe('isIMEComposingEvent 中文输入法组词判定', () => {
   it('普通回车返回 false', () => {
     expect(isIMEComposingEvent({ isComposing: false, keyCode: 13 })).toBe(false);
     expect(isIMEComposingEvent({ nativeEvent: { isComposing: false, keyCode: 13 } })).toBe(false);
+  });
+});
+
+describe('audit-labels 审计动作与元数据格式化', () => {
+  it('动态翻译常见动作与渠道名称', () => {
+    expect(formatAuditActionLabel('session_browser_changed')).toBe('会话浏览器变更');
+    expect(formatAuditActionLabel('social_login', JSON.stringify({ provider: 'github' }))).toBe('通过 GitHub 登录');
+    expect(formatAuditActionLabel('update_2fa_mode', JSON.stringify({ mode: 'smart' }))).toBe('两步验证：智能模式');
+  });
+
+  it('将元数据转换为中文标签与可读值', () => {
+    const entries = formatAuditMetadataEntries(
+      JSON.stringify({
+        app_name: '测试应用',
+        silent: true,
+        pkce: true,
+        from_browser: 'Other',
+        to_browser: 'Chrome',
+      }),
+    );
+    expect(entries.find((e) => e.key === 'app_name')?.label).toBe('应用名称');
+    expect(entries.find((e) => e.key === 'silent')?.value).toBe('静默无感授权');
+    expect(entries.find((e) => e.key === 'pkce')?.value).toBe('已启用');
+    expect(entries.find((e) => e.key === 'from_browser')?.value).toBe('其他 / 非浏览器客户端');
   });
 });
