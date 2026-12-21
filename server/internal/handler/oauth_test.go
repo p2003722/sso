@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -436,5 +438,184 @@ func TestAuthorize_AndroidCustomSchemeHandoff(t *testing.T) {
 	h.Authorize(wE, reqE)
 	if wE.Code != http.StatusOK || !strings.Contains(wE.Body.String(), `href="myapp://auth/callback?`) {
 		t.Errorf("显式 handoff=1 应渲染中转页，实际 %d", wE.Code)
+	}
+}
+
+func computeS256Challenge(verifier string) string {
+	sum := sha256.Sum256([]byte(verifier))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+func TestOAuthDiscovery_RFC8414AndS256Only(t *testing.T) {
+	_, _, h, _ := setupOAuthHandlerTestDB(t)
+
+	checkMeta := func(path string) map[string]interface{} {
+		w := httptest.NewRecorder()
+		h.OIDCDiscovery(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s 期望 200，实际 %d", path, w.Code)
+		}
+		var meta map[string]interface{}
+		if err := json.Unmarshal(w.Body.Bytes(), &meta); err != nil {
+			t.Fatalf("%s 响应非合法 JSON: %v", path, err)
+		}
+		return meta
+	}
+
+	oidcMeta := checkMeta("/.well-known/openid-configuration")
+	oauthMeta := checkMeta("/.well-known/oauth-authorization-server")
+
+	oidcJSON, _ := json.Marshal(oidcMeta)
+	oauthJSON, _ := json.Marshal(oauthMeta)
+	if string(oidcJSON) != string(oauthJSON) {
+		t.Fatalf("OIDC Discovery 与 RFC 8414 元数据内容不一致:\nOIDC=%s\nOAUTH=%s", oidcJSON, oauthJSON)
+	}
+
+	methods, ok := oauthMeta["code_challenge_methods_supported"].([]interface{})
+	if !ok || len(methods) != 1 || methods[0] != "S256" {
+		t.Fatalf("code_challenge_methods_supported 期望仅含 [S256]，实际 %v", oauthMeta["code_challenge_methods_supported"])
+	}
+
+	for _, field := range []string{"revocation_endpoint_auth_methods_supported", "introspection_endpoint_auth_methods_supported"} {
+		vals, ok := oauthMeta[field].([]interface{})
+		if !ok || len(vals) != 2 || vals[0] != "client_secret_post" || vals[1] != "client_secret_basic" {
+			t.Fatalf("%s 字段不符合预期: %v", field, oauthMeta[field])
+		}
+	}
+}
+
+func TestPKCE_S256OnlyAndDowngradeProtection(t *testing.T) {
+	db, _, h, oauthService := setupOAuthHandlerTestDB(t)
+
+	cb := "https://client-a.example.com/callback"
+	appA, secretA, err := oauthService.CreateApplication(
+		"PKCE 测试应用 A", []string{cb}, []string{"openid", "profile", "email"},
+		true, "", "", "", false, false, "universal", false)
+	if err != nil {
+		t.Fatalf("创建应用 A 失败: %v", err)
+	}
+	appB, secretB, err := oauthService.CreateApplication(
+		"PKCE 测试应用 B", []string{"https://client-b.example.com/callback"}, []string{"openid"},
+		true, "", "", "", false, false, "universal", false)
+	if err != nil {
+		t.Fatalf("创建应用 B 失败: %v", err)
+	}
+
+	user := &database.User{ID: "u_pkce_test", Username: "pkce_user", DisplayName: "PKCE 测试用户", IsActive: true}
+	if err := db.Create(user).Error; err != nil {
+		t.Fatalf("创建测试用户失败: %v", err)
+	}
+	if err := oauthService.SaveConsent(user.ID, appA.ID, "openid profile email"); err != nil {
+		t.Fatalf("预置授权记录失败: %v", err)
+	}
+
+	authorizeWith := func(extra url.Values) *httptest.ResponseRecorder {
+		q := url.Values{}
+		q.Set("client_id", appA.ClientID)
+		q.Set("redirect_uri", cb)
+		q.Set("response_type", "code")
+		q.Set("scope", "openid profile email")
+		q.Set("state", "pkce-state")
+		for k, vs := range extra {
+			for _, v := range vs {
+				q.Add(k, v)
+			}
+		}
+		req := httptest.NewRequest(http.MethodGet, "/api/oauth/authorize?"+q.Encode(), nil)
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserContextKey, user))
+		w := httptest.NewRecorder()
+		h.Authorize(w, req)
+		return w
+	}
+
+	exchangeToken := func(clientID, clientSecret, code, verifier string) *httptest.ResponseRecorder {
+		form := url.Values{}
+		form.Set("grant_type", "authorization_code")
+		form.Set("client_id", clientID)
+		form.Set("client_secret", clientSecret)
+		form.Set("code", code)
+		form.Set("redirect_uri", cb)
+		if verifier != "" {
+			form.Set("code_verifier", verifier)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/oauth/token", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		h.Token(w, req)
+		return w
+	}
+
+	validVerifier := "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+	validChallenge := computeS256Challenge(validVerifier)
+
+	// 1. 拒绝 plain、缺 method、缺 challenge 及非法格式 challenge
+	invalidCases := []struct {
+		name  string
+		extra url.Values
+	}{
+		{"拒绝 plain 方法", url.Values{"code_challenge": {validChallenge}, "code_challenge_method": {"plain"}}},
+		{"拒绝缺少 code_challenge_method", url.Values{"code_challenge": {validChallenge}}},
+		{"拒绝仅传 method 缺 challenge", url.Values{"code_challenge_method": {"S256"}}},
+		{"拒绝过短或非法格式 challenge", url.Values{"code_challenge": {"short!"}, "code_challenge_method": {"S256"}}},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := authorizeWith(tc.extra)
+			if w.Code != http.StatusFound {
+				t.Fatalf("期望 302 重定向带回错误，实际 %d: %s", w.Code, w.Body.String())
+			}
+			loc, err := url.Parse(w.Header().Get("Location"))
+			if err != nil {
+				t.Fatalf("重定向 Location 解析失败: %v", err)
+			}
+			if loc.Query().Get("error") != "invalid_request" {
+				t.Errorf("期望 error=invalid_request，实际 %s", w.Header().Get("Location"))
+			}
+		})
+	}
+
+	// 2. 合法 S256 授权码：错误 verifier 失败、其他客户端 B 冒用失败、正确 verifier 成功
+	wAuth := authorizeWith(url.Values{"code_challenge": {validChallenge}, "code_challenge_method": {"S256"}})
+	locAuth, err := url.Parse(wAuth.Header().Get("Location"))
+	if err != nil {
+		t.Fatalf("授权重定向解析失败: %v", err)
+	}
+	s256Code := locAuth.Query().Get("code")
+	if s256Code == "" {
+		t.Fatalf("未返回授权码: %s", wAuth.Header().Get("Location"))
+	}
+
+	if wBad := exchangeToken(appA.ClientID, secretA, s256Code, "wrong-verifier-value-0123456789abcdefghijklmnopqrstuvwxyz"); wBad.Code != http.StatusBadRequest {
+		t.Fatalf("错误 code_verifier 期望返回 400，实际 %d: %s", wBad.Code, wBad.Body.String())
+	}
+	if wOtherClient := exchangeToken(appB.ClientID, secretB, s256Code, validVerifier); wOtherClient.Code != http.StatusBadRequest {
+		t.Fatalf("其他客户端冒用授权码期望返回 400，实际 %d: %s", wOtherClient.Code, wOtherClient.Body.String())
+	}
+	wOK := exchangeToken(appA.ClientID, secretA, s256Code, validVerifier)
+	if wOK.Code != http.StatusOK {
+		t.Fatalf("合法 S256 换码期望返回 200，实际 %d: %s", wOK.Code, wOK.Body.String())
+	}
+	var tokenResp map[string]interface{}
+	if err := json.Unmarshal(wOK.Body.Bytes(), &tokenResp); err != nil {
+		t.Fatalf("令牌响应非 JSON: %v", err)
+	}
+	if tokenResp["access_token"] == "" || tokenResp["id_token"] == "" {
+		t.Fatalf("令牌响应缺少 access_token 或 id_token: %v", tokenResp)
+	}
+
+	// 3. PKCE 降级防护：授权时未传 PKCE，换码时却提交 code_verifier 必须拒绝
+	wLegacyAuth1 := authorizeWith(url.Values{})
+	locLegacy1, _ := url.Parse(wLegacyAuth1.Header().Get("Location"))
+	legacyCode1 := locLegacy1.Query().Get("code")
+	if wDowngrade := exchangeToken(appA.ClientID, secretA, legacyCode1, validVerifier); wDowngrade.Code != http.StatusBadRequest {
+		t.Fatalf("未启用 PKCE 却提交 code_verifier 期望返回 400，实际 %d: %s", wDowngrade.Code, wDowngrade.Body.String())
+	}
+
+	// 4. 向后兼容：存量未传 PKCE 的机密客户端仍可正常换取令牌
+	wLegacyAuth2 := authorizeWith(url.Values{})
+	locLegacy2, _ := url.Parse(wLegacyAuth2.Header().Get("Location"))
+	legacyCode2 := locLegacy2.Query().Get("code")
+	if wLegacyOK := exchangeToken(appA.ClientID, secretA, legacyCode2, ""); wLegacyOK.Code != http.StatusOK {
+		t.Fatalf("存量机密客户端不传 PKCE 期望兼容返回 200，实际 %d: %s", wLegacyOK.Code, wLegacyOK.Body.String())
 	}
 }

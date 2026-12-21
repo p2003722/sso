@@ -201,7 +201,8 @@ go run ./cmd/server/
 ```
 * 默认监听：`http://localhost:8080`
 * 初始化超级管理员：`admin@sso.local`，密码自动生成（查看启动日志）或通过环境变量 `ADMIN_DEFAULT_PASSWORD` 指定
-* 发现配置（OIDC Config）：`http://localhost:8080/.well-known/openid-configuration`
+* 发现配置（OIDC Discovery）：`http://localhost:8080/.well-known/openid-configuration`
+* OAuth 2.0 元数据（RFC 8414）：`http://localhost:8080/.well-known/oauth-authorization-server`
 * 签名公钥集（JWKS）：`http://localhost:8080/.well-known/jwks.json`
 
 ### 2. 前端服务启动
@@ -224,7 +225,7 @@ npm run start
 
 ### OAuth 2.0 / OIDC 协议端点
 * **`GET /api/oauth/authorize`**：授权请求端点。当未登录时，系统会自动将浏览器重定向到前端 `/login` 页面，并利用 HttpOnly Cookie 缓存授权参数。支持可选 `session_scope=app`（兼容 `client_type=app`，用于 `hybrid` 模式声明签发独立应用会话）与 `client_platform`（兼容 `device_type`，如 `android`/`ios`/`windows`/`macos`/`linux`/`tv`/`wechat`/`web`）；支持携带参数 `seamless=wechat` 或目标应用开启免密建号时，触发微信生态极速无感直通。
-* **`POST /api/oauth/token`**：令牌交换端点。支持机密客户端的 `Basic Auth` 头部校验以及 PKCE 流程的 `code_verifier` 校验。
+* **`POST /api/oauth/token`**：令牌交换端点。支持机密客户端的 `Basic Auth` 头部校验、授权码与客户端严格绑定校验，以及 PKCE（RFC 7636，**仅支持 `S256`，已禁用 `plain`**）的 `code_verifier` 校验与降级防护。
 * **`GET /api/oauth/userinfo`**：用户信息端点。携带 `Bearer Token` 换取标准 OIDC 用户字段（包含 `sub` 唯一标识）。
 * **`POST /api/oauth/token/revoke`**：令牌废弃端点。标准 RFC 7009 接口，用于失效指定的 Refresh Token（并联动销毁关联的 `app` 独立会话）。**需要客户端认证**（Basic Auth 或 form body 的 client_id + client_secret）。
 * **`POST /api/oauth/introspect`**：Token 校验端点。标准 RFC 7662 接口，支持校验 Access Token 与 Refresh Token 及其绑定会话存活状态（返回 `sid`、`session_type`）。**需要客户端认证**。

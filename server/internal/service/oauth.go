@@ -2,6 +2,7 @@ package service
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -335,7 +336,7 @@ func (s *OAuthService) CreateAuthorizationCode(userID, appID, redirectURI, scope
 }
 
 // ExchangeAuthorizationCode validates and consumes an authorization code.
-func (s *OAuthService) ExchangeAuthorizationCode(code, redirectURI, codeVerifier string) (*database.AuthorizationCode, error) {
+func (s *OAuthService) ExchangeAuthorizationCode(code, expectedAppID, redirectURI, codeVerifier string) (*database.AuthorizationCode, error) {
 	codeHash := oauthHashToken(code)
 
 	var ac database.AuthorizationCode
@@ -345,6 +346,11 @@ func (s *OAuthService) ExchangeAuthorizationCode(code, redirectURI, codeVerifier
 	}
 	if err != nil {
 		return nil, fmt.Errorf("查找授权码失败: %w", err)
+	}
+
+	// RFC 6749 §4.1.3 / OAuth 2.1：强制校验授权码与当前认证客户端严格绑定
+	if expectedAppID != "" && ac.AppID != expectedAppID {
+		return nil, errors.New("授权码与当前客户端不匹配")
 	}
 
 	var app database.Application
@@ -375,7 +381,7 @@ func (s *OAuthService) ExchangeAuthorizationCode(code, redirectURI, codeVerifier
 		return nil, errors.New("重定向 URI 不匹配")
 	}
 
-	// Verify PKCE code challenge
+	// Verify PKCE code challenge (RFC 7636 / RFC 9700)
 	if ac.CodeChallenge != "" {
 		if codeVerifier == "" {
 			return nil, errors.New("需要 code_verifier 参数")
@@ -383,6 +389,8 @@ func (s *OAuthService) ExchangeAuthorizationCode(code, redirectURI, codeVerifier
 		if !verifyCodeChallenge(ac.CodeChallenge, ac.CodeChallengeMethod, codeVerifier) {
 			return nil, errors.New("无效的 code_verifier")
 		}
+	} else if codeVerifier != "" {
+		return nil, errors.New("授权请求未启用 PKCE，禁止提交 code_verifier")
 	}
 
 	// Mark as used
@@ -570,14 +578,43 @@ func oauthHashToken(token string) string {
 	return hex.EncodeToString(h[:])
 }
 
+// IsValidPKCEChallenge 校验 PKCE code_challenge 是否符合 RFC 7636 §4.2 的 Base64URL 字符集与长度规范（43~128 字符）。
+func IsValidPKCEChallenge(challenge string) bool {
+	if len(challenge) < 43 || len(challenge) > 128 {
+		return false
+	}
+	for i := 0; i < len(challenge); i++ {
+		c := challenge[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// isValidPKCEVerifier 校验 PKCE code_verifier 是否符合 RFC 7636 §4.1 规范（43~128 字符，[A-Za-z0-9-._~]）。
+func isValidPKCEVerifier(verifier string) bool {
+	if len(verifier) < 43 || len(verifier) > 128 {
+		return false
+	}
+	for i := 0; i < len(verifier); i++ {
+		c := verifier[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~') {
+			return false
+		}
+	}
+	return true
+}
+
 func verifyCodeChallenge(challenge, method, verifier string) bool {
 	switch method {
 	case "S256":
+		if !IsValidPKCEChallenge(challenge) || !isValidPKCEVerifier(verifier) {
+			return false
+		}
 		h := sha256.Sum256([]byte(verifier))
 		computed := base64.RawURLEncoding.EncodeToString(h[:])
-		return computed == challenge
-	case "plain", "":
-		return verifier == challenge
+		return subtle.ConstantTimeCompare([]byte(computed), []byte(challenge)) == 1
 	default:
 		return false
 	}

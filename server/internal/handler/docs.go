@@ -38,6 +38,7 @@ func (h *DocsHandler) HandleAIDocs(w http.ResponseWriter, r *http.Request) {
 > **服务协议 (Protocol)**: OAuth 2.0 / OpenID Connect (OIDC) / Device Authorization Grant (RFC 8628) / 微信小程序生态协议  
 > **服务基础地址 (Base URL)**: {BASE_URL}  
 > **元数据端点 (OIDC Discovery)**: {BASE_URL}/.well-known/openid-configuration  
+> **OAuth 2.0 元数据端点 (RFC 8414)**: {BASE_URL}/.well-known/oauth-authorization-server  
 > **公钥证书端点 (JWKS)**: {BASE_URL}/.well-known/jwks.json  
 
 ---
@@ -47,7 +48,7 @@ func (h *DocsHandler) HandleAIDocs(w http.ResponseWriter, r *http.Request) {
 本系统基于 OAuth 2.0 和 OpenID Connect (OIDC) 规范构建，采用 **通用全能应用 (Universal Client)** 架构。
 每个注册的应用均原生具备全端接入能力，**无需区分终端类型（Web / 移动 App / 微信小程序），同一对 Client ID 和 Client Secret 即可全场景通用**：
 - **Web 服务与后端服务**：支持标准授权码模式 (Authorization Code Grant)，配合 Client Secret 安全换取令牌。
-- **移动端 App 与单页 SPA**：支持基于 PKCE (RFC 7636, S256) 的增强授权码模式，移动端无需存储 Client Secret 即可安全完成鉴权。
+- **移动端 App 与单页 SPA**：支持基于 PKCE (RFC 7636，仅支持 S256，已禁用 plain) 的增强授权码模式，移动端无需存储 Client Secret 即可安全完成鉴权。
 - **微信小程序 / 原生 App**：支持小程序端直连的免后端登录 (POST /api/miniapp/login，服务端代为执行 jscode2session)，以及微信手机号快捷绑定 (POST /api/miniapp/phone-bind)；同时保留基于 UnionID 的业务后端换票机制 (POST /api/auth/miniapp/exchange)。
 - **AI Agent / CLI / IoT 设备**：支持设备授权模式 (Device Authorization Grant, RFC 8628)，无浏览器环境通过用户码在浏览器确认后换取令牌；机密客户端可用 Client Credentials 模式获取纯机器令牌。另提供 **Agent 委托授权**机制——Agent 代表用户执行敏感操作前，经短信/邮件确认码实时人审，签发窄范围、短时效、带 act 声明的委托令牌。
 - **第三方社交打通**：支持微信公众号、企业微信、飞书、GitHub、Google、Apple 等多平台账户统一绑定。
@@ -59,6 +60,7 @@ func (h *DocsHandler) HandleAIDocs(w http.ResponseWriter, r *http.Request) {
 | 功能 | HTTP 方法 | 端点路径 | 鉴权要求 | 说明 |
 | :--- | :--- | :--- | :--- | :--- |
 | **OIDC 元数据** | GET | {BASE_URL}/.well-known/openid-configuration | 公开 | 获取全部端点与支持的特性元数据 |
+| **OAuth 2.0 元数据 (RFC 8414)** | GET | {BASE_URL}/.well-known/oauth-authorization-server | 公开 | 与 OIDC Discovery 等价，供纯 OAuth 2.0 / MCP 客户端自动发现 |
 | **JWKS 公钥** | GET | {BASE_URL}/.well-known/jwks.json | 公开 | 用于本地校验 ID Token / Access Token 签名的 RSA 公钥 |
 | **用户授权页** | GET | {BASE_URL}/api/oauth/authorize | 浏览器访问 | 发起 OAuth2 授权码登录流程 |
 | **令牌换取** | POST | {BASE_URL}/api/oauth/token | client_secret / PKCE | 换取 access_token、id_token、refresh_token |

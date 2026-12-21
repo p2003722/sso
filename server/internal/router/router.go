@@ -61,8 +61,9 @@ func New(
 	// WeChat & third-party domain verification files (e.g. GET /MP_verify_xxxx.txt)
 	r.Get("/{filename:[a-zA-Z0-9_-]+\\.txt}", verifyHandler.HandleVerifyFile)
 
-	// OIDC Discovery (item 17) & Mobile App Links (Android Asset Links / iOS Universal Links)
+	// OIDC Discovery (item 17), OAuth 2.0 Authorization Server Metadata (RFC 8414) & Mobile App Links
 	r.Get("/.well-known/openid-configuration", oauthHandler.OIDCDiscovery)
+	r.Get("/.well-known/oauth-authorization-server", oauthHandler.OIDCDiscovery)
 	r.Get("/.well-known/jwks.json", oauthHandler.JWKSEndpoint)
 	r.Get("/.well-known/assetlinks.json", verifyHandler.HandleAssetLinks)
 	r.Get("/.well-known/apple-app-site-association", verifyHandler.HandleAppleAppSiteAssociation)

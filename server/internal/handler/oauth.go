@@ -211,6 +211,23 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// PKCE (RFC 7636 / OAuth 2.1) 参数校验：仅支持 S256，已下线不安全的 plain 方法；
+	// 存量未传 PKCE 的业务端仍兼容放行，但一旦携带 PKCE 参数则必须成对且为合法 S256。
+	if codeChallenge != "" || codeChallengeMethod != "" {
+		if codeChallenge == "" {
+			redirectWithError(w, r, redirectURI, state, "invalid_request", "传入 code_challenge_method 时必须同时提供 code_challenge")
+			return
+		}
+		if codeChallengeMethod != "S256" {
+			redirectWithError(w, r, redirectURI, state, "invalid_request", "PKCE 仅支持 code_challenge_method=S256")
+			return
+		}
+		if !service.IsValidPKCEChallenge(codeChallenge) {
+			redirectWithError(w, r, redirectURI, state, "invalid_request", "code_challenge 格式无效")
+			return
+		}
+	}
+
 	// Validate scopes
 	if scope != "" && !h.oauthService.ValidateScopes(app, scope) {
 		redirectWithError(w, r, redirectURI, state, "invalid_scope", "请求的权限范围不被允许")
@@ -412,7 +429,7 @@ func (h *OAuthHandler) handleAuthorizationCodeGrant(w http.ResponseWriter, r *ht
 	}
 
 	// Exchange code
-	ac, err := h.oauthService.ExchangeAuthorizationCode(code, redirectURI, codeVerifier)
+	ac, err := h.oauthService.ExchangeAuthorizationCode(code, app.ID, redirectURI, codeVerifier)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_grant", "error_description": err.Error()})
 		return
@@ -1242,7 +1259,7 @@ func (h *OAuthHandler) TokenIntrospection(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// OIDCDiscovery handles GET /.well-known/openid-configuration.
+// OIDCDiscovery handles GET /.well-known/openid-configuration and GET /.well-known/oauth-authorization-server (RFC 8414).
 func (h *OAuthHandler) OIDCDiscovery(w http.ResponseWriter, r *http.Request) {
 	issuer := database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL)
 	if issuer == "" {
@@ -1250,25 +1267,27 @@ func (h *OAuthHandler) OIDCDiscovery(w http.ResponseWriter, r *http.Request) {
 	}
 
 	discovery := map[string]interface{}{
-		"issuer":                                issuer,
-		"authorization_endpoint":                issuer + "/api/oauth/authorize",
-		"token_endpoint":                        issuer + "/api/oauth/token",
-		"userinfo_endpoint":                     issuer + "/api/oauth/userinfo",
-		"introspection_endpoint":                issuer + "/api/oauth/introspect",
-		"revocation_endpoint":                   issuer + "/api/oauth/token/revoke",
-		"end_session_endpoint":                  issuer + "/api/auth/logout",
-		"backchannel_logout_supported":          true,
-		"backchannel_logout_session_supported":  true,
-		"device_authorization_endpoint":         issuer + "/api/oauth/device_authorization",
-		"jwks_uri":                              issuer + "/.well-known/jwks.json",
-		"response_types_supported":              []string{"code"},
-		"grant_types_supported":                 []string{"authorization_code", "refresh_token", "client_credentials", "urn:ietf:params:oauth:grant-type:device_code"},
-		"subject_types_supported":               []string{"public"},
-		"id_token_signing_alg_values_supported": []string{"RS256"},
-		"scopes_supported":                      []string{"openid", "profile", "email"},
-		"claims_supported":                      []string{"sub", "sid", "preferred_username", "username", "login", "custom_username", "display_username", "name", "nickname", "email", "email_verified", "picture", "avatar", "avatar_url", "act"},
-		"token_endpoint_auth_methods_supported": []string{"client_secret_post", "client_secret_basic", "none"},
-		"code_challenge_methods_supported":      []string{"S256", "plain"},
+		"issuer":                                     issuer,
+		"authorization_endpoint":                     issuer + "/api/oauth/authorize",
+		"token_endpoint":                             issuer + "/api/oauth/token",
+		"userinfo_endpoint":                          issuer + "/api/oauth/userinfo",
+		"introspection_endpoint":                     issuer + "/api/oauth/introspect",
+		"revocation_endpoint":                        issuer + "/api/oauth/token/revoke",
+		"end_session_endpoint":                       issuer + "/api/auth/logout",
+		"backchannel_logout_supported":               true,
+		"backchannel_logout_session_supported":       true,
+		"device_authorization_endpoint":              issuer + "/api/oauth/device_authorization",
+		"jwks_uri":                                   issuer + "/.well-known/jwks.json",
+		"response_types_supported":                   []string{"code"},
+		"grant_types_supported":                      []string{"authorization_code", "refresh_token", "client_credentials", "urn:ietf:params:oauth:grant-type:device_code"},
+		"subject_types_supported":                    []string{"public"},
+		"id_token_signing_alg_values_supported":      []string{"RS256"},
+		"scopes_supported":                           []string{"openid", "profile", "email"},
+		"claims_supported":                           []string{"sub", "sid", "preferred_username", "username", "login", "custom_username", "display_username", "name", "nickname", "email", "email_verified", "picture", "avatar", "avatar_url", "act"},
+		"token_endpoint_auth_methods_supported":      []string{"client_secret_post", "client_secret_basic", "none"},
+		"revocation_endpoint_auth_methods_supported": []string{"client_secret_post", "client_secret_basic"},
+		"introspection_endpoint_auth_methods_supported": []string{"client_secret_post", "client_secret_basic"},
+		"code_challenge_methods_supported":           []string{"S256"},
 	}
 
 	// 动态客户端注册（RFC 7591）默认关闭，仅在管理员显式开启后广播端点。
