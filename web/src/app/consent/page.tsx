@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import Button from '@/components/ui/Button';
 import Avatar from '@/components/ui/Avatar';
+import AppLogo from '@/components/ui/AppLogo';
 import Card from '@/components/ui/Card';
 import Spinner from '@/components/ui/Spinner';
 import { useAuth } from '@/hooks/useAuth';
@@ -56,7 +57,6 @@ function ConsentContent() {
   const [success, setSuccess] = useState<string | null>(null);
   const [handoffUrl, setHandoffUrl] = useState<string | null>(null);
   const [submittingAction, setSubmittingAction] = useState<'approve' | 'deny' | null>(null);
-  const [appIconError, setAppIconError] = useState(false);
 
   const isMiniapp = fromParam === 'miniapp' || consent?.from === 'miniapp' || consentToken.length > 0;
   const isCustomSchemeRedirect = !isMiniapp && isCustomAppScheme(consent?.redirect_uri);
@@ -209,20 +209,7 @@ function ConsentContent() {
   return (
     <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)] px-4 py-8">
       <Card variant="elevated" padding="lg" className="anim-page-in w-full max-w-[440px]">
-        <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center overflow-hidden rounded-[var(--rad-md)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)]">
-          {consent?.app_icon_url && !appIconError ? (
-            <img
-              src={consent.app_icon_url}
-              alt={appName}
-              className="h-full w-full object-contain"
-              onError={() => setAppIconError(true)}
-            />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center bg-[var(--accent)] text-[22px] font-semibold text-[var(--accent-ink)]">
-              {appName.slice(0, 1).toUpperCase()}
-            </div>
-          )}
-        </div>
+        <AppLogo src={consent?.app_icon_url} name={appName} size="xl" className="mx-auto mb-5" />
 
         <h1 className="text-center text-[22px] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
           应用授权确认

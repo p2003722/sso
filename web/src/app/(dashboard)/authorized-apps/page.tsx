@@ -11,6 +11,7 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Spinner from '@/components/ui/Spinner';
 import Pagination from '@/components/ui/Pagination';
 import EmptyState from '@/components/ui/EmptyState';
+import AppLogo from '@/components/ui/AppLogo';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import { InfoModule, LinksModule, ActivityModule } from '@/components/layout/modules';
 import { paginate, pageAfterDelete } from '@/lib/pagination';
@@ -160,17 +161,7 @@ export default function AuthorizedAppsPage() {
               <div key={app.consent_id} className="p-5 transition-colors hover:bg-[var(--bg-hover)]">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="flex min-w-0 items-center gap-3.5">
-                    {app.logo_url ? (
-                      <img
-                        src={app.logo_url}
-                        alt={app.app_name}
-                        className="h-11 w-11 shrink-0 rounded-[var(--rad-sm)] border border-[var(--border-default)] bg-[var(--bg-sunken)] object-contain"
-                      />
-                    ) : (
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--rad-sm)] border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[17px] font-semibold text-[var(--accent)]">
-                        {app.app_name.slice(0, 1).toUpperCase()}
-                      </div>
-                    )}
+                    <AppLogo src={app.logo_url} name={app.app_name} size="md" />
 
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">

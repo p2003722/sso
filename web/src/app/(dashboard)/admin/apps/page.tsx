@@ -12,6 +12,7 @@ import Modal from '@/components/ui/Modal';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Pagination from '@/components/ui/Pagination';
 import EmptyState from '@/components/ui/EmptyState';
+import AppLogo from '@/components/ui/AppLogo';
 import Switch from '@/components/ui/Switch';
 import Input from '@/components/ui/Input';
 import Spinner from '@/components/ui/Spinner';
@@ -1233,29 +1234,14 @@ export default function AdminAppsPage() {
                   type="button"
                   aria-label={`上传 ${app.name} 应用图标`}
                   disabled={uploadingLogo}
-                  className="relative h-[52px] w-[52px] shrink-0 cursor-pointer overflow-hidden rounded-[var(--rad-sm)] border border-[var(--border-default)] bg-[var(--bg-sunken)] p-0 transition-colors hover:border-[var(--border-strong)] disabled:cursor-not-allowed disabled:opacity-70"
+                  className="relative h-[52px] w-[52px] shrink-0 cursor-pointer overflow-hidden rounded-[var(--rad-sm)] border-0 bg-transparent p-0 transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-70"
                   onClick={(e) => {
                     e.stopPropagation();
                     if (!uploadingLogo) triggerListLogoUpload(app.id);
                   }}
                   title="点击上传应用图标"
                 >
-                  {app.logo_url ? (
-                    <img
-                      src={app.logo_url}
-                      alt={`${app.name} logo`}
-                      className="block h-full w-full object-cover"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center bg-[var(--accent)] text-[var(--accent-ink)]">
-                      <Icon
-                        icon={app.is_confidential ? 'lucide:server' : 'lucide:smartphone'}
-                        width={22}
-                        height={22}
-                        aria-hidden="true"
-                      />
-                    </div>
-                  )}
+                  <AppLogo src={app.logo_url} name={app.name} size="lg" />
 
                   {uploadingLogo && uploadTarget === 'list' && listAppIdForLogo === app.id && (
                     <div className="absolute inset-0 grid place-items-center bg-[var(--scrim)]">
@@ -1418,13 +1404,7 @@ export default function AdminAppsPage() {
           <div className="flex flex-col gap-4">
             {/* Header / Identity Details */}
             <div className="flex flex-wrap items-center gap-4 border-b border-[var(--border-hairline)] pb-4">
-              <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[var(--rad-md)] bg-[var(--accent)] text-[var(--accent-ink)]">
-                {dashboardApp.logo_url ? (
-                  <img src={dashboardApp.logo_url} alt={dashboardApp.name} className="h-full w-full object-cover" />
-                ) : (
-                  <Icon icon="lucide:layers" width={28} height={28} />
-                )}
-              </div>
+              <AppLogo src={dashboardApp.logo_url} name={dashboardApp.name} size="2xl" />
               <div className="min-w-0 flex-1">
                 <div className="mb-1 flex flex-wrap items-center gap-2">
                   <h2 className="text-[18px] font-semibold text-[var(--ink-1)]">{dashboardApp.name}</h2>

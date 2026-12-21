@@ -13,6 +13,7 @@ import Modal from '@/components/ui/Modal';
 import Input from '@/components/ui/Input';
 import Pagination from '@/components/ui/Pagination';
 import EmptyState from '@/components/ui/EmptyState';
+import AppLogo from '@/components/ui/AppLogo';
 import {
   parseUA,
   formatTime,
@@ -733,17 +734,7 @@ export default function SessionsPage() {
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                   <div className="flex min-w-0 items-center gap-2.5">
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-                      {group.app_logo_url ? (
-                        <img
-                          src={group.app_logo_url}
-                          alt={group.app_name}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <Icon icon="lucide:boxes" width={16} height={16} className="text-[var(--accent)]" />
-                      )}
-                    </div>
+                    <AppLogo src={group.app_logo_url} name={group.app_name} size="sm" />
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="truncate text-[14px] font-semibold text-[var(--ink-1)]">

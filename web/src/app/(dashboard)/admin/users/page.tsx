@@ -10,6 +10,7 @@ import Card from '@/components/ui/Card';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Pagination from '@/components/ui/Pagination';
 import EmptyState from '@/components/ui/EmptyState';
+import AppLogo from '@/components/ui/AppLogo';
 import Switch from '@/components/ui/Switch';
 import Spinner from '@/components/ui/Spinner';
 import TableSkeleton from '@/components/skeleton/TableSkeleton';
@@ -2370,15 +2371,7 @@ export default function AdminUsersPage() {
                             >
                               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-sunken)] px-3 py-2">
                                 <div className="flex min-w-0 items-center gap-2">
-                                  {group.appLogoUrl ? (
-                                    <img
-                                      src={group.appLogoUrl}
-                                      alt={group.appName}
-                                      className="h-5 w-5 shrink-0 rounded-[4px] object-cover"
-                                    />
-                                  ) : (
-                                    <Icon icon="lucide:boxes" width={14} height={14} className="shrink-0 text-[var(--accent)]" />
-                                  )}
+                                  <AppLogo src={group.appLogoUrl} name={group.appName} size="xs" />
                                   <span className="truncate text-[12.5px] font-semibold text-[var(--ink-1)]">
                                     {group.appName}
                                   </span>
