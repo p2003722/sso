@@ -209,7 +209,9 @@ function ConsentContent() {
   return (
     <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)] px-4 py-8">
       <Card variant="elevated" padding="lg" className="anim-page-in w-full max-w-[440px]">
-        <AppLogo src={consent?.app_icon_url} name={appName} size="xl" className="mx-auto mb-5" />
+        <div className="mb-5 flex justify-center">
+          <AppLogo src={consent?.app_icon_url} name={appName} size="xl" />
+        </div>
 
         <h1 className="text-center text-[22px] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
           应用授权确认

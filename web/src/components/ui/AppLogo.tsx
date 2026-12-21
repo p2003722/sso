@@ -39,7 +39,7 @@ export default function AppLogo({
   return (
     <div
       className={cn(
-        'inline-flex shrink-0 select-none items-center justify-center overflow-hidden border',
+        'flex shrink-0 select-none items-center justify-center overflow-hidden border',
         showImage
           ? 'border-[var(--border-default)] bg-[var(--bg-sunken)]'
           : 'border-[var(--accent-border)] bg-[var(--accent-soft)] font-semibold text-[var(--accent)]',
