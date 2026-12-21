@@ -1,0 +1,505 @@
+package service
+
+import "strings"
+
+// softbankPUAEmojiMap 收录早期 SoftBank / 初代 iOS 私有区（PUA）Emoji 到标准 Unicode 的完整映射。
+// 数据来源：Unicode emoji4unicode / iamcal/emoji-data（共 470 条单码点映射）。
+// 用于自动修复微信等老用户昵称中的历史私有区码点（如 U+E32D -> U+1F49C 紫心），避免浏览器缺字渲染为方框。
+var softbankPUAEmojiMap = map[rune]string{
+	0xE001: "\U0001F466",           // BOY
+	0xE002: "\U0001F467",           // GIRL
+	0xE003: "\U0001F48B",           // KISS MARK
+	0xE004: "\U0001F468",           // MAN
+	0xE005: "\U0001F469",           // WOMAN
+	0xE006: "\U0001F455",           // T-SHIRT
+	0xE007: "\U0001F45F",           // ATHLETIC SHOE
+	0xE008: "\U0001F4F7",           // CAMERA
+	0xE009: "\u260E\uFE0F",         // BLACK TELEPHONE
+	0xE00A: "\U0001F4F1",           // MOBILE PHONE
+	0xE00B: "\U0001F4E0",           // FAX MACHINE
+	0xE00C: "\U0001F4BB",           // PERSONAL COMPUTER
+	0xE00D: "\U0001F44A",           // FISTED HAND SIGN
+	0xE00E: "\U0001F44D",           // THUMBS UP SIGN
+	0xE00F: "\u261D\uFE0F",         // WHITE UP POINTING INDEX
+	0xE010: "\u270A",               // RAISED FIST
+	0xE011: "\u270C\uFE0F",         // VICTORY HAND
+	0xE012: "\u270B",               // RAISED HAND
+	0xE013: "\U0001F3BF",           // SKI AND SKI BOOT
+	0xE014: "\u26F3",               // FLAG IN HOLE
+	0xE015: "\U0001F3BE",           // TENNIS RACQUET AND BALL
+	0xE016: "\u26BE",               // BASEBALL
+	0xE017: "\U0001F3C4",           // SURFER
+	0xE018: "\u26BD",               // SOCCER BALL
+	0xE019: "\U0001F41F",           // FISH
+	0xE01A: "\U0001F434",           // HORSE FACE
+	0xE01B: "\U0001F697",           // AUTOMOBILE
+	0xE01C: "\u26F5",               // SAILBOAT
+	0xE01D: "\u2708\uFE0F",         // AIRPLANE
+	0xE01E: "\U0001F683",           // RAILWAY CAR
+	0xE01F: "\U0001F685",           // HIGH-SPEED TRAIN WITH BULLET NOSE
+	0xE020: "\u2753",               // BLACK QUESTION MARK ORNAMENT
+	0xE021: "\u2757",               // HEAVY EXCLAMATION MARK SYMBOL
+	0xE022: "\u2764\uFE0F",         // HEAVY BLACK HEART
+	0xE023: "\U0001F494",           // BROKEN HEART
+	0xE024: "\U0001F550",           // CLOCK FACE ONE OCLOCK
+	0xE025: "\U0001F551",           // CLOCK FACE TWO OCLOCK
+	0xE026: "\U0001F552",           // CLOCK FACE THREE OCLOCK
+	0xE027: "\U0001F553",           // CLOCK FACE FOUR OCLOCK
+	0xE028: "\U0001F554",           // CLOCK FACE FIVE OCLOCK
+	0xE029: "\U0001F555",           // CLOCK FACE SIX OCLOCK
+	0xE02A: "\U0001F556",           // CLOCK FACE SEVEN OCLOCK
+	0xE02B: "\U0001F557",           // CLOCK FACE EIGHT OCLOCK
+	0xE02C: "\U0001F558",           // CLOCK FACE NINE OCLOCK
+	0xE02D: "\U0001F559",           // CLOCK FACE TEN OCLOCK
+	0xE02E: "\U0001F55A",           // CLOCK FACE ELEVEN OCLOCK
+	0xE02F: "\U0001F55B",           // CLOCK FACE TWELVE OCLOCK
+	0xE030: "\U0001F338",           // CHERRY BLOSSOM
+	0xE031: "\U0001F531",           // TRIDENT EMBLEM
+	0xE032: "\U0001F339",           // ROSE
+	0xE033: "\U0001F384",           // CHRISTMAS TREE
+	0xE034: "\U0001F48D",           // RING
+	0xE035: "\U0001F48E",           // GEM STONE
+	0xE036: "\U0001F3E0",           // HOUSE BUILDING
+	0xE037: "\u26EA",               // CHURCH
+	0xE038: "\U0001F3E2",           // OFFICE BUILDING
+	0xE039: "\U0001F689",           // STATION
+	0xE03A: "\u26FD",               // FUEL PUMP
+	0xE03B: "\U0001F5FB",           // MOUNT FUJI
+	0xE03C: "\U0001F3A4",           // MICROPHONE
+	0xE03D: "\U0001F3A5",           // MOVIE CAMERA
+	0xE03E: "\U0001F3B5",           // MUSICAL NOTE
+	0xE03F: "\U0001F511",           // KEY
+	0xE040: "\U0001F3B7",           // SAXOPHONE
+	0xE041: "\U0001F3B8",           // GUITAR
+	0xE042: "\U0001F3BA",           // TRUMPET
+	0xE043: "\U0001F374",           // FORK AND KNIFE
+	0xE044: "\U0001F378",           // COCKTAIL GLASS
+	0xE045: "\u2615",               // HOT BEVERAGE
+	0xE046: "\U0001F370",           // SHORTCAKE
+	0xE047: "\U0001F37A",           // BEER MUG
+	0xE048: "\u26C4",               // SNOWMAN WITHOUT SNOW
+	0xE049: "\u2601\uFE0F",         // CLOUD
+	0xE04A: "\u2600\uFE0F",         // BLACK SUN WITH RAYS
+	0xE04B: "\u2614",               // UMBRELLA WITH RAIN DROPS
+	0xE04C: "\U0001F319",           // CRESCENT MOON
+	0xE04D: "\U0001F304",           // SUNRISE OVER MOUNTAINS
+	0xE04E: "\U0001F47C",           // BABY ANGEL
+	0xE04F: "\U0001F431",           // CAT FACE
+	0xE050: "\U0001F42F",           // TIGER FACE
+	0xE051: "\U0001F43B",           // BEAR FACE
+	0xE052: "\U0001F436",           // DOG FACE
+	0xE053: "\U0001F42D",           // MOUSE FACE
+	0xE054: "\U0001F433",           // SPOUTING WHALE
+	0xE055: "\U0001F427",           // PENGUIN
+	0xE056: "\U0001F60A",           // SMILING FACE WITH SMILING EYES
+	0xE057: "\U0001F603",           // SMILING FACE WITH OPEN MOUTH
+	0xE058: "\U0001F61E",           // DISAPPOINTED FACE
+	0xE059: "\U0001F620",           // ANGRY FACE
+	0xE05A: "\U0001F4A9",           // PILE OF POO
+	0xE101: "\U0001F4EB",           // CLOSED MAILBOX WITH RAISED FLAG
+	0xE102: "\U0001F4EE",           // POSTBOX
+	0xE103: "\U0001F4E9",           // ENVELOPE WITH DOWNWARDS ARROW ABOVE
+	0xE104: "\U0001F4F2",           // MOBILE PHONE WITH RIGHTWARDS ARROW AT LEFT
+	0xE105: "\U0001F61C",           // FACE WITH STUCK-OUT TONGUE AND WINKING EYE
+	0xE106: "\U0001F60D",           // SMILING FACE WITH HEART-SHAPED EYES
+	0xE107: "\U0001F631",           // FACE SCREAMING IN FEAR
+	0xE108: "\U0001F613",           // FACE WITH COLD SWEAT
+	0xE109: "\U0001F435",           // MONKEY FACE
+	0xE10A: "\U0001F419",           // OCTOPUS
+	0xE10B: "\U0001F437",           // PIG FACE
+	0xE10C: "\U0001F47D",           // EXTRATERRESTRIAL ALIEN
+	0xE10D: "\U0001F680",           // ROCKET
+	0xE10E: "\U0001F451",           // CROWN
+	0xE10F: "\U0001F4A1",           // ELECTRIC LIGHT BULB
+	0xE110: "\U0001F340",           // FOUR LEAF CLOVER
+	0xE111: "\U0001F48F",           // KISS
+	0xE112: "\U0001F381",           // WRAPPED PRESENT
+	0xE113: "\U0001F52B",           // PISTOL
+	0xE114: "\U0001F50D",           // LEFT-POINTING MAGNIFYING GLASS
+	0xE115: "\U0001F3C3",           // RUNNER
+	0xE116: "\U0001F528",           // HAMMER
+	0xE117: "\U0001F386",           // FIREWORKS
+	0xE118: "\U0001F341",           // MAPLE LEAF
+	0xE119: "\U0001F342",           // FALLEN LEAF
+	0xE11A: "\U0001F47F",           // IMP
+	0xE11B: "\U0001F47B",           // GHOST
+	0xE11C: "\U0001F480",           // SKULL
+	0xE11D: "\U0001F525",           // FIRE
+	0xE11E: "\U0001F4BC",           // BRIEFCASE
+	0xE11F: "\U0001F4BA",           // SEAT
+	0xE120: "\U0001F354",           // HAMBURGER
+	0xE121: "\u26F2",               // FOUNTAIN
+	0xE122: "\u26FA",               // TENT
+	0xE123: "\u2668\uFE0F",         // HOT SPRINGS
+	0xE124: "\U0001F3A1",           // FERRIS WHEEL
+	0xE125: "\U0001F3AB",           // TICKET
+	0xE126: "\U0001F4BF",           // OPTICAL DISC
+	0xE127: "\U0001F4C0",           // DVD
+	0xE128: "\U0001F4FB",           // RADIO
+	0xE129: "\U0001F4FC",           // VIDEOCASSETTE
+	0xE12A: "\U0001F4FA",           // TELEVISION
+	0xE12B: "\U0001F47E",           // ALIEN MONSTER
+	0xE12C: "\u303D\uFE0F",         // PART ALTERNATION MARK
+	0xE12D: "\U0001F004",           // MAHJONG TILE RED DRAGON
+	0xE12E: "\U0001F19A",           // SQUARED VS
+	0xE12F: "\U0001F4B0",           // MONEY BAG
+	0xE130: "\U0001F3AF",           // DIRECT HIT
+	0xE131: "\U0001F3C6",           // TROPHY
+	0xE132: "\U0001F3C1",           // CHEQUERED FLAG
+	0xE133: "\U0001F3B0",           // SLOT MACHINE
+	0xE134: "\U0001F40E",           // HORSE
+	0xE135: "\U0001F6A4",           // SPEEDBOAT
+	0xE136: "\U0001F6B2",           // BICYCLE
+	0xE137: "\U0001F6A7",           // CONSTRUCTION SIGN
+	0xE138: "\U0001F6B9",           // MENS SYMBOL
+	0xE139: "\U0001F6BA",           // WOMENS SYMBOL
+	0xE13A: "\U0001F6BC",           // BABY SYMBOL
+	0xE13B: "\U0001F489",           // SYRINGE
+	0xE13C: "\U0001F4A4",           // SLEEPING SYMBOL
+	0xE13D: "\u26A1",               // HIGH VOLTAGE SIGN
+	0xE13E: "\U0001F460",           // HIGH-HEELED SHOE
+	0xE13F: "\U0001F6C0",           // BATH
+	0xE140: "\U0001F6BD",           // TOILET
+	0xE141: "\U0001F50A",           // SPEAKER WITH THREE SOUND WAVES
+	0xE142: "\U0001F4E2",           // PUBLIC ADDRESS LOUDSPEAKER
+	0xE143: "\U0001F38C",           // CROSSED FLAGS
+	0xE144: "\U0001F512",           // LOCK
+	0xE145: "\U0001F513",           // OPEN LOCK
+	0xE146: "\U0001F306",           // CITYSCAPE AT DUSK
+	0xE147: "\U0001F373",           // COOKING
+	0xE148: "\U0001F4D6",           // OPEN BOOK
+	0xE149: "\U0001F4B1",           // CURRENCY EXCHANGE
+	0xE14A: "\U0001F4B9",           // CHART WITH UPWARDS TREND AND YEN SIGN
+	0xE14B: "\U0001F4E1",           // SATELLITE ANTENNA
+	0xE14C: "\U0001F4AA",           // FLEXED BICEPS
+	0xE14D: "\U0001F3E6",           // BANK
+	0xE14E: "\U0001F6A5",           // HORIZONTAL TRAFFIC LIGHT
+	0xE14F: "\U0001F17F\uFE0F",     // NEGATIVE SQUARED LATIN CAPITAL LETTER P
+	0xE150: "\U0001F68F",           // BUS STOP
+	0xE151: "\U0001F6BB",           // RESTROOM
+	0xE152: "\U0001F46E",           // POLICE OFFICER
+	0xE153: "\U0001F3E3",           // JAPANESE POST OFFICE
+	0xE154: "\U0001F3E7",           // AUTOMATED TELLER MACHINE
+	0xE155: "\U0001F3E5",           // HOSPITAL
+	0xE156: "\U0001F3EA",           // CONVENIENCE STORE
+	0xE157: "\U0001F3EB",           // SCHOOL
+	0xE158: "\U0001F3E8",           // HOTEL
+	0xE159: "\U0001F68C",           // BUS
+	0xE15A: "\U0001F695",           // TAXI
+	0xE201: "\U0001F6B6",           // PEDESTRIAN
+	0xE202: "\U0001F6A2",           // SHIP
+	0xE203: "\U0001F201",           // SQUARED KATAKANA KOKO
+	0xE204: "\U0001F49F",           // HEART DECORATION
+	0xE205: "\u2734\uFE0F",         // EIGHT POINTED BLACK STAR
+	0xE206: "\u2733\uFE0F",         // EIGHT SPOKED ASTERISK
+	0xE207: "\U0001F51E",           // NO ONE UNDER EIGHTEEN SYMBOL
+	0xE208: "\U0001F6AD",           // NO SMOKING SYMBOL
+	0xE209: "\U0001F530",           // JAPANESE SYMBOL FOR BEGINNER
+	0xE20A: "\u267F",               // WHEELCHAIR SYMBOL
+	0xE20B: "\U0001F4F6",           // ANTENNA WITH BARS
+	0xE20C: "\u2665\uFE0F",         // BLACK HEART SUIT
+	0xE20D: "\u2666\uFE0F",         // BLACK DIAMOND SUIT
+	0xE20E: "\u2660\uFE0F",         // BLACK SPADE SUIT
+	0xE20F: "\u2663\uFE0F",         // BLACK CLUB SUIT
+	0xE210: "\u0023\uFE0F\u20E3",   // HASH KEY
+	0xE211: "\u27BF",               // DOUBLE CURLY LOOP
+	0xE212: "\U0001F195",           // SQUARED NEW
+	0xE213: "\U0001F199",           // SQUARED UP WITH EXCLAMATION MARK
+	0xE214: "\U0001F192",           // SQUARED COOL
+	0xE215: "\U0001F236",           // SQUARED CJK UNIFIED IDEOGRAPH-6709
+	0xE216: "\U0001F21A",           // SQUARED CJK UNIFIED IDEOGRAPH-7121
+	0xE217: "\U0001F237\uFE0F",     // SQUARED CJK UNIFIED IDEOGRAPH-6708
+	0xE218: "\U0001F238",           // SQUARED CJK UNIFIED IDEOGRAPH-7533
+	0xE219: "\U0001F534",           // LARGE RED CIRCLE
+	0xE21A: "\U0001F532",           // BLACK SQUARE BUTTON
+	0xE21B: "\U0001F533",           // WHITE SQUARE BUTTON
+	0xE21C: "\u0031\uFE0F\u20E3",   // KEYCAP 1
+	0xE21D: "\u0032\uFE0F\u20E3",   // KEYCAP 2
+	0xE21E: "\u0033\uFE0F\u20E3",   // KEYCAP 3
+	0xE21F: "\u0034\uFE0F\u20E3",   // KEYCAP 4
+	0xE220: "\u0035\uFE0F\u20E3",   // KEYCAP 5
+	0xE221: "\u0036\uFE0F\u20E3",   // KEYCAP 6
+	0xE222: "\u0037\uFE0F\u20E3",   // KEYCAP 7
+	0xE223: "\u0038\uFE0F\u20E3",   // KEYCAP 8
+	0xE224: "\u0039\uFE0F\u20E3",   // KEYCAP 9
+	0xE225: "\u0030\uFE0F\u20E3",   // KEYCAP 0
+	0xE226: "\U0001F250",           // CIRCLED IDEOGRAPH ADVANTAGE
+	0xE227: "\U0001F239",           // SQUARED CJK UNIFIED IDEOGRAPH-5272
+	0xE228: "\U0001F202\uFE0F",     // SQUARED KATAKANA SA
+	0xE229: "\U0001F194",           // SQUARED ID
+	0xE22A: "\U0001F235",           // SQUARED CJK UNIFIED IDEOGRAPH-6E80
+	0xE22B: "\U0001F233",           // SQUARED CJK UNIFIED IDEOGRAPH-7A7A
+	0xE22C: "\U0001F22F",           // SQUARED CJK UNIFIED IDEOGRAPH-6307
+	0xE22D: "\U0001F23A",           // SQUARED CJK UNIFIED IDEOGRAPH-55B6
+	0xE22E: "\U0001F446",           // WHITE UP POINTING BACKHAND INDEX
+	0xE22F: "\U0001F447",           // WHITE DOWN POINTING BACKHAND INDEX
+	0xE230: "\U0001F448",           // WHITE LEFT POINTING BACKHAND INDEX
+	0xE231: "\U0001F449",           // WHITE RIGHT POINTING BACKHAND INDEX
+	0xE232: "\u2B06\uFE0F",         // UPWARDS BLACK ARROW
+	0xE233: "\u2B07\uFE0F",         // DOWNWARDS BLACK ARROW
+	0xE234: "\u27A1\uFE0F",         // BLACK RIGHTWARDS ARROW
+	0xE235: "\u2B05\uFE0F",         // LEFTWARDS BLACK ARROW
+	0xE236: "\u2197\uFE0F",         // NORTH EAST ARROW
+	0xE237: "\u2196\uFE0F",         // NORTH WEST ARROW
+	0xE238: "\u2198\uFE0F",         // SOUTH EAST ARROW
+	0xE239: "\u2199\uFE0F",         // SOUTH WEST ARROW
+	0xE23A: "\u25B6\uFE0F",         // BLACK RIGHT-POINTING TRIANGLE
+	0xE23B: "\u25C0\uFE0F",         // BLACK LEFT-POINTING TRIANGLE
+	0xE23C: "\u23E9",               // BLACK RIGHT-POINTING DOUBLE TRIANGLE
+	0xE23D: "\u23EA",               // BLACK LEFT-POINTING DOUBLE TRIANGLE
+	0xE23E: "\U0001F52F",           // SIX POINTED STAR WITH MIDDLE DOT
+	0xE23F: "\u2648",               // ARIES
+	0xE240: "\u2649",               // TAURUS
+	0xE241: "\u264A",               // GEMINI
+	0xE242: "\u264B",               // CANCER
+	0xE243: "\u264C",               // LEO
+	0xE244: "\u264D",               // VIRGO
+	0xE245: "\u264E",               // LIBRA
+	0xE246: "\u264F",               // SCORPIUS
+	0xE247: "\u2650",               // SAGITTARIUS
+	0xE248: "\u2651",               // CAPRICORN
+	0xE249: "\u2652",               // AQUARIUS
+	0xE24A: "\u2653",               // PISCES
+	0xE24B: "\u26CE",               // OPHIUCHUS
+	0xE24C: "\U0001F51D",           // TOP WITH UPWARDS ARROW ABOVE
+	0xE24D: "\U0001F197",           // SQUARED OK
+	0xE24E: "\u00A9\uFE0F",         // COPYRIGHT SIGN
+	0xE24F: "\u00AE\uFE0F",         // REGISTERED SIGN
+	0xE250: "\U0001F4F3",           // VIBRATION MODE
+	0xE251: "\U0001F4F4",           // MOBILE PHONE OFF
+	0xE252: "\u26A0\uFE0F",         // WARNING SIGN
+	0xE253: "\U0001F481",           // INFORMATION DESK PERSON
+	0xE301: "\U0001F4DD",           // MEMO
+	0xE302: "\U0001F454",           // NECKTIE
+	0xE303: "\U0001F33A",           // HIBISCUS
+	0xE304: "\U0001F337",           // TULIP
+	0xE305: "\U0001F33B",           // SUNFLOWER
+	0xE306: "\U0001F490",           // BOUQUET
+	0xE307: "\U0001F334",           // PALM TREE
+	0xE308: "\U0001F335",           // CACTUS
+	0xE309: "\U0001F6BE",           // WATER CLOSET
+	0xE30A: "\U0001F3A7",           // HEADPHONE
+	0xE30B: "\U0001F376",           // SAKE BOTTLE AND CUP
+	0xE30C: "\U0001F37B",           // CLINKING BEER MUGS
+	0xE30D: "\u3297\uFE0F",         // CIRCLED IDEOGRAPH CONGRATULATION
+	0xE30E: "\U0001F6AC",           // SMOKING SYMBOL
+	0xE30F: "\U0001F48A",           // PILL
+	0xE310: "\U0001F388",           // BALLOON
+	0xE311: "\U0001F4A3",           // BOMB
+	0xE312: "\U0001F389",           // PARTY POPPER
+	0xE313: "\u2702\uFE0F",         // BLACK SCISSORS
+	0xE314: "\U0001F380",           // RIBBON
+	0xE315: "\u3299\uFE0F",         // CIRCLED IDEOGRAPH SECRET
+	0xE316: "\U0001F4BD",           // MINIDISC
+	0xE317: "\U0001F4E3",           // CHEERING MEGAPHONE
+	0xE318: "\U0001F452",           // WOMANS HAT
+	0xE319: "\U0001F457",           // DRESS
+	0xE31A: "\U0001F461",           // WOMANS SANDAL
+	0xE31B: "\U0001F462",           // WOMANS BOOTS
+	0xE31C: "\U0001F484",           // LIPSTICK
+	0xE31D: "\U0001F485",           // NAIL POLISH
+	0xE31E: "\U0001F486",           // FACE MASSAGE
+	0xE31F: "\U0001F487",           // HAIRCUT
+	0xE320: "\U0001F488",           // BARBER POLE
+	0xE321: "\U0001F458",           // KIMONO
+	0xE322: "\U0001F459",           // BIKINI
+	0xE323: "\U0001F45C",           // HANDBAG
+	0xE324: "\U0001F3AC",           // CLAPPER BOARD
+	0xE325: "\U0001F514",           // BELL
+	0xE326: "\U0001F3B6",           // MULTIPLE MUSICAL NOTES
+	0xE327: "\U0001F493",           // BEATING HEART
+	0xE328: "\U0001F497",           // GROWING HEART
+	0xE329: "\U0001F498",           // HEART WITH ARROW
+	0xE32A: "\U0001F499",           // BLUE HEART
+	0xE32B: "\U0001F49A",           // GREEN HEART
+	0xE32C: "\U0001F49B",           // YELLOW HEART
+	0xE32D: "\U0001F49C",           // PURPLE HEART
+	0xE32E: "\u2728",               // SPARKLES
+	0xE32F: "\u2B50",               // WHITE MEDIUM STAR
+	0xE330: "\U0001F4A8",           // DASH SYMBOL
+	0xE331: "\U0001F4A6",           // SPLASHING SWEAT SYMBOL
+	0xE332: "\u2B55",               // HEAVY LARGE CIRCLE
+	0xE333: "\u274C",               // CROSS MARK
+	0xE334: "\U0001F4A2",           // ANGER SYMBOL
+	0xE335: "\U0001F31F",           // GLOWING STAR
+	0xE336: "\u2754",               // WHITE QUESTION MARK ORNAMENT
+	0xE337: "\u2755",               // WHITE EXCLAMATION MARK ORNAMENT
+	0xE338: "\U0001F375",           // TEACUP WITHOUT HANDLE
+	0xE339: "\U0001F35E",           // BREAD
+	0xE33A: "\U0001F366",           // SOFT ICE CREAM
+	0xE33B: "\U0001F35F",           // FRENCH FRIES
+	0xE33C: "\U0001F361",           // DANGO
+	0xE33D: "\U0001F358",           // RICE CRACKER
+	0xE33E: "\U0001F35A",           // COOKED RICE
+	0xE33F: "\U0001F35D",           // SPAGHETTI
+	0xE340: "\U0001F35C",           // STEAMING BOWL
+	0xE341: "\U0001F35B",           // CURRY AND RICE
+	0xE342: "\U0001F359",           // RICE BALL
+	0xE343: "\U0001F362",           // ODEN
+	0xE344: "\U0001F363",           // SUSHI
+	0xE345: "\U0001F34E",           // RED APPLE
+	0xE346: "\U0001F34A",           // TANGERINE
+	0xE347: "\U0001F353",           // STRAWBERRY
+	0xE348: "\U0001F349",           // WATERMELON
+	0xE349: "\U0001F345",           // TOMATO
+	0xE34A: "\U0001F346",           // AUBERGINE
+	0xE34B: "\U0001F382",           // BIRTHDAY CAKE
+	0xE34C: "\U0001F371",           // BENTO BOX
+	0xE34D: "\U0001F372",           // POT OF FOOD
+	0xE401: "\U0001F625",           // DISAPPOINTED BUT RELIEVED FACE
+	0xE402: "\U0001F60F",           // SMIRKING FACE
+	0xE403: "\U0001F614",           // PENSIVE FACE
+	0xE404: "\U0001F601",           // GRINNING FACE WITH SMILING EYES
+	0xE405: "\U0001F609",           // WINKING FACE
+	0xE406: "\U0001F623",           // PERSEVERING FACE
+	0xE407: "\U0001F616",           // CONFOUNDED FACE
+	0xE408: "\U0001F62A",           // SLEEPY FACE
+	0xE409: "\U0001F61D",           // FACE WITH STUCK-OUT TONGUE AND TIGHTLY-CLOSED EYES
+	0xE40A: "\U0001F60C",           // RELIEVED FACE
+	0xE40B: "\U0001F628",           // FEARFUL FACE
+	0xE40C: "\U0001F637",           // FACE WITH MEDICAL MASK
+	0xE40D: "\U0001F633",           // FLUSHED FACE
+	0xE40E: "\U0001F612",           // UNAMUSED FACE
+	0xE40F: "\U0001F630",           // FACE WITH OPEN MOUTH AND COLD SWEAT
+	0xE410: "\U0001F632",           // ASTONISHED FACE
+	0xE411: "\U0001F62D",           // LOUDLY CRYING FACE
+	0xE412: "\U0001F602",           // FACE WITH TEARS OF JOY
+	0xE413: "\U0001F622",           // CRYING FACE
+	0xE414: "\u263A\uFE0F",         // WHITE SMILING FACE
+	0xE415: "\U0001F604",           // SMILING FACE WITH OPEN MOUTH AND SMILING EYES
+	0xE416: "\U0001F621",           // POUTING FACE
+	0xE417: "\U0001F61A",           // KISSING FACE WITH CLOSED EYES
+	0xE418: "\U0001F618",           // FACE THROWING A KISS
+	0xE419: "\U0001F440",           // EYES
+	0xE41A: "\U0001F443",           // NOSE
+	0xE41B: "\U0001F442",           // EAR
+	0xE41C: "\U0001F444",           // MOUTH
+	0xE41D: "\U0001F64F",           // PERSON WITH FOLDED HANDS
+	0xE41E: "\U0001F44B",           // WAVING HAND SIGN
+	0xE41F: "\U0001F44F",           // CLAPPING HANDS SIGN
+	0xE420: "\U0001F44C",           // OK HAND SIGN
+	0xE421: "\U0001F44E",           // THUMBS DOWN SIGN
+	0xE422: "\U0001F450",           // OPEN HANDS SIGN
+	0xE423: "\U0001F645",           // FACE WITH NO GOOD GESTURE
+	0xE424: "\U0001F646",           // FACE WITH OK GESTURE
+	0xE425: "\U0001F491",           // COUPLE WITH HEART
+	0xE426: "\U0001F647",           // PERSON BOWING DEEPLY
+	0xE427: "\U0001F64C",           // PERSON RAISING BOTH HANDS IN CELEBRATION
+	0xE428: "\U0001F46B",           // MAN AND WOMAN HOLDING HANDS
+	0xE429: "\U0001F46F",           // WOMAN WITH BUNNY EARS
+	0xE42A: "\U0001F3C0",           // BASKETBALL AND HOOP
+	0xE42B: "\U0001F3C8",           // AMERICAN FOOTBALL
+	0xE42C: "\U0001F3B1",           // BILLIARDS
+	0xE42D: "\U0001F3CA",           // SWIMMER
+	0xE42E: "\U0001F699",           // RECREATIONAL VEHICLE
+	0xE42F: "\U0001F69A",           // DELIVERY TRUCK
+	0xE430: "\U0001F692",           // FIRE ENGINE
+	0xE431: "\U0001F691",           // AMBULANCE
+	0xE432: "\U0001F693",           // POLICE CAR
+	0xE433: "\U0001F3A2",           // ROLLER COASTER
+	0xE434: "\U0001F687",           // METRO
+	0xE435: "\U0001F684",           // HIGH-SPEED TRAIN
+	0xE436: "\U0001F38D",           // PINE DECORATION
+	0xE437: "\U0001F49D",           // HEART WITH RIBBON
+	0xE438: "\U0001F38E",           // JAPANESE DOLLS
+	0xE439: "\U0001F393",           // GRADUATION CAP
+	0xE43A: "\U0001F392",           // SCHOOL SATCHEL
+	0xE43B: "\U0001F38F",           // CARP STREAMER
+	0xE43C: "\U0001F302",           // CLOSED UMBRELLA
+	0xE43D: "\U0001F492",           // WEDDING
+	0xE43E: "\U0001F30A",           // WATER WAVE
+	0xE43F: "\U0001F367",           // SHAVED ICE
+	0xE440: "\U0001F387",           // FIREWORK SPARKLER
+	0xE441: "\U0001F41A",           // SPIRAL SHELL
+	0xE442: "\U0001F390",           // WIND CHIME
+	0xE443: "\U0001F300",           // CYCLONE
+	0xE444: "\U0001F33E",           // EAR OF RICE
+	0xE445: "\U0001F383",           // JACK-O-LANTERN
+	0xE446: "\U0001F391",           // MOON VIEWING CEREMONY
+	0xE447: "\U0001F343",           // LEAF FLUTTERING IN WIND
+	0xE448: "\U0001F385",           // FATHER CHRISTMAS
+	0xE449: "\U0001F305",           // SUNRISE
+	0xE44A: "\U0001F307",           // SUNSET OVER BUILDINGS
+	0xE44B: "\U0001F303",           // NIGHT WITH STARS
+	0xE44C: "\U0001F308",           // RAINBOW
+	0xE501: "\U0001F3E9",           // LOVE HOTEL
+	0xE502: "\U0001F3A8",           // ARTIST PALETTE
+	0xE503: "\U0001F3A9",           // TOP HAT
+	0xE504: "\U0001F3EC",           // DEPARTMENT STORE
+	0xE505: "\U0001F3EF",           // JAPANESE CASTLE
+	0xE506: "\U0001F3F0",           // EUROPEAN CASTLE
+	0xE507: "\U0001F3A6",           // CINEMA
+	0xE508: "\U0001F3ED",           // FACTORY
+	0xE509: "\U0001F5FC",           // TOKYO TOWER
+	0xE50B: "\U0001F1EF\U0001F1F5", // Japan Flag
+	0xE50C: "\U0001F1FA\U0001F1F8", // United States Flag
+	0xE50D: "\U0001F1EB\U0001F1F7", // France Flag
+	0xE50E: "\U0001F1E9\U0001F1EA", // Germany Flag
+	0xE50F: "\U0001F1EE\U0001F1F9", // Italy Flag
+	0xE510: "\U0001F1EC\U0001F1E7", // United Kingdom Flag
+	0xE511: "\U0001F1EA\U0001F1F8", // Spain Flag
+	0xE512: "\U0001F1F7\U0001F1FA", // Russia Flag
+	0xE513: "\U0001F1E8\U0001F1F3", // China Flag
+	0xE514: "\U0001F1F0\U0001F1F7", // South Korea Flag
+	0xE515: "\U0001F471",           // PERSON WITH BLOND HAIR
+	0xE516: "\U0001F472",           // MAN WITH GUA PI MAO
+	0xE517: "\U0001F473",           // MAN WITH TURBAN
+	0xE518: "\U0001F474",           // OLDER MAN
+	0xE519: "\U0001F475",           // OLDER WOMAN
+	0xE51A: "\U0001F476",           // BABY
+	0xE51B: "\U0001F477",           // CONSTRUCTION WORKER
+	0xE51C: "\U0001F478",           // PRINCESS
+	0xE51D: "\U0001F5FD",           // STATUE OF LIBERTY
+	0xE51E: "\U0001F482",           // GUARDSMAN
+	0xE51F: "\U0001F483",           // DANCER
+	0xE520: "\U0001F42C",           // DOLPHIN
+	0xE521: "\U0001F426",           // BIRD
+	0xE522: "\U0001F420",           // TROPICAL FISH
+	0xE523: "\U0001F424",           // BABY CHICK
+	0xE524: "\U0001F439",           // HAMSTER FACE
+	0xE525: "\U0001F41B",           // BUG
+	0xE526: "\U0001F418",           // ELEPHANT
+	0xE527: "\U0001F428",           // KOALA
+	0xE528: "\U0001F412",           // MONKEY
+	0xE529: "\U0001F411",           // SHEEP
+	0xE52A: "\U0001F43A",           // WOLF FACE
+	0xE52B: "\U0001F42E",           // COW FACE
+	0xE52C: "\U0001F430",           // RABBIT FACE
+	0xE52D: "\U0001F40D",           // SNAKE
+	0xE52E: "\U0001F414",           // CHICKEN
+	0xE52F: "\U0001F417",           // BOAR
+	0xE530: "\U0001F42B",           // BACTRIAN CAMEL
+	0xE531: "\U0001F438",           // FROG FACE
+	0xE532: "\U0001F170\uFE0F",     // NEGATIVE SQUARED LATIN CAPITAL LETTER A
+	0xE533: "\U0001F171\uFE0F",     // NEGATIVE SQUARED LATIN CAPITAL LETTER B
+	0xE534: "\U0001F18E",           // NEGATIVE SQUARED AB
+	0xE535: "\U0001F17E\uFE0F",     // NEGATIVE SQUARED LATIN CAPITAL LETTER O
+	0xE536: "\U0001F463",           // FOOTPRINTS
+	0xE537: "\u2122\uFE0F",         // TRADE MARK SIGN
+}
+
+// NormalizeLegacyEmoji 将字符串中遗留的 SoftBank 私有区 Emoji 码点转为标准 Unicode Emoji。
+// 未命中私有区范围时走零内存分配快路径直接返回原字符串。
+func NormalizeLegacyEmoji(s string) string {
+	hasPUA := false
+	for _, r := range s {
+		if r >= 0xE001 && r <= 0xE537 {
+			hasPUA = true
+			break
+		}
+	}
+	if !hasPUA {
+		return s
+	}
+
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	for _, r := range s {
+		if mapped, ok := softbankPUAEmojiMap[r]; ok {
+			b.WriteString(mapped)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}

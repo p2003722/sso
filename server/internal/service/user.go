@@ -60,7 +60,7 @@ func (s *UserService) UpdateProfile(userID, displayName, avatarURL, username str
 
 	updates := map[string]interface{}{}
 	if displayName != "" {
-		updates["display_name"] = displayName
+		updates["display_name"] = NormalizeLegacyEmoji(displayName)
 	}
 	if avatarURL != "" {
 		updates["avatar_url"] = avatarURL

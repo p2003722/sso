@@ -220,7 +220,7 @@ func (h *AdminHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 
 	updates := map[string]interface{}{}
 	if req.DisplayName != "" {
-		updates["display_name"] = req.DisplayName
+		updates["display_name"] = service.NormalizeLegacyEmoji(req.DisplayName)
 	}
 	if req.Email != "" && req.Email != user.Email {
 		updates["email"] = req.Email

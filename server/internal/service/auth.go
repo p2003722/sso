@@ -255,7 +255,7 @@ func (s *AuthService) RegisterWithProfile(email, password, username, displayName
 		return nil, fmt.Errorf("hash password: %w", err)
 	}
 
-	resolvedDisplayName := strings.TrimSpace(displayName)
+	resolvedDisplayName := strings.TrimSpace(NormalizeLegacyEmoji(displayName))
 	if resolvedDisplayName == "" {
 		resolvedDisplayName = username
 	}
@@ -533,11 +533,13 @@ func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserIn
 			}
 		}
 
-		// Update identity info（绝不存储第三方外链 URL）
+		normalizedName := NormalizeLegacyEmoji(userInfo.Name)
+
+		// Update identity info（绝不存储第三方外链 URL，同时归一化旧版私有区 Emoji 昵称）
 		rawJSON, _ := json.Marshal(userInfo.RawData)
 		s.db.Model(&identity).Updates(map[string]interface{}{
 			"provider_email":  userInfo.Email,
-			"provider_name":   userInfo.Name,
+			"provider_name":   normalizedName,
 			"provider_avatar": localAvatar,
 			"provider_data":   string(rawJSON),
 		})
@@ -555,9 +557,9 @@ func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserIn
 				user.AvatarURL = fallbackURL
 			}
 		}
-		if strings.HasPrefix(providerName, "wechat") && userInfo.Name != "" && (user.DisplayName == "" || user.DisplayName == "微信用户" || user.DisplayName == user.Username || strings.HasPrefix(user.DisplayName, "wechat_")) {
-			userUpdates["display_name"] = userInfo.Name
-			user.DisplayName = userInfo.Name
+		if strings.HasPrefix(providerName, "wechat") && normalizedName != "" && (user.DisplayName == "" || user.DisplayName == "微信用户" || user.DisplayName == user.Username || strings.HasPrefix(user.DisplayName, "wechat_")) {
+			userUpdates["display_name"] = normalizedName
+			user.DisplayName = normalizedName
 		}
 		if len(userUpdates) > 0 {
 			s.db.Model(&user).Updates(userUpdates)
@@ -583,8 +585,9 @@ func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserIn
 		return nil, nil, fmt.Errorf("find identity: %w", err)
 	}
 
-	// 统一将第三方头像下载到本地并按 UUID 规范命名（绝不存储外链 URL）
+	// 统一将第三方头像下载到本地并按 UUID 规范命名（绝不存储外链 URL），同时归一化旧版私有区 Emoji 昵称
 	localAvatar := LocalizeSocialAvatar(userInfo.AvatarURL)
+	normalizedName := NormalizeLegacyEmoji(userInfo.Name)
 
 	// Identity doesn't exist - try to link by email
 	var user database.User
@@ -610,7 +613,7 @@ func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserIn
 		}
 
 		// Determine display name
-		displayName := userInfo.Name
+		displayName := normalizedName
 		if displayName == "" {
 			if strings.HasPrefix(providerName, "wechat") {
 				displayName = "微信用户"
@@ -671,7 +674,7 @@ func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserIn
 		Provider:       providerName,
 		ProviderUserID: userInfo.ProviderUserID,
 		ProviderEmail:  userInfo.Email,
-		ProviderName:   userInfo.Name,
+		ProviderName:   normalizedName,
 		ProviderAvatar: localAvatar,
 		ProviderData:   string(rawJSON),
 	}
@@ -714,8 +717,9 @@ func (s *AuthService) linkSocialIdentity(userID string, providerName string, use
 	}
 	err := query.First(&identity).Error
 
-	// 本地化第三方头像（若已是本地自定义头像则幂等直接复用，绝不存外链 URL）
+	// 本地化第三方头像（若已是本地自定义头像则幂等直接复用，绝不存外链 URL），同时归一化旧版私有区 Emoji 昵称
 	localAvatar := LocalizeSocialAvatar(userInfo.AvatarURL)
+	normalizedName := NormalizeLegacyEmoji(userInfo.Name)
 
 	if err == nil {
 		// Identity exists
@@ -732,7 +736,7 @@ func (s *AuthService) linkSocialIdentity(userID string, providerName string, use
 		rawJSON, _ := json.Marshal(userInfo.RawData)
 		s.db.Model(&identity).Updates(map[string]interface{}{
 			"provider_email":  userInfo.Email,
-			"provider_name":   userInfo.Name,
+			"provider_name":   normalizedName,
 			"provider_avatar": localAvatar,
 			"provider_data":   string(rawJSON),
 		})
@@ -790,7 +794,7 @@ func (s *AuthService) linkSocialIdentity(userID string, providerName string, use
 		Provider:       providerName,
 		ProviderUserID: userInfo.ProviderUserID,
 		ProviderEmail:  userInfo.Email,
-		ProviderName:   userInfo.Name,
+		ProviderName:   normalizedName,
 		ProviderAvatar: localAvatar,
 		ProviderData:   string(rawJSON),
 	}
@@ -2198,7 +2202,7 @@ func (s *AuthService) CreateTempSocialLogin(providerName string, userInfo *provi
 		Provider:       providerName,
 		ProviderUserID: userInfo.ProviderUserID,
 		ProviderEmail:  userInfo.Email,
-		ProviderName:   userInfo.Name,
+		ProviderName:   NormalizeLegacyEmoji(userInfo.Name),
 		ProviderAvatar: localAvatar,
 		ProviderData:   string(rawJSON),
 		ExpiresAt:      time.Now().Add(10 * time.Minute),
@@ -2376,9 +2380,9 @@ func (s *AuthService) BindSocialToNewUserWithAvatar(
 		finalEmail = tempLogin.ProviderEmail
 	}
 
-	resolvedDisplayName := strings.TrimSpace(displayName)
+	resolvedDisplayName := strings.TrimSpace(NormalizeLegacyEmoji(displayName))
 	if resolvedDisplayName == "" {
-		resolvedDisplayName = strings.TrimSpace(tempLogin.ProviderName)
+		resolvedDisplayName = strings.TrimSpace(NormalizeLegacyEmoji(tempLogin.ProviderName))
 	}
 
 	// 2. Register user（传入自定义头像或生成默认几何头像）
