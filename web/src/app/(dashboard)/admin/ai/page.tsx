@@ -35,6 +35,8 @@ interface OpsReport {
     active_users: number;
     locked_users: number;
     active_sessions: number;
+    portal_sessions?: number;
+    app_sessions?: number;
     total_audit_logs: number;
     login_count: number;
     denied_delegations: number;
@@ -54,6 +56,7 @@ interface SuggestedAction {
   user_id: string;
   username: string;
   label: string;
+  client_id?: string;
 }
 
 const severityMeta: Record<
@@ -389,7 +392,15 @@ export default function AdminAIPage() {
                   {[
                     { label: '用户总数', value: report.stats.total_users },
                     { label: '锁定账号', value: report.stats.locked_users },
-                    { label: '活动会话', value: report.stats.active_sessions },
+                    {
+                      label: '活动会话',
+                      value: report.stats.active_sessions,
+                      sub:
+                        typeof report.stats.portal_sessions === 'number' &&
+                        typeof report.stats.app_sessions === 'number'
+                          ? `门户 ${report.stats.portal_sessions} · 应用 ${report.stats.app_sessions}`
+                          : undefined,
+                    },
                     { label: '登录事件', value: report.stats.login_count },
                     { label: '审计事件', value: report.stats.total_audit_logs },
                     { label: '拒绝委托', value: report.stats.denied_delegations },
@@ -399,6 +410,9 @@ export default function AdminAIPage() {
                         {s.value}
                       </div>
                       <div className="mt-0.5 text-[12px] text-[var(--ink-3)]">{s.label}</div>
+                      {'sub' in s && s.sub && (
+                        <div className="tnum mt-0.5 text-[10.5px] text-[var(--ink-3)]">{s.sub}</div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -486,6 +500,7 @@ export default function AdminAIPage() {
                   <div className="mt-3.5 flex flex-col items-center gap-2">
                     {[
                       '帮我做一次 24 小时安全巡检',
+                      '查一下平台当前的门户会话和应用独立会话统计',
                       '最近有哪些账号被锁定了？',
                       '查一下用户 admin 的最近登录记录',
                       '有哪些 Agent 委托被拒绝了？',
@@ -639,6 +654,14 @@ export default function AdminAIPage() {
               <strong className="font-semibold text-[var(--ink-1)]">{pendingAction.label}</strong>
               {pendingAction.username && (
                 <span className="ml-1.5 text-[var(--ink-3)]">（用户 @{pendingAction.username}）</span>
+              )}
+              {pendingAction.client_id && (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--ink-2)]">
+                  <Badge variant="primary" dot={false}>应用精准强退</Badge>
+                  <span>
+                    仅强退应用 <code className="font-mono text-[var(--ink-1)]">{pendingAction.client_id}</code> 的独立会话（不影响网页门户及其他应用）
+                  </span>
+                </div>
               )}
             </div>
             <div className="flex items-center justify-end gap-2.5">

@@ -852,3 +852,66 @@ func TestAppSession_LegacyPortalClientBackwardCompatible(t *testing.T) {
 		t.Fatalf("revoke 应联动销毁独立应用会话 %s", modernSID)
 	}
 }
+
+// 场景 7：AI 运维助手按 client_id 精准强退独立应用会话（不伤及门户或其他应用）且拦截普通管理员越权操作超管。
+func TestAIOps_RevokeAppScopedSessionsAndSuperAdminGuard(t *testing.T) {
+	env := setupAppSessionTestEnv(t)
+	aiHandler := NewAIHandler(nil, nil, env.userService, env.tokenService, env.db, env.cfg)
+	env.router.Post("/api/admin/ai/action", aiHandler.Action)
+
+	superAdmin := env.createTestUser(t, "admin", "admin@sso.local", "admin", "Pass@2026")
+	subAdmin := env.createTestUser(t, "subadmin", "subadmin@example.invalid", "admin", "Pass@2026")
+	member := env.createTestUser(t, "grace", "grace@example.invalid", "user", "Pass@2026")
+
+	portalSess, _ := env.authService.CreateSessionWithOptions(member.ID, "10.0.0.7", "Portal", "dev-p", service.SessionCreateOptions{SessionType: service.SessionTypePortal})
+	appA, secretA := env.createTestApp(t, "应用A", "https://a.example.invalid/cb", "", "app", 5, 24)
+	appB, secretB := env.createTestApp(t, "应用B", "https://b.example.invalid/cb", "", "app", 5, 24)
+	env.grantConsent(t, member.ID, appA.ID)
+	env.grantConsent(t, member.ID, appB.ID)
+	env.grantConsent(t, superAdmin.ID, appA.ID)
+
+	portalCookie := &http.Cookie{Name: "sso_session", Value: portalSess.TokenHash}
+	tokA, _ := env.issueTokensViaAuthorize(t, portalCookie, appA, secretA, "https://a.example.invalid/cb", nil)
+	tokB, _ := env.issueTokensViaAuthorize(t, portalCookie, appB, secretB, "https://b.example.invalid/cb", nil)
+
+	// 1. 普通管理员经 AI 助手对超级管理员带 client_id 执行强退 -> 403
+	forbidBody, _ := json.Marshal(map[string]string{
+		"action":    "revoke_user_sessions",
+		"user_id":   superAdmin.ID,
+		"username":  superAdmin.Username,
+		"client_id": appA.ClientID,
+	})
+	forbidReq := withUserAndSession(httptest.NewRequest(http.MethodPost, "/api/admin/ai/action", bytes.NewReader(forbidBody)), subAdmin, nil)
+	forbidReq.Header.Set("Content-Type", "application/json")
+	forbidRec := httptest.NewRecorder()
+	env.router.ServeHTTP(forbidRec, forbidReq)
+	if forbidRec.Code != http.StatusForbidden {
+		t.Fatalf("普通管理员经 AI 助手强退超管应用会话应返回 403，实际 %d: %s", forbidRec.Code, forbidRec.Body.String())
+	}
+
+	// 2. 普通管理员经 AI 助手仅强退 member 在应用 A 的独立会话 -> 200，应用 A 失效，门户与应用 B 完好
+	actBody, _ := json.Marshal(map[string]string{
+		"action":    "revoke_user_sessions",
+		"user_id":   member.ID,
+		"username":  member.Username,
+		"client_id": appA.ClientID,
+	})
+	actReq := withUserAndSession(httptest.NewRequest(http.MethodPost, "/api/admin/ai/action", bytes.NewReader(actBody)), subAdmin, nil)
+	actReq.Header.Set("Content-Type", "application/json")
+	actRec := httptest.NewRecorder()
+	env.router.ServeHTTP(actRec, actReq)
+	if actRec.Code != http.StatusOK {
+		t.Fatalf("AI 助手按应用强退期望 200，实际 %d: %s", actRec.Code, actRec.Body.String())
+	}
+	if active, _ := env.introspect(t, appA.ClientID, secretA, tokA["access_token"].(string))["active"].(bool); active {
+		t.Fatalf("应用 A 会话应已被强退失效")
+	}
+	if active, _ := env.introspect(t, appB.ClientID, secretB, tokB["access_token"].(string))["active"].(bool); !active {
+		t.Fatalf("应用 B 会话不应受影响")
+	}
+	var portalCount int64
+	env.db.Model(&database.Session{}).Where("id = ?", portalSess.ID).Count(&portalCount)
+	if portalCount != 1 {
+		t.Fatalf("门户主会话不应受影响")
+	}
+}

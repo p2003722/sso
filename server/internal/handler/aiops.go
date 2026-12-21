@@ -80,6 +80,7 @@ type SuggestedAction struct {
 	UserID   string `json:"user_id"`
 	Username string `json:"username"`
 	Label    string `json:"label"`
+	ClientID string `json:"client_id,omitempty"`
 }
 
 // valid 校验动作类型与目标用户齐备。
@@ -118,9 +119,20 @@ func aiToolSpecs() []service.ToolSpec {
 				"type": "object",
 				"properties": map[string]interface{}{
 					"user_id": map[string]interface{}{"type": "string", "description": "用户ID过滤"},
-					"action":  map[string]interface{}{"type": "string", "description": "action过滤，如 login / social_login / agent_delegation_request"},
+					"action":  map[string]interface{}{"type": "string", "description": "action过滤，如 login / social_login / session_auto_revoke / revoke_app_sessions / admin_revoke_app_sessions / agent_delegation_request"},
 					"limit":   map[string]interface{}{"type": "integer", "description": "返回上限，默认30，最大100"},
 				},
+			},
+		},
+		{
+			name:        "query_user_sessions",
+			description: "按「网页门户会话 (portal)」与「各应用独立会话 (app)」双轨分组查询指定用户的活跃会话分布及平台标签（已脱敏，不含令牌哈希）",
+			params: map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"user_id": map[string]interface{}{"type": "string", "description": "目标用户 ID（必填）"},
+				},
+				"required": []string{"user_id"},
 			},
 		},
 		{
@@ -135,7 +147,7 @@ func aiToolSpecs() []service.ToolSpec {
 		},
 		{
 			name:        "get_platform_stats",
-			description: "获取平台总体统计：用户总数、活跃用户、锁定账号、活动会话、应用数量",
+			description: "获取平台总体统计：用户总数、活跃用户、锁定账号、活动会话总数（含门户会话数与独立应用会话数拆分）、应用数量",
 			params:      map[string]interface{}{"type": "object", "properties": map[string]interface{}{}},
 		},
 	}
@@ -155,9 +167,12 @@ func aiToolSpecs() []service.ToolSpec {
 const aiSystemPrompt = `你是 SSO 统一身份认证系统的 AI 运维助手。你的职责是帮助管理员排查安全问题、分析审计日志、定位异常用户。
 
 工作准则：
-1. 你可以调用工具查询真实数据（用户、审计日志、安全报告、平台统计），基于事实回答，不要编造。
-2. 对于写操作（禁用用户、启用用户、强退用户全部会话），你不能直接执行，但可以在回答中输出一个待确认动作指令，由管理员点击确认后执行。指令格式（单独一行，JSON 必须合法）：
+1. 你可以调用工具查询真实数据（用户、审计日志、用户双轨会话、安全报告、平台统计），基于事实回答，不要编造。
+   系统采用「应用级独立 Session」双轨隔离架构：portal 为网页门户主会话（受全局上限约束），app 为绑定单个 client_id 的应用独立会话（按应用独立限额，与门户互不占额）。排查某用户会话时优先调用 query_user_sessions 查看分布。
+2. 对于写操作（禁用用户、启用用户、强退用户会话），你不能直接执行，但可以在回答中输出一个待确认动作指令，由管理员点击确认后执行。指令格式（单独一行，JSON 必须合法）：
    [ACTION:{"action":"disable_user","user_id":"<用户ID>","username":"<用户名>","label":"禁用用户 @xxx"}]
+   若仅需强退某用户在指定应用下的独立会话（不伤及门户或其他应用），可在 revoke_user_sessions 中附加可选字段 "client_id"：
+   [ACTION:{"action":"revoke_user_sessions","user_id":"<用户ID>","username":"<用户名>","client_id":"<应用ClientID>","label":"强退 @xxx 在指定应用的独立会话"}]
    action 仅支持三种：disable_user、enable_user、revoke_user_sessions。一次回答最多输出一个 ACTION 指令，且必须先在正文中说明理由。严禁对超级管理员账号（admin 或 admin@sso.local）建议任何写操作。
 3. 涉及用户隐私时，邮箱/手机号已在数据层脱敏，你无需也不应尝试还原。
 4. 回答用简体中文，条理清晰，先给结论再给依据。发现高危问题要突出提示。
@@ -334,6 +349,8 @@ func (h *AIHandler) executeTool(name, argsJSON string) interface{} {
 		return h.aiops.QueryUsers(strArg("keyword"), intArg("limit", 20))
 	case "query_audit_logs":
 		return h.aiops.QueryAuditLogs(strArg("user_id"), strArg("action"), intArg("limit", 30))
+	case "query_user_sessions":
+		return h.aiops.QueryUserSessions(strArg("user_id"))
 	case "get_security_report":
 		rep := h.aiops.Analyze(intArg("window_hours", 24))
 		return map[string]interface{}{
@@ -350,17 +367,22 @@ func (h *AIHandler) executeTool(name, argsJSON string) interface{} {
 }
 
 func (h *AIHandler) platformStats() map[string]interface{} {
-	var totalUsers, activeUsers, lockedUsers, activeSessions, totalApps int64
+	var totalUsers, activeUsers, lockedUsers, activeSessions, portalSessions, appSessions, totalApps int64
+	now := time.Now()
 	h.db.Model(&database.User{}).Count(&totalUsers)
 	h.db.Model(&database.User{}).Where("is_active = ?", true).Count(&activeUsers)
-	h.db.Model(&database.User{}).Where("locked_until IS NOT NULL AND locked_until > ?", time.Now()).Count(&lockedUsers)
-	h.db.Model(&database.Session{}).Where("expires_at > ?", time.Now()).Count(&activeSessions)
+	h.db.Model(&database.User{}).Where("locked_until IS NOT NULL AND locked_until > ?", now).Count(&lockedUsers)
+	h.db.Model(&database.Session{}).Where("expires_at > ?", now).Count(&activeSessions)
+	h.db.Model(&database.Session{}).Where("(session_type = ? OR session_type = '') AND expires_at > ?", service.SessionTypePortal, now).Count(&portalSessions)
+	h.db.Model(&database.Session{}).Where("session_type = ? AND expires_at > ?", service.SessionTypeApp, now).Count(&appSessions)
 	h.db.Model(&database.Application{}).Count(&totalApps)
 	return map[string]interface{}{
 		"total_users":     totalUsers,
 		"active_users":    activeUsers,
 		"locked_users":    lockedUsers,
 		"active_sessions": activeSessions,
+		"portal_sessions": portalSessions,
+		"app_sessions":    appSessions,
 		"total_apps":      totalApps,
 	}
 }
@@ -380,6 +402,7 @@ func (h *AIHandler) Action(w http.ResponseWriter, r *http.Request) {
 		Action   string `json:"action"`
 		UserID   string `json:"user_id"`
 		Username string `json:"username"`
+		ClientID string `json:"client_id"`
 	}
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
@@ -429,9 +452,15 @@ func (h *AIHandler) Action(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "message": fmt.Sprintf("已%s用户", label)})
 
 	case "revoke_user_sessions":
-		// 与 RevokeUserSession 一致：物理删除会话并触发 Back-channel SLO
+		// 与 RevokeUserSession / RevokeUserAppSessions 一致：物理删除会话并触发精准 Back-channel SLO；
+		// 携带 client_id 时仅强退该用户在指定应用下的独立会话，不伤及门户或其他应用。
+		cid := strings.TrimSpace(req.ClientID)
 		var sessions []database.Session
-		h.db.Where("user_id = ? AND expires_at > ?", target.ID, time.Now()).Find(&sessions)
+		query := h.db.Where("user_id = ? AND expires_at > ?", target.ID, time.Now())
+		if cid != "" {
+			query = query.Where("session_type = ? AND client_id = ?", service.SessionTypeApp, cid)
+		}
+		query.Find(&sessions)
 		ids := make([]string, 0, len(sessions))
 		for _, s := range sessions {
 			ids = append(ids, s.ID)
@@ -444,11 +473,18 @@ func (h *AIHandler) Action(w http.ResponseWriter, r *http.Request) {
 			}
 			h.db.Where("id IN ?", ids).Delete(&database.Session{})
 		}
-		h.logAudit(admin.ID, "ai_assistant_revoke_sessions", r, map[string]interface{}{
+		meta := map[string]interface{}{
 			"target_user_id": target.ID,
 			"count":          len(ids),
-		})
-		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "message": fmt.Sprintf("已强退 %d 个会话", len(ids))})
+		}
+		msg := fmt.Sprintf("已强退 %d 个会话", len(ids))
+		if cid != "" {
+			meta["client_id"] = cid
+			meta["session_type"] = service.SessionTypeApp
+			msg = fmt.Sprintf("已强退该应用的 %d 个独立会话", len(ids))
+		}
+		h.logAudit(admin.ID, "ai_assistant_revoke_sessions", r, meta)
+		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "message": msg})
 
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不支持的动作: " + req.Action})

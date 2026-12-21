@@ -72,30 +72,39 @@
   * **常用设备判定**：30 天内使用该设备指纹成功登录过 3 次及以上。
   * 仅当两者均满足且模式为“智能模式”时，登录才会自动免去两步验证，大幅提升用户日常操作体验。
 
-### 3. 活动会话限制 (Session Limits) 与单点登出 (SLO)
-* **会话总数硬上限 (FIFO 自动清理)**：为了防止凭证泄露或登录态无限蔓延，管理员可在后台配置每个账号的最大活动会话数（默认 10 个）。当用户第 11 次登录时，系统会自动挤退该账户最开始创建的会话，并记录 `session_auto_revoke` 审计日志。
-* **单点登出分发 (Back-channel SLO)**：在任何一处（用户主动退登、强制下线设备、或是超限自动挤退）撤销 Session 时，后端会异步触发 `TriggerBackchannelLogout`，向已绑定该 Session 的所有应用端 `BackchannelLogoutURI` 发送 POST 报文，携带包含 `sid` 的 RS256 签名 `logout_token`，通知应用立刻销毁其本地会话。
+### 3. 应用级独立 Session 双轨隔离与单点登出 (App Sessions & SLO)
+系统将「浏览器门户主会话」与「第三方应用独立设备会话」彻底解耦，互不占额、互不覆盖：
+* **双轨会话模型（v24）**：
+  * **`portal`（网页门户主会话）**：仅统计浏览器 SSO 门户登录态，受系统设置 `max_user_sessions`（默认 `10` 个）限制，超限按创建时间 FIFO 淘汰并记录 `session_auto_revoke` 审计日志。
+  * **`app`（应用级独立会话）**：按 `(user_id, client_id)` 独立计数，支持在应用管理中配置 **`session_mode`**（`portal` 默认共享门户 / `app` 纯独立应用 / `hybrid` 混合模式）、**`max_app_sessions_per_user`**（默认 `5`，填 `0` 表示不限）与 **`app_session_ttl_hours`**（默认 `0` 沿用系统默认）。超限时按 `last_active_at ASC, created_at ASC` 仅淘汰本应用内最旧设备，绝不影响门户或其他应用。
+* **浏览器 Cookie 零污染**：进入独立应用授权流后（`session_mode=app`，或 `hybrid` 模式传 `session_scope=app` / `client_type=app`），系统通过短时流态 Cookie（`oauth_app_flow` / `sso_app_auth`）承接登录与 Consent 确认，全程绝不写入或覆写浏览器 `sso_session` Cookie；门户校验（`ValidateSession`）显式拒绝 `session_type='app'`，杜绝跨作用域冒用。
+* **OIDC Discovery 与精准单点登出 (SLO)**：
+  * `/.well-known/openid-configuration` 已声明 `end_session_endpoint`、`backchannel_logout_supported`、`backchannel_logout_session_supported` 及 `sid` 声明。
+  * `/api/auth/logout` 支持 `id_token_hint`（支持已过期令牌，按 `sid` 精准注销）或 `client_id + session_scope=app` 精准退出指定应用，并支持自定义 App Scheme 回跳与 `state` 透传；均不会清除浏览器门户 `sso_session`。
+  * `TriggerBackchannelLogout` 对 `app` 会话**仅**向所属 `client_id` 的 `backchannel_logout_uri` 推送包含精确 `sub`、`aud` 与 `sid` 的 RS256 签名 `logout_token`。
+* **令牌与会话强联动**：`refresh_tokens` 绑定 `session_id`，刷新续期强校验会话存活并滑动续签、保持 `sid` 与 `aud`；`/api/oauth/token/revoke` 吊销 RT 会同步销毁关联的 `app` 会话；`/api/oauth/introspect` 对 AT/RT 均联动检查会话存活。
+* **双轨分区管理界面**：个人中心 `/sessions` 与管理后台 `/admin/users` 会话 Tab 均分区展示「网页门户会话（用量/上限）」与「各应用独立会话（按应用分组、平台标签、登录/活跃/到期时间）」，支持单条下线和按应用一键全部下线。
 
-### 3. 全站数据分页体系 (Full-site Pagination)
+### 4. 全站数据分页体系 (Full-site Pagination)
 为防止海量用户与审计日志的累积压垮数据库和浏览器渲染性能，系统对全站所有列表强制进行分页切片处理：
 * **用户管理 (Users)**：后端在 GORM 层实现服务端物理分页（支持 SQL `LIMIT / OFFSET` 检索）。
 * **编辑 Modal 内子列表**：日志（10条/页）、会话及社交绑定（5条/页）实现前端切片分页。
 * **应用列表与详情**：应用列表（5条/页）、已授权用户（5条/页）、审计日志（10条/页）和用户专属日志（5条/页）全部支持轻量级前端分页，并保证状态变动时页码智能回退。
 
-### 4. 极致微动效统一 (Apple-style Kinetics)
+### 5. 极致微动效统一 (Apple-style Kinetics)
 * **响应提速**：将页面入场上滑渐入（`.animate-fade-in-up`）和登录框（`.auth-form-wrapper`）动画执行时长统一收缩至 **`0.4s`**，并采用顺滑的贝塞尔曲线 `cubic-bezier(0.16, 1, 0.3, 1)`。
 * **紧凑的 Stagger 加载**：卡片网格和子项列表的延时步长由 `60ms` 缩减为 **`30ms`**，极大增强了系统的科技敏捷感。
 * **加载防抖与秒开优化**：去掉了用户管理等页面挂载时的 300ms 无谓延时，同时重构骨架屏和真实内容 DOM，使整个页面在秒开的同时能自然连贯地完成滑上入场。
 
-### 5. 离线 IP 定位与 API 速率限制
+### 6. 离线 IP 定位与 API 速率限制
 * **ip2region 离线库热更新**：后端内置定位查询引擎。管理员可以直接在后台网页上传最新的 `ip2region.xdb` 数据库，免重启秒级生效。
 * **分段 API 滑动窗口限流**：根据 IP 地址对登录端点、验证码发送端点及通用 API 分别实现加权滑动窗口限流频次控制，阻断扫描爆破攻击。客户端 IP 仅在请求来自 `TRUSTED_PROXIES` 白名单内的可信反向代理时才采信转发头，防止伪造 `X-Forwarded-For` 绕过限流。
 
-### 6. Token 轮换检测与防重放 (Refresh Token Rotation)
+### 7. Token 轮换检测与防重放 (Refresh Token Rotation)
 * **Token Family 链式回滚**：当使用 Refresh Token 刷新 Access Token 时，旧的 Refresh Token 被作废，系统同时签发一个新的 Refresh Token，形成链路。
 * **重放攻击阻断**：若系统检测到已被作废的旧 Refresh Token 再次请求换取令牌，将立即判定发生重放攻击（Token Reuse Detected），从而**废弃该链条下派生的所有令牌与会话**，保证账户绝对安全。
 
-### 7. 微信生态无感免密静默登录与微信外优雅引导 (WeChat Seamless Mode)
+### 8. 微信生态无感免密静默登录与微信外优雅引导 (WeChat Seamless Mode)
 专为一次性抽奖、答题、营销裂变等免注册业务场景打造的高转化认证闭环：
 * **微信内置浏览器（MicroMessenger）全静默直通**：
   * 检测到微信环境自动发起微信公众号（服务号）网页授权（支持 `snsapi_userinfo` 与极致静默 `snsapi_base`）；
@@ -111,7 +120,7 @@
   * 客户端亦可通过在授权请求中传递参数 `seamless=wechat` 或 `mode=wechat_seamless` 显式开启；
   * 严肃后台（如 Admin 仪表盘）严密阻断，营销轻应用按需开启。
 
-### 8. 安全加固 (Security Hardening)
+### 9. 安全加固 (Security Hardening)
 * **密码策略**：密码必须包含大写字母、小写字母、数字、特殊字符中的至少 3 种，不能与最近 5 次密码相同。登录失败锁定策略可通过系统设置配置。
 * **敏感数据加密**：SMTP 密码、SMS 密钥、社交登录 ClientSecret、Apple 私钥 PEM、小程序 AppSecret 等敏感配置统一采用 AES-256-GCM 加密存储（`ENC:` 前缀），管理端接口只回传掩码；审计日志中的邮箱/手机号自动脱敏。
 * **OAuth 端点安全**：Token Introspection 和 Revocation 端点均要求客户端认证（Basic Auth 或 form body），符合 RFC 7009/7662 安全要求。
@@ -121,7 +130,7 @@
 * **具体社交渠道展示汉化**：在安全日志、管理端审计日志、用户管理日志及控制面板中，全面汉化动态解析社交登录事件（例如 `通过 GitHub 登录`），并解析 2FA 模式修改详情（如 `更新两步验证模式: 智能模式`）。
 * **会话详情弹窗支持**：在活跃会话管理中引入独立 Modal 弹窗，显示会话 ID、防篡改设备指纹、双 IP/归属地及 UA，严格控制冒泡冲突。
 
-### 9. 小程序 / App 原生 SDK 与微信手机号快捷绑定 (MiniApp & Native SDK)
+### 10. 小程序 / App 原生 SDK 与微信手机号快捷绑定 (MiniApp & Native SDK)
 为微信小程序、uni-app、原生 App 提供**免自建后端**的接入通道，官方 SDK 位于 `sdk/miniapp/`（零第三方依赖 TypeScript，产出 ESM + CJS + `.d.ts`）：
 * **服务端代执行 `jscode2session`**：小程序只需把 `wx.login()` 的 code 交给 `POST /api/miniapp/login`，由 SSO 服务端换取 unionid（唯一身份标识；未绑定微信开放平台拿不到 unionid 时直接报明确配置错误，不降级 openid），**客户端不接触 AppSecret、也无需自己的后端**。
 * **应用级 + 全局级双层凭据**：每个应用可在「应用管理 → 编辑应用」配置独立的小程序 AppID / AppSecret（AES-256-GCM 加密落库、接口只回传掩码、掩码值回写不会覆盖真实密钥）；未配置时回落到「系统设置 → 微信小程序」的全局兜底凭据。
@@ -131,14 +140,14 @@
 * **公开客户端支持修复**：修正了 GORM 对带 `default:true` 标签的零值字段跳过写入的问题，此前**无法创建 `is_confidential=false` 的公开客户端**（小程序 / SPA 必须依赖该类型）。
 * **原生端接入**：iOS / Android / Flutter 可直接按 `sdk/docs/REST.md` 调用 REST 接口（附 Swift / Kotlin / Dart 示例）。
 
-### 10. AI Agent 身份接入与智能运维 (Agent Identity & AI Ops)
+### 11. AI Agent 身份接入与智能运维 (Agent Identity & AI Ops)
 系统为 AI Agent 时代提供完整的身份基础设施与智能运维能力：
 * **Device Authorization Grant (RFC 8628)**：无浏览器的 AI Agent / CLI / IoT 设备通过 `POST /api/oauth/device_authorization` 获取 `device_code` 与人类可读的 `user_code`，用户在浏览器 `/device` 确认页批准后，Agent 轮询 token 端点领取令牌。严格实现 `authorization_pending` / `slow_down`（自动递增轮询间隔）/ `access_denied` / `expired_token` 状态机，令牌原子消费防重放。
 * **Client Credentials Grant**：机密客户端可获取纯机器令牌（不代表任何用户），`act` 声明标识 Agent 身份。
 * **动态客户端注册 (RFC 7591)**：MCP 客户端、自助接入的 Agent 可通过 `POST /api/oauth/register` 自助注册 OAuth 客户端，无需管理员手动建应用；机密客户端注册时一次性下发明文 `client_secret`，公开客户端（`token_endpoint_auth_method=none`）走 PKCE 不下发密钥。**默认关闭**（开放注册端点有被刷风险），管理员可在系统设置中开启，开启后 `registration_endpoint` 才广播到 OIDC discovery。
 * **Agent 委托授权（人机协同确认）**：Agent 以 client 凭证调用 `POST /api/agent-auth/request` 请求代表用户执行敏感操作 → 系统经短信/邮件向目标用户下发 6 位确认码（5 次错误锁定）→ 用户在「Agent 授权」页确认 → Agent 轮询领取**窄范围、短时效（10 分钟）、绑定 client_id** 的委托令牌（JWT 含 RFC 8693 `act` 声明，资源服务器可区分"谁在操作"与"代表谁"）。
 * **AI 安全巡检引擎**：管理端 `/admin/ai` 内置规则化异常检测（本地引擎、零 LLM 依赖）：账号爆破锁定、单 IP 高频登录、单用户多 IP 登录（凭证泄露信号）、会话批量挤退、浏览器指纹频繁变更、Agent 委托高频拒绝、30 天未活跃的僵尸管理员账号；输出 0-100 健康评分与 Markdown 报告。
-* **对话式 AI 运维助手**：接入任意 OpenAI 兼容 LLM（端点/模型/API Key 在管理端热配置，Key 以 AES-256-GCM 加密存储），通过 function calling 调用只读工具（搜索用户、查询审计日志、生成巡检报告、平台统计）回答运维问题；**写操作（禁用/启用用户、强退会话）采用二段确认**——LLM 只能产出建议动作，必须由管理员点击确认后经 `/api/admin/ai/action` 执行，全部操作进审计日志（`ai_assistant_*` 前缀）。
+* **对话式 AI 运维助手**：接入任意 OpenAI 兼容 LLM（端点/模型/API Key 在管理端热配置，Key 以 AES-256-GCM 加密存储），通过 function calling 调用只读工具（`search_users` 搜索用户、`query_audit_logs` 查询审计日志、`query_user_sessions` 查询用户门户会话与各应用独立会话分组、`get_security_report` 生成巡检报告、`get_platform_stats` 获取含门户/应用拆分的平台统计）回答运维问题；**写操作（禁用/启用用户、强退会话）采用二段确认**——LLM 只能产出建议动作，必须由管理员点击确认后经 `/api/admin/ai/action` 执行（其中 `revoke_user_sessions` 支持可选 `client_id` 仅精准强退指定应用的独立会话，不伤及门户或其他应用；严禁对超级管理员执行写操作），全部操作进审计日志（`ai_assistant_*` 前缀）。
 
 ---
 
@@ -214,17 +223,18 @@ npm run start
 ## 📑 核心 API 路由参考
 
 ### OAuth 2.0 / OIDC 协议端点
-* **`GET /api/oauth/authorize`**：授权请求端点。当未登录时，系统会自动将浏览器重定向到前端 `/login` 页面，并利用 HttpOnly Cookie 缓存授权参数。支持携带参数 `seamless=wechat` 或目标应用开启免密建号时，触发微信生态极速无感直通。
+* **`GET /api/oauth/authorize`**：授权请求端点。当未登录时，系统会自动将浏览器重定向到前端 `/login` 页面，并利用 HttpOnly Cookie 缓存授权参数。支持可选 `session_scope=app`（兼容 `client_type=app`，用于 `hybrid` 模式声明签发独立应用会话）与 `client_platform`（兼容 `device_type`，如 `android`/`ios`/`windows`/`macos`/`linux`/`tv`/`wechat`/`web`）；支持携带参数 `seamless=wechat` 或目标应用开启免密建号时，触发微信生态极速无感直通。
 * **`POST /api/oauth/token`**：令牌交换端点。支持机密客户端的 `Basic Auth` 头部校验以及 PKCE 流程的 `code_verifier` 校验。
 * **`GET /api/oauth/userinfo`**：用户信息端点。携带 `Bearer Token` 换取标准 OIDC 用户字段（包含 `sub` 唯一标识）。
-* **`POST /api/oauth/token/revoke`**：令牌废弃端点。标准 RFC 7009 接口，用于失效指定的 Refresh Token。**需要客户端认证**（Basic Auth 或 form body 的 client_id + client_secret）。
-* **`POST /api/oauth/introspect`**：Token 校验端点。标准 RFC 7662 接口，用于验证 Token 有效性。**需要客户端认证**。
-* **`GET/POST /api/auth/logout`**：主会话单点登出（Single Logout）。支持 OIDC 客户端使用 `post_logout_redirect_uri` 与 `id_token_hint` 进行重定向注销，并在注销后触发向所有绑定应用的 Back-channel 下线分发。
+* **`POST /api/oauth/token/revoke`**：令牌废弃端点。标准 RFC 7009 接口，用于失效指定的 Refresh Token（并联动销毁关联的 `app` 独立会话）。**需要客户端认证**（Basic Auth 或 form body 的 client_id + client_secret）。
+* **`POST /api/oauth/introspect`**：Token 校验端点。标准 RFC 7662 接口，支持校验 Access Token 与 Refresh Token 及其绑定会话存活状态（返回 `sid`、`session_type`）。**需要客户端认证**。
+* **`GET/POST /api/auth/logout`**：单点登出端点（已在 Discovery `end_session_endpoint` 暴露）。支持 `id_token_hint`（支持已过期令牌，按 `sid` 精准注销）、`client_id + session_scope=app`（精准退出指定应用独立会话，绝不清除门户 `sso_session`）、自定义 App Scheme `post_logout_redirect_uri` 与 `state` 透传；并对 `app` 会话仅向所属 `client_id` 推送精确 `sub + aud + sid` 的 Back-channel Logout。
 
 ### 个人账号管理接口
 * **`GET /api/user/profile`**：获取当前账户详情。
 * **`PUT /api/user/profile`**：更新用户资料（支持更新绑定邮箱、手机、修改密码）。
-* **`GET /api/user/sessions`**：当前账户的活动设备与 IP 记录，支持根据 ID 强制注销指定设备会话（`DELETE`）。
+* **`GET /api/user/sessions`**：双轨返回当前账户的活跃会话（含 `portal_limit`、`portal_count`、`portal_sessions`、`app_groups`，同时保留兼容 `sessions` 数组），支持按 ID 注销单条会话（`DELETE /api/user/sessions/{id}`）。
+* **`DELETE /api/user/sessions/apps/{clientId}`**：一键下线当前用户在指定应用下的全部独立设备会话（不影响门户与其他应用）。
 * **`DELETE /api/user/consents/{id}`**：主动撤销对某一个客户端应用的授权绑定。
 
 ### 小程序 / 原生 App 端点（SDK）
@@ -248,13 +258,14 @@ npm run start
 ### 管理员后台控制接口
 * **`GET /api/admin/users`**：获取、检索系统注册用户列表（服务端分页）。
 * **`PUT /api/admin/users/{id}/status`**：动态启用/禁用特定账户状态。
-* **`GET/POST /api/admin/apps`**：创建、查询及更新注册的 OAuth 客户端应用（支持设置应用主页 Homepage URL、分类展示图标、BackchannelLogoutURI ）。
+* **`GET/POST/PUT /api/admin/apps`**：创建、查询及更新注册的 OAuth 客户端应用（支持设置应用主页 Homepage URL、分类展示图标、BackchannelLogoutURI，以及应用级会话策略 `session_mode`、`max_app_sessions_per_user`、`app_session_ttl_hours`）。
+* **`DELETE /api/admin/users/{id}/sessions/apps/{clientId}`**：强制下线目标用户在指定应用下的全部独立设备会话（受超级管理员保护守卫限制）。
 * **`GET /api/admin/logs`**：全站行为审计日志审计。
 * **`POST /api/admin/settings`**：全站系统设置（安全参数、SMTP发件、SMS、三方平台 Keys 等）数据库热写入。
 * **`GET/PUT /api/admin/apps/{id}/miniapp-credentials`**：读写应用级微信小程序凭据（AppSecret 加密存储、只回传掩码，提交掩码值不会覆盖原密钥，提交 `clear` 可清除）。
-* **`GET /api/admin/ai/report`**：规则化安全巡检报告（`?window=24` 指定分析窗口小时数），返回结构化 findings + 健康评分 + Markdown。
-* **`POST /api/admin/ai/chat`**：对话式 AI 运维助手（LLM function calling，只读工具查询）。
-* **`POST /api/admin/ai/action`**：AI 建议写操作的二段确认执行（`disable_user` / `enable_user` / `revoke_user_sessions`）。
+* **`GET /api/admin/ai/report`**：规则化安全巡检报告（`?window=24` 指定分析窗口小时数），返回结构化 findings + 健康评分（含门户/应用独立会话拆分统计）+ Markdown。
+* **`POST /api/admin/ai/chat`**：对话式 AI 运维助手（LLM function calling，内置 `search_users`、`query_audit_logs`、`query_user_sessions`、`get_security_report`、`get_platform_stats` 五项只读工具）。
+* **`POST /api/admin/ai/action`**：AI 建议写操作的二段确认执行（`disable_user` / `enable_user` / `revoke_user_sessions`；其中 `revoke_user_sessions` 支持可选 `client_id` 仅强退指定应用的独立会话）。
 
 ---
 

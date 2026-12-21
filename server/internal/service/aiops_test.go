@@ -156,3 +156,59 @@ func TestQueryAuditLogs_FilterByAction(t *testing.T) {
 		t.Fatal("过滤结果 action 不符")
 	}
 }
+
+func TestQueryUserSessions_SplitsPortalAndApp(t *testing.T) {
+	svc, db := setupAIOpsTestEnv(t)
+	uid := uuid.New().String()
+	db.Create(&database.User{ID: uid, Username: "dual_user", Email: "d@example.com", IsActive: true})
+	db.Create(&database.Application{
+		ID:                    uuid.New().String(),
+		Name:                  "示例独立应用",
+		ClientID:              "client_app_demo",
+		SessionMode:           SessionTypeApp,
+		MaxAppSessionsPerUser: 3,
+	})
+	now := time.Now()
+	db.Create(&database.Session{
+		ID: uuid.New().String(), UserID: uid, SessionType: SessionTypePortal,
+		TokenHash: "secret_hash_portal", IPAddress: "10.0.0.1", LastActiveIP: "10.0.0.1",
+		UserAgent: "Chrome/130", ExpiresAt: now.Add(time.Hour), LastActiveAt: now,
+	})
+	db.Create(&database.Session{
+		ID: uuid.New().String(), UserID: uid, SessionType: SessionTypeApp,
+		ClientID: "client_app_demo", ClientPlatform: "android",
+		TokenHash: "secret_hash_app_1", IPAddress: "10.0.0.2", LastActiveIP: "10.0.0.2",
+		UserAgent: "DemoApp/1.0", ExpiresAt: now.Add(time.Hour), LastActiveAt: now,
+	})
+	db.Create(&database.Session{
+		ID: uuid.New().String(), UserID: uid, SessionType: SessionTypeApp,
+		ClientID: "client_app_demo", ClientPlatform: "ios",
+		TokenHash: "secret_hash_app_2", IPAddress: "10.0.0.3", LastActiveIP: "10.0.0.3",
+		UserAgent: "DemoApp/2.0", ExpiresAt: now.Add(time.Hour), LastActiveAt: now,
+	})
+	// 过期会话不应计入
+	db.Create(&database.Session{
+		ID: uuid.New().String(), UserID: uid, SessionType: SessionTypeApp,
+		ClientID: "client_app_demo", ClientPlatform: "windows",
+		TokenHash: "secret_hash_expired", IPAddress: "10.0.0.4", LastActiveIP: "10.0.0.4",
+		UserAgent: "DemoApp/Old", ExpiresAt: now.Add(-time.Hour), LastActiveAt: now.Add(-2 * time.Hour),
+	})
+
+	report := svc.Analyze(24)
+	if report.Stats.ActiveSessions != 3 || report.Stats.PortalSessions != 1 || report.Stats.AppSessions != 2 {
+		t.Fatalf("巡检会话拆分统计错误: active=%d portal=%d app=%d",
+			report.Stats.ActiveSessions, report.Stats.PortalSessions, report.Stats.AppSessions)
+	}
+
+	res := svc.QueryUserSessions(uid)
+	if res["portal_count"] != 1 || res["app_count"] != 2 {
+		t.Fatalf("QueryUserSessions 统计错误: %+v", res)
+	}
+	portalList, _ := res["portal_sessions"].([]map[string]interface{})
+	if len(portalList) != 1 {
+		t.Fatalf("期望 1 个门户会话，实际 %d", len(portalList))
+	}
+	if _, leaked := portalList[0]["token_hash"]; leaked {
+		t.Fatal("QueryUserSessions 不应暴露 token_hash")
+	}
+}

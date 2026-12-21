@@ -6,7 +6,7 @@
 | :--- | :--- |
 | **App 内嵌微信登录**（有微信 SDK） | 拿到微信 `code`/`unionid` 后走下方「小程序/微信通道」 |
 | **账号密码 / 验证码登录** | 走「本地账号通道」 |
-| **系统浏览器授权登录** | 走标准 OIDC 授权码 + PKCE（见根目录 `skill.md`） |
+| **系统浏览器授权登录** | 走标准 OIDC 授权码 + PKCE，支持**应用级独立会话**（不占门户配额、不污染浏览器 `sso_session` Cookie） |
 
 所有接口均为 JSON，鉴权统一使用 `Authorization: Bearer <access_token>`。
 
@@ -106,7 +106,50 @@ curl -X POST https://sso.example.com/api/auth/send-code -d '{"target":"user@exam
 curl -X POST https://sso.example.com/api/auth/login/code -d '{"target":"user@example.com","code":"123456","type":"email"}'
 ```
 
-## 3. 资料读写（Bearer）
+## 3. 系统浏览器 OIDC + PKCE（应用级独立会话，推荐原生 App）
+
+1. **后台会话策略配置**：在管理后台「应用管理 → 编辑应用 → 应用级独立会话策略」中选择：
+   - `app`（纯原生/桌面/TV 客户端）：全程签发独立应用会话，不写入/覆写浏览器 `sso_session` Cookie，不占门户 10 个并发额度；
+   - `hybrid`（同时有 Web 与原生客户端）：按授权请求是否携带 `session_scope=app`（兼容 `client_type=app`）分流；
+   - 按需设置「单用户最大独立会话数」（默认 `5`，填 `0` 不限，超限仅按最近活跃时间淘汰本应用最旧设备）与「独立会话有效期（小时）」（填 `0` 沿用系统默认）。
+2. **发起授权（`GET /api/oauth/authorize`）**：
+
+```http
+GET https://sso.example.com/api/oauth/authorize?
+  client_id=YOUR_CLIENT_ID
+  &redirect_uri=myapp://auth/callback
+  &response_type=code
+  &scope=openid+profile+email
+  &state=RANDOM_STATE
+  &code_challenge=PKCE_S256_CHALLENGE
+  &code_challenge_method=S256
+  &session_scope=app
+  &client_platform=ios
+```
+
+- `session_scope=app`（兼容 `client_type=app`）：`hybrid` 模式下原生客户端必传；`app` 模式下自动生效。
+- `client_platform`（兼容 `device_type`）：推荐传 `ios` / `android` / `windows` / `macos` / `linux` / `tv` / `wechat` / `web`，用于个人中心与后台展示端标识。
+
+3. **OIDC Discovery 与精准退出（绝不影响浏览器门户或其他应用）**：
+
+`GET /.well-known/openid-configuration` 已暴露 `end_session_endpoint`（`/api/auth/logout`）、`backchannel_logout_supported: true`、`backchannel_logout_session_supported: true` 及 `claims_supported` 中的 `sid`。
+
+```bash
+# 方式 1（推荐，浏览器/系统 WebView 跳转）：携带 id_token_hint（允许已过期），支持自定义 Scheme 与 state 透传
+https://sso.example.com/api/auth/logout?id_token_hint=<ID_TOKEN>&post_logout_redirect_uri=myapp://logout-done&state=RANDOM_STATE
+
+# 方式 2（POST JSON）：按 client_id + session_scope=app 精准退出当前用户的该应用会话
+curl -X POST https://sso.example.com/api/auth/logout \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"client_id":"YOUR_CLIENT_ID","session_scope":"app"}'
+
+# 方式 3（后端撤销令牌，需客户端认证）：吊销 refresh_token 会同步销毁对应的 app 独立会话
+curl -X POST https://sso.example.com/api/oauth/token/revoke \
+  -H 'Content-Type: application/x-www-form-urlencoded' \
+  -d "client_id=YOUR_CLIENT_ID&client_secret=YOUR_SECRET&token=$RT"
+```
+
+## 4. 资料读写（Bearer）
 
 ```bash
 # 读取资料（头像为绝对 URL）
@@ -126,14 +169,17 @@ curl -X POST https://sso.example.com/api/miniapp/phone-bind \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"client_id":"YOUR_CLIENT_ID","code":"<getPhoneNumber code>"}'
 
-# 活动会话
+# 活动会话（双轨返回：portal_sessions/portal_limit 与按应用分组的 app_groups，兼容原 sessions 数组）
 curl https://sso.example.com/api/user/sessions -H "Authorization: Bearer $TOKEN"
+# 下线单条设备会话
 curl -X DELETE https://sso.example.com/api/user/sessions/{id} -H "Authorization: Bearer $TOKEN"
+# 一键下线当前用户在指定应用下的全部独立设备会话（不影响网页门户或其他应用）
+curl -X DELETE https://sso.example.com/api/user/sessions/apps/{clientId} -H "Authorization: Bearer $TOKEN"
 ```
 
-## 4. 令牌续期
+## 5. 令牌续期
 
-`access_token` 默认 15 分钟有效，到期前用 `refresh_token` 换新（**refresh_token 会轮换**，必须持久化新值）：
+`access_token` 默认 15 分钟有效，到期前用 `refresh_token` 换新（**refresh_token 会轮换**，必须持久化新值；续期时强校验绑定会话存活并滑动续签，保持 `sid` 与 `aud` 不变）：
 
 ```bash
 curl -X POST https://sso.example.com/api/oauth/token \
@@ -143,7 +189,7 @@ curl -X POST https://sso.example.com/api/oauth/token \
 
 > ⚠️ 已轮换过的旧 refresh_token 若被再次使用，服务端会判定为重放攻击并**吊销整条令牌链**，客户端需重新登录。
 
-## 5. 客户端实现要点
+## 6. 客户端实现要点
 
 | 要点 | 建议 |
 | :--- | :--- |
@@ -153,7 +199,7 @@ curl -X POST https://sso.example.com/api/oauth/token \
 | 提前续期 | 在 `expires_at - 30s` 时主动刷新，避免请求失败 |
 | 错误展示 | 后端返回的 `error` 字段已是可直接展示的中文文案 |
 
-## 6. 业务后端验签（Resource Server）
+## 7. 业务后端验签（Resource Server）
 
 `access_token` 是 SSO 用 **RS256 私钥签名的 JWT**，业务后端本地即可验签，**无需每次请求都调用 SSO**：
 
@@ -163,8 +209,8 @@ curl -X POST https://sso.example.com/api/oauth/token \
 4. **读取身份**：验签通过后直接从 claims 取 `uid`（用户 ID）、`email`、`role`、`sid`（会话 ID），无需再调 userinfo。
 
 需要实时感知注销/封禁时，二选一（不要默认每请求都打 introspection）：
-- 在应用管理配置 `BackchannelLogoutURI`：SSO 撤销会话时主动 POST `logout_token`（含 `sid`），后端据此销毁本地会话态；
-- 高敏端点单独调 `POST /api/oauth/introspect`（RFC 7662，需客户端认证）实时核验。
+- 在应用管理配置 `BackchannelLogoutURI`：SSO 撤销/强退/淘汰会话时主动 POST `logout_token`（含精确 `sub`、`aud`、`sid`）；对于 `app` 独立会话，**仅**向所属 `client_id` 推送，后端据此销毁本地会话态；
+- 高敏端点单独调 `POST /api/oauth/introspect`（RFC 7662，需客户端认证），支持校验 `access_token` 与 `refresh_token` 并与绑定会话存活状态严格联动（会话失效时均返回 `active: false`）。
 
 > 注：SSO 自有前端会话签发的令牌不带 `aud`（仅内部使用）。三方后端遇到无 `aud` 的令牌应直接拒绝。
 

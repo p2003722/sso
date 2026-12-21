@@ -52,8 +52,10 @@ type OpsStats struct {
 	TotalUsers       int64            `json:"total_users"`
 	ActiveUsers      int64            `json:"active_users"`
 	LockedUsers      int64            `json:"locked_users"`
-	ActiveSessions   int64            `json:"active_sessions"`
-	TotalAuditLogs   int64            `json:"total_audit_logs"`
+	ActiveSessions    int64            `json:"active_sessions"`
+	PortalSessions    int64            `json:"portal_sessions"`
+	AppSessions       int64            `json:"app_sessions"`
+	TotalAuditLogs    int64            `json:"total_audit_logs"`
 	LoginCount       int64            `json:"login_count"`
 	LoginByMethod    map[string]int64 `json:"login_by_method"`
 	TopIPs           []IPCount        `json:"top_ips"`
@@ -122,6 +124,8 @@ func (s *AIOpsService) collectStats(since time.Time, report *OpsReport) {
 	now := time.Now()
 	s.db.Model(&database.User{}).Where("locked_until IS NOT NULL AND locked_until > ?", now).Count(&st.LockedUsers)
 	s.db.Model(&database.Session{}).Where("expires_at > ?", now).Count(&st.ActiveSessions)
+	s.db.Model(&database.Session{}).Where("(session_type = ? OR session_type = '') AND expires_at > ?", SessionTypePortal, now).Count(&st.PortalSessions)
+	s.db.Model(&database.Session{}).Where("session_type = ? AND expires_at > ?", SessionTypeApp, now).Count(&st.AppSessions)
 	s.db.Model(&database.AuditLog{}).Where("created_at >= ?", since).Count(&st.TotalAuditLogs)
 
 	loginActions := []string{"login", "login_code", "login_passkey", "login_2fa", "login_2fa_passkey", "social_login", "miniapp_login", "device_flow_token"}
@@ -261,8 +265,8 @@ func (s *AIOpsService) detectSessionAnomalies(since time.Time, report *OpsReport
 					Rule:        "mass_session_revoke",
 					Severity:    "low",
 					Title:       fmt.Sprintf("窗口内 %d 次会话超限自动清理", row.N),
-					Description: "大量会话被 FIFO 挤退，说明用户多设备并行使用频繁，或 max_active_sessions 设置偏低。",
-					Suggestions: []string{"评估是否需要调高「最大活动会话数」设置"},
+					Description: "大量会话被自动淘汰：门户主会话按全局 max_user_sessions 执行 FIFO 清理，应用独立会话按 (user_id, client_id) 独立限额并淘汰最近最久未活跃设备。",
+					Suggestions: []string{"评估是否需要调高全局「最大活动会话数」或对应应用的「单用户最大独立会话数」配置"},
 					Evidence:    map[string]interface{}{"count": row.N},
 				})
 			}
@@ -354,7 +358,7 @@ func (r *OpsReport) RenderMarkdown() string {
 	sb.WriteString(fmt.Sprintf("| 用户总数 | %d |\n", r.Stats.TotalUsers))
 	sb.WriteString(fmt.Sprintf("| 活跃用户 | %d |\n", r.Stats.ActiveUsers))
 	sb.WriteString(fmt.Sprintf("| 锁定账号 | %d |\n", r.Stats.LockedUsers))
-	sb.WriteString(fmt.Sprintf("| 活动会话 | %d |\n", r.Stats.ActiveSessions))
+	sb.WriteString(fmt.Sprintf("| 活动会话 | %d（门户 %d / 应用独立 %d） |\n", r.Stats.ActiveSessions, r.Stats.PortalSessions, r.Stats.AppSessions))
 	sb.WriteString(fmt.Sprintf("| 窗口内审计事件 | %d |\n", r.Stats.TotalAuditLogs))
 	sb.WriteString(fmt.Sprintf("| 窗口内登录事件 | %d |\n\n", r.Stats.LoginCount))
 
@@ -453,4 +457,85 @@ func (s *AIOpsService) QueryAuditLogs(userID, action string, limit int) []map[st
 		})
 	}
 	return out
+}
+
+// QueryUserSessions 按门户会话与应用独立会话双轨分组查询指定用户的活跃会话（脱敏，不返回 token_hash）。
+func (s *AIOpsService) QueryUserSessions(userID string) map[string]interface{} {
+	uid := strings.TrimSpace(userID)
+	if uid == "" {
+		return map[string]interface{}{"error": "缺少 user_id 参数"}
+	}
+
+	var sessions []database.Session
+	s.db.Where("user_id = ? AND expires_at > ?", uid, time.Now()).
+		Order("last_active_at DESC").Find(&sessions)
+
+	appsByClientID := map[string]database.Application{}
+	var allApps []database.Application
+	if err := s.db.Select("id, name, client_id, max_app_sessions_per_user").Find(&allApps).Error; err == nil {
+		for _, a := range allApps {
+			appsByClientID[a.ClientID] = a
+		}
+	}
+
+	portalSessions := make([]map[string]interface{}, 0)
+	type appGroup struct {
+		ClientID    string                   `json:"client_id"`
+		AppName     string                   `json:"app_name"`
+		MaxSessions int                      `json:"max_sessions"`
+		ActiveCount int                      `json:"active_count"`
+		Sessions    []map[string]interface{} `json:"sessions"`
+	}
+	groupMap := map[string]*appGroup{}
+	groupOrder := make([]string, 0)
+	appCount := 0
+
+	for _, sess := range sessions {
+		item := map[string]interface{}{
+			"id":             sess.ID,
+			"ip_address":     sess.IPAddress,
+			"last_active_ip": sess.LastActiveIP,
+			"user_agent":     sess.UserAgent,
+			"created_at":     sess.CreatedAt,
+			"last_active_at": sess.LastActiveAt,
+			"expires_at":     sess.ExpiresAt,
+		}
+		if sess.SessionType == SessionTypeApp && sess.ClientID != "" {
+			appCount++
+			item["client_platform"] = sess.ClientPlatform
+			grp, ok := groupMap[sess.ClientID]
+			if !ok {
+				app := appsByClientID[sess.ClientID]
+				appName := app.Name
+				if appName == "" {
+					appName = sess.ClientID
+				}
+				grp = &appGroup{
+					ClientID:    sess.ClientID,
+					AppName:     appName,
+					MaxSessions: app.MaxAppSessionsPerUser,
+					Sessions:    make([]map[string]interface{}, 0),
+				}
+				groupMap[sess.ClientID] = grp
+				groupOrder = append(groupOrder, sess.ClientID)
+			}
+			grp.Sessions = append(grp.Sessions, item)
+			grp.ActiveCount = len(grp.Sessions)
+		} else {
+			portalSessions = append(portalSessions, item)
+		}
+	}
+
+	appGroups := make([]*appGroup, 0, len(groupOrder))
+	for _, cid := range groupOrder {
+		appGroups = append(appGroups, groupMap[cid])
+	}
+
+	return map[string]interface{}{
+		"user_id":         uid,
+		"portal_count":    len(portalSessions),
+		"app_count":       appCount,
+		"portal_sessions": portalSessions,
+		"app_groups":      appGroups,
+	}
 }
