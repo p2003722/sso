@@ -39,6 +39,7 @@ export default function ForgotPasswordPage() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
+  const [adminIdentifier, setAdminIdentifier] = useState('');
   const [adminCode, setAdminCode] = useState('');
   const [adminNewPassword, setAdminNewPassword] = useState('');
   const [adminConfirmPassword, setAdminConfirmPassword] = useState('');
@@ -195,7 +196,12 @@ export default function ForgotPasswordPage() {
 
   const handleAdminCodeReset = async (e: FormEvent) => {
     e.preventDefault();
+    const cleanedIdentifier = adminIdentifier.trim();
     const cleaned = adminCode.trim();
+    if (!cleanedIdentifier) {
+      setError('请输入您的用户名、已绑定邮箱或手机号以确认账号归属');
+      return;
+    }
     if (!cleaned) {
       setError('请输入管理员提供的密码重置码');
       return;
@@ -216,6 +222,7 @@ export default function ForgotPasswordPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          identifier: cleanedIdentifier,
           code: cleaned,
           new_password: adminNewPassword,
         }),
@@ -247,7 +254,7 @@ export default function ForgotPasswordPage() {
         {step === 0 &&
           (mode === 'self'
             ? '第一步：输入您的账号标识符（用户名 / 邮箱 / 手机号）'
-            : '输入管理员提供的一次性重置码，直接为您的账号设置新密码')}
+            : '输入您的账号信息与管理员提供的一次性重置码，确认归属后设置新密码')}
         {step === 1 && '第二步：请选择用于重置密码的验证方式'}
         {step === 2 &&
           (selectedMethod === 'totp'
@@ -308,6 +315,21 @@ export default function ForgotPasswordPage() {
           ) : (
             <form onSubmit={handleAdminCodeReset} className="flex flex-col gap-4">
               <Input
+                label="确认账号"
+                name="username"
+                type="text"
+                autoComplete="username"
+                spellCheck={false}
+                autoCapitalize="none"
+                autoCorrect="off"
+                enterKeyHint="next"
+                placeholder="请输入用户名、已绑定邮箱或手机号"
+                value={adminIdentifier}
+                onChange={(e) => setAdminIdentifier(e.target.value)}
+                required
+                autoFocus
+              />
+              <Input
                 label="密码重置码"
                 name="reset_code"
                 type="text"
@@ -319,7 +341,6 @@ export default function ForgotPasswordPage() {
                 value={adminCode}
                 onChange={(e) => setAdminCode(formatResetCodeInput(e.target.value))}
                 required
-                autoFocus
                 className="tnum font-mono uppercase tracking-[0.08em]"
               />
               <div className="flex flex-col gap-2">
@@ -353,7 +374,7 @@ export default function ForgotPasswordPage() {
                 fullWidth
                 size="lg"
                 loading={loading}
-                disabled={!adminCode.trim() || !adminNewPassword || !adminConfirmPassword || loading}
+                disabled={!adminIdentifier.trim() || !adminCode.trim() || !adminNewPassword || !adminConfirmPassword || loading}
                 className="mt-1"
               >
                 重置密码

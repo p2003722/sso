@@ -51,6 +51,10 @@ export default function Modal({
         <Dialog.Content
           ref={contentRef}
           onPointerDownOutside={(e) => {
+            if ((e.target as HTMLElement | null)?.closest('[data-toast-layer]')) {
+              e.preventDefault();
+              return;
+            }
             if (preventCloseOnOverlayClick) {
               e.preventDefault();
               if (contentRef.current) {
@@ -58,6 +62,11 @@ export default function Modal({
                 void contentRef.current.offsetWidth;
                 contentRef.current.classList.add('anim-modal-shake');
               }
+            }
+          }}
+          onInteractOutside={(e) => {
+            if ((e.target as HTMLElement | null)?.closest('[data-toast-layer]')) {
+              e.preventDefault();
             }
           }}
           className={cn(

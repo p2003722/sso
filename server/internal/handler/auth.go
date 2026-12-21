@@ -874,9 +874,10 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"message": "密码重置成功"})
 }
 
-// ResetPasswordWithCode 处理 POST /api/auth/reset-password/code，允许用户使用管理员生成的一次性重置码重设密码。
+// ResetPasswordWithCode 处理 POST /api/auth/reset-password/code，要求同时校验账号归属与管理员生成的一次性重置码后重设密码。
 func (h *AuthHandler) ResetPasswordWithCode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		Identifier  string `json:"identifier"`
 		Code        string `json:"code"`
 		NewPassword string `json:"new_password"`
 	}
@@ -885,8 +886,8 @@ func (h *AuthHandler) ResetPasswordWithCode(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	if strings.TrimSpace(req.Code) == "" || req.NewPassword == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "重置码和新密码不能为空"})
+	if strings.TrimSpace(req.Identifier) == "" || strings.TrimSpace(req.Code) == "" || req.NewPassword == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "账号信息、重置码和新密码不能为空"})
 		return
 	}
 
@@ -895,7 +896,7 @@ func (h *AuthHandler) ResetPasswordWithCode(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	userID, err := h.authService.ResetPasswordWithAdminCode(req.Code, req.NewPassword)
+	userID, err := h.authService.ResetPasswordWithAdminCode(req.Identifier, req.Code, req.NewPassword)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeError(err)})
 		return

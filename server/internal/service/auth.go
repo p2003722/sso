@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"sso-server/internal/database"
@@ -110,19 +111,22 @@ func (s *AuthService) getLockoutDuration() time.Duration {
 
 // AuthService handles authentication logic.
 type AuthService struct {
-	db            *gorm.DB
-	sessionExpiry time.Duration
-	ipService     *IPService
-	auditService  *AuditService
+	db                  *gorm.DB
+	sessionExpiry       time.Duration
+	ipService           *IPService
+	auditService        *AuditService
+	adminResetCodeMu    sync.Mutex
+	adminResetCodeFails map[string]int
 }
 
 // NewAuthService creates a new AuthService.
 func NewAuthService(db *gorm.DB, sessionExpiry time.Duration, ipService *IPService) *AuthService {
 	return &AuthService{
-		db:            db,
-		sessionExpiry: sessionExpiry,
-		ipService:     ipService,
-		auditService:  NewAuditService(db, ipService),
+		db:                  db,
+		sessionExpiry:       sessionExpiry,
+		ipService:           ipService,
+		auditService:        NewAuditService(db, ipService),
+		adminResetCodeFails: make(map[string]int),
 	}
 }
 
@@ -2342,9 +2346,14 @@ const (
 	// 去除 0/O/1/I/L 易混字符的 31 字符集（16 位 ≈ 79.3 bit 随机熵）。
 	adminResetCodeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 	adminResetCodeLength   = 16
+	// 同一重置码连续输错账号归属信息的上限，达到后自动作废该重置码以防暴力枚举。
+	adminResetCodeMaxAccountFails = 5
 )
 
-var adminResetCodeSanitizer = strings.NewReplacer("-", "", " ", "", "\t", "", "\r", "", "\n", "")
+var (
+	adminResetCodeSanitizer            = strings.NewReplacer("-", "", " ", "", "\t", "", "\r", "", "\n", "")
+	errInvalidAdminResetCodeOrAccount = errors.New("账号信息与重置码不匹配，或重置码已过期")
+)
 
 // generateAdminResetCode 使用密码学安全随机数生成 XXXX-XXXX-XXXX-XXXX 格式重置码及其无横杠规范串。
 func generateAdminResetCode() (formatted string, normalized string, err error) {
@@ -2435,12 +2444,62 @@ func (s *AuthService) GenerateAdminPasswordResetCode(targetUserID string, ttl ti
 	return formatted, expiresAt, nil
 }
 
-// ResetPasswordWithAdminCode 校验管理员生成的一次性重置码并为用户重设密码。
-// 校验历史密码失败时不消耗重置码；成功后在事务内原子置为已使用、解除登录锁定并下线所有既有会话。
-func (s *AuthService) ResetPasswordWithAdminCode(rawCode, newPassword string) (string, error) {
+// matchesAdminResetCodeOwner 精确核验用户手动输入的账号标识是否属于重置码目标账号。
+// 仅匹配非空的用户名（忽略大小写）、已绑定邮箱（忽略大小写）或已绑定手机号，不匹配昵称且不做模糊匹配。
+func matchesAdminResetCodeOwner(user *database.User, identifier string) bool {
+	if user == nil {
+		return false
+	}
+	ident := strings.TrimSpace(identifier)
+	if ident == "" {
+		return false
+	}
+	if u := strings.TrimSpace(user.Username); u != "" && strings.EqualFold(ident, u) {
+		return true
+	}
+	if e := strings.TrimSpace(user.Email); e != "" && strings.EqualFold(ident, e) {
+		return true
+	}
+	if p := strings.TrimSpace(user.Phone); p != "" && ident == p {
+		return true
+	}
+	return false
+}
+
+// recordAdminResetCodeFail 累加指定重置码的归属核验失败次数，达到上限时清理并返回 true。
+func (s *AuthService) recordAdminResetCodeFail(tokenID string) bool {
+	s.adminResetCodeMu.Lock()
+	defer s.adminResetCodeMu.Unlock()
+	if s.adminResetCodeFails == nil {
+		s.adminResetCodeFails = make(map[string]int)
+	}
+	s.adminResetCodeFails[tokenID]++
+	if s.adminResetCodeFails[tokenID] >= adminResetCodeMaxAccountFails {
+		delete(s.adminResetCodeFails, tokenID)
+		return true
+	}
+	return false
+}
+
+// clearAdminResetCodeFail 清除指定重置码的失败计数。
+func (s *AuthService) clearAdminResetCodeFail(tokenID string) {
+	s.adminResetCodeMu.Lock()
+	defer s.adminResetCodeMu.Unlock()
+	delete(s.adminResetCodeFails, tokenID)
+}
+
+// ResetPasswordWithAdminCode 校验账号归属与管理员生成的一次性重置码并为用户重设密码。
+// 归属不匹配与重置码无效返回统一错误防枚举；同一重置码连续输错归属信息达到上限后自动作废。
+// 校验历史密码失败时不消耗重置码，也不计入归属失败；成功后在事务内原子置为已使用、解除登录锁定并下线所有既有会话。
+func (s *AuthService) ResetPasswordWithAdminCode(identifier, rawCode, newPassword string) (string, error) {
+	ident := strings.TrimSpace(identifier)
+	if ident == "" {
+		return "", errors.New("请输入要重置密码的用户名、邮箱或手机号")
+	}
+
 	normalized, ok := normalizeAdminResetCode(rawCode)
 	if !ok {
-		return "", errors.New("重置码无效或已过期")
+		return "", errInvalidAdminResetCodeOrAccount
 	}
 
 	tokenHash := hashAdminResetCode(normalized)
@@ -2448,7 +2507,7 @@ func (s *AuthService) ResetPasswordWithAdminCode(rawCode, newPassword string) (s
 	err := s.db.Where("token_hash = ? AND used = ? AND expires_at > ?", tokenHash, false, time.Now()).
 		First(&resetToken).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return "", errors.New("重置码无效、已使用或已过期")
+		return "", errInvalidAdminResetCodeOrAccount
 	}
 	if err != nil {
 		return "", fmt.Errorf("校验重置码失败: %w", err)
@@ -2456,8 +2515,21 @@ func (s *AuthService) ResetPasswordWithAdminCode(rawCode, newPassword string) (s
 
 	var user database.User
 	if err := s.db.First(&user, "id = ?", resetToken.UserID).Error; err != nil {
-		return "", ErrUserNotFound
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", errInvalidAdminResetCodeOrAccount
+		}
+		return "", fmt.Errorf("校验重置码失败: %w", err)
 	}
+
+	if !matchesAdminResetCodeOwner(&user, ident) {
+		if s.recordAdminResetCodeFail(resetToken.ID) {
+			_ = s.db.Model(&database.PasswordResetToken{}).
+				Where("id = ? AND used = ?", resetToken.ID, false).
+				Update("used", true).Error
+		}
+		return "", errInvalidAdminResetCodeOrAccount
+	}
+
 	if !user.IsActive {
 		return "", errors.New("该账号已被禁用，无法重置密码")
 	}
@@ -2483,7 +2555,7 @@ func (s *AuthService) ResetPasswordWithAdminCode(rawCode, newPassword string) (s
 			return res.Error
 		}
 		if res.RowsAffected == 0 {
-			return errors.New("重置码无效、已使用或已过期")
+			return errInvalidAdminResetCodeOrAccount
 		}
 
 		if err := tx.Model(&database.User{}).Where("id = ?", resetToken.UserID).Updates(map[string]interface{}{
@@ -2502,6 +2574,7 @@ func (s *AuthService) ResetPasswordWithAdminCode(rawCode, newPassword string) (s
 		return "", err
 	}
 
+	s.clearAdminResetCodeFail(resetToken.ID)
 	s.SavePasswordHistory(resetToken.UserID, string(hash))
 	return resetToken.UserID, nil
 }

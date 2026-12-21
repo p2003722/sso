@@ -15,6 +15,7 @@ function ResetPasswordForm() {
   const initialCode = searchParams.get('code') || '';
   const isTokenMode = Boolean(token) && !initialCode;
 
+  const [identifier, setIdentifier] = useState('');
   const [resetCode, setResetCode] = useState(initialCode);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -37,6 +38,10 @@ function ResetPasswordForm() {
     e.preventDefault();
     setError('');
 
+    if (!isTokenMode && !identifier.trim()) {
+      setError('请输入您的用户名、已绑定邮箱或手机号以确认账号归属');
+      return;
+    }
     if (!isTokenMode && !resetCode.trim()) {
       setError('请输入管理员提供的密码重置码');
       return;
@@ -55,7 +60,7 @@ function ResetPasswordForm() {
       const endpoint = isTokenMode ? '/api/auth/reset-password' : '/api/auth/reset-password/code';
       const payload = isTokenMode
         ? { token, new_password: password }
-        : { code: resetCode.trim(), new_password: password };
+        : { identifier: identifier.trim(), code: resetCode.trim(), new_password: password };
 
       const res = await fetch(endpoint, {
         method: 'POST',
@@ -109,7 +114,7 @@ function ResetPasswordForm() {
       <p className="mt-1.5 mb-6 text-[14.5px] text-[var(--ink-2)]">
         {isTokenMode
           ? '请为您的账号设置新密码'
-          : '输入管理员提供的一次性重置码并设置新密码'}
+          : '输入您的账号信息与管理员提供的一次性重置码，确认归属后设置新密码'}
       </p>
 
       {error && (
@@ -124,21 +129,37 @@ function ResetPasswordForm() {
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
         {!isTokenMode && (
-          <Input
-            label="密码重置码"
-            name="reset_code"
-            type="text"
-            autoComplete="one-time-code"
-            spellCheck={false}
-            autoCapitalize="characters"
-            enterKeyHint="next"
-            placeholder="XXXX-XXXX-XXXX-XXXX"
-            value={resetCode}
-            onChange={(e) => setResetCode(formatResetCodeInput(e.target.value))}
-            required
-            autoFocus={!initialCode}
-            className="tnum font-mono uppercase tracking-[0.08em]"
-          />
+          <>
+            <Input
+              label="确认账号"
+              name="username"
+              type="text"
+              autoComplete="username"
+              spellCheck={false}
+              autoCapitalize="none"
+              autoCorrect="off"
+              enterKeyHint="next"
+              placeholder="请输入用户名、已绑定邮箱或手机号"
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
+              required
+              autoFocus
+            />
+            <Input
+              label="密码重置码"
+              name="reset_code"
+              type="text"
+              autoComplete="one-time-code"
+              spellCheck={false}
+              autoCapitalize="characters"
+              enterKeyHint="next"
+              placeholder="XXXX-XXXX-XXXX-XXXX"
+              value={resetCode}
+              onChange={(e) => setResetCode(formatResetCodeInput(e.target.value))}
+              required
+              className="tnum font-mono uppercase tracking-[0.08em]"
+            />
+          </>
         )}
 
         <div className="flex flex-col gap-2">
@@ -152,7 +173,7 @@ function ResetPasswordForm() {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
-            autoFocus={isTokenMode || Boolean(initialCode)}
+            autoFocus={isTokenMode}
           />
           <PasswordStrength password={password} />
         </div>
@@ -174,7 +195,7 @@ function ResetPasswordForm() {
           fullWidth
           size="lg"
           loading={loading}
-          disabled={(!isTokenMode && !resetCode.trim()) || !password || !confirmPassword || loading}
+          disabled={(!isTokenMode && (!identifier.trim() || !resetCode.trim())) || !password || !confirmPassword || loading}
           className="mt-1"
         >
           重置密码

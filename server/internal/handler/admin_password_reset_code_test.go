@@ -126,12 +126,39 @@ func TestAdminPasswordResetCode_PermissionsAndAuditFlow(t *testing.T) {
 	if genResp.Code == "" || genResp.ExpiresInMinutes != 60 || genResp.ResetPath != "/reset-password?code="+genResp.Code {
 		t.Fatalf("响应字段不符合预期: %+v", genResp)
 	}
+	if strings.Contains(genResp.ResetPath, normalUser.Username) || strings.Contains(genResp.ResetPath, normalUser.Email) {
+		t.Fatalf("reset_path 不应包含用户名或邮箱，须由用户手动输入: %s", genResp.ResetPath)
+	}
 
-	// 3. 弱密码请求应被 ValidatePasswordStrength 拦截且不消耗重置码
+	// 3. 缺少 identifier 应返回 400 且不消耗重置码
+	reqMissingID := httptest.NewRequest(
+		http.MethodPost,
+		"/api/auth/reset-password/code",
+		bytes.NewBufferString(`{"code":"`+genResp.Code+`","new_password":"StrongUser@2026"}`),
+	)
+	recMissingID := httptest.NewRecorder()
+	r.ServeHTTP(recMissingID, reqMissingID)
+	if recMissingID.Code != http.StatusBadRequest {
+		t.Fatalf("缺少 identifier 应返回 400，实为 %d: %s", recMissingID.Code, recMissingID.Body.String())
+	}
+
+	// 4. 错误 identifier 应返回 400 且不消耗重置码
+	reqWrongID := httptest.NewRequest(
+		http.MethodPost,
+		"/api/auth/reset-password/code",
+		bytes.NewBufferString(`{"identifier":"other_member","code":"`+genResp.Code+`","new_password":"StrongUser@2026"}`),
+	)
+	recWrongID := httptest.NewRecorder()
+	r.ServeHTTP(recWrongID, reqWrongID)
+	if recWrongID.Code != http.StatusBadRequest {
+		t.Fatalf("错误 identifier 应返回 400，实为 %d: %s", recWrongID.Code, recWrongID.Body.String())
+	}
+
+	// 5. 弱密码请求应被 ValidatePasswordStrength 拦截且不消耗重置码
 	reqWeak := httptest.NewRequest(
 		http.MethodPost,
 		"/api/auth/reset-password/code",
-		bytes.NewBufferString(`{"code":"`+genResp.Code+`","new_password":"weak"}`),
+		bytes.NewBufferString(`{"identifier":"member01","code":"`+genResp.Code+`","new_password":"weak"}`),
 	)
 	recWeak := httptest.NewRecorder()
 	r.ServeHTTP(recWeak, reqWeak)
@@ -139,11 +166,11 @@ func TestAdminPasswordResetCode_PermissionsAndAuditFlow(t *testing.T) {
 		t.Fatalf("弱密码应返回 400，实为 %d", recWeak.Code)
 	}
 
-	// 4. 合法强密码调用 /api/auth/reset-password/code 重置成功
+	// 6. 正确 identifier + 合法强密码调用 /api/auth/reset-password/code 重置成功
 	reqReset := httptest.NewRequest(
 		http.MethodPost,
 		"/api/auth/reset-password/code",
-		bytes.NewBufferString(`{"code":"`+genResp.Code+`","new_password":"StrongUser@2026"}`),
+		bytes.NewBufferString(`{"identifier":"member01","code":"`+genResp.Code+`","new_password":"StrongUser@2026"}`),
 	)
 	recReset := httptest.NewRecorder()
 	r.ServeHTTP(recReset, reqReset)
@@ -151,7 +178,7 @@ func TestAdminPasswordResetCode_PermissionsAndAuditFlow(t *testing.T) {
 		t.Fatalf("凭码重置密码应返回 200，实为 %d: %s", recReset.Code, recReset.Body.String())
 	}
 
-	// 5. 校验两条审计日志均已落库且均不含重置码明文
+	// 7. 校验两条审计日志均已落库且均不含重置码明文
 	var audits []database.AuditLog
 	if err := db.Where("action IN ?", []string{"admin_generate_password_reset_code", "reset_password_by_admin_code"}).Find(&audits).Error; err != nil {
 		t.Fatalf("查询审计日志失败: %v", err)

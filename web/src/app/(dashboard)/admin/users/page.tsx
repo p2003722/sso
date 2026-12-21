@@ -1692,7 +1692,7 @@ export default function AdminUsersPage() {
                       </div>
                       <div className="flex items-center gap-1.5 text-[12px] text-[var(--warn)]">
                         <Icon icon="lucide:alert-triangle" width={13} height={13} className="shrink-0" />
-                        <span>该重置码仅展示一次，关闭弹窗后无法再次查看；使用后立即失效。</span>
+                        <span>该重置码仅展示一次，关闭弹窗后无法再次查看；使用后立即失效，重置时需用户手动输入本人用户名、已绑定邮箱或手机号确认账号归属。</span>
                       </div>
                     </div>
                   )}

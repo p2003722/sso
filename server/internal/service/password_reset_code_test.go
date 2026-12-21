@@ -117,9 +117,9 @@ func TestAdminPasswordResetCode_GenerateAndConsume(t *testing.T) {
 		t.Fatal("管理员重置码不应被普通 ResetPassword 令牌流程消费")
 	}
 
-	// 用户输入带首尾空格、小写且去掉连字符的重置码应能成功重置密码
+	// 用户输入带首尾空格、小写且去掉连字符的重置码及对应用户名应能成功重置密码
 	inputVariant := "  " + strings.ToLower(cleanUpper) + "\t"
-	uid, err := authSvc.ResetPasswordWithAdminCode(inputVariant, "NewPass@2026!")
+	uid, err := authSvc.ResetPasswordWithAdminCode(user.Username, inputVariant, "NewPass@2026!")
 	if err != nil {
 		t.Fatalf("凭管理员重置码重置密码失败: %v", err)
 	}
@@ -147,7 +147,7 @@ func TestAdminPasswordResetCode_GenerateAndConsume(t *testing.T) {
 	}
 
 	// 验证一次性消费：再次使用同一重置码必须失败
-	if _, err := authSvc.ResetPasswordWithAdminCode(code, "AnotherPass@2026!"); err == nil {
+	if _, err := authSvc.ResetPasswordWithAdminCode(user.Username, code, "AnotherPass@2026!"); err == nil {
 		t.Fatal("已使用过的重置码不应允许二次消费")
 	}
 }
@@ -170,7 +170,7 @@ func TestAdminPasswordResetCode_RegenerateAndExpiry(t *testing.T) {
 	}
 
 	// 旧码已被作废
-	if _, err := authSvc.ResetPasswordWithAdminCode(firstCode, "NewPass@2026!"); err == nil {
+	if _, err := authSvc.ResetPasswordWithAdminCode(user.Username, firstCode, "NewPass@2026!"); err == nil {
 		t.Fatal("重新生成后旧重置码应已自动作废")
 	}
 
@@ -180,7 +180,7 @@ func TestAdminPasswordResetCode_RegenerateAndExpiry(t *testing.T) {
 		Update("expires_at", time.Now().Add(-time.Minute)).Error; err != nil {
 		t.Fatalf("更新过期时间失败: %v", err)
 	}
-	if _, err := authSvc.ResetPasswordWithAdminCode(secondCode, "NewPass@2026!"); err == nil {
+	if _, err := authSvc.ResetPasswordWithAdminCode(user.Username, secondCode, "NewPass@2026!"); err == nil {
 		t.Fatal("已过期的重置码不应允许使用")
 	}
 }
@@ -197,10 +197,10 @@ func TestAdminPasswordResetCode_HistoryAndStatusGuards(t *testing.T) {
 	}
 
 	// 尝试重设为刚使用过的旧密码，应报错但不消耗该重置码
-	if _, err := authSvc.ResetPasswordWithAdminCode(code, "OldPass@2026"); err == nil {
+	if _, err := authSvc.ResetPasswordWithAdminCode(user.Username, code, "OldPass@2026"); err == nil {
 		t.Fatal("命中历史密码时应拒绝重置")
 	}
-	if _, err := authSvc.ResetPasswordWithAdminCode(code, "BrandNew@2026!"); err != nil {
+	if _, err := authSvc.ResetPasswordWithAdminCode(user.Username, code, "BrandNew@2026!"); err != nil {
 		t.Fatalf("历史密码校验失败后换用新强密码应能成功使用原重置码，实错: %v", err)
 	}
 
@@ -224,5 +224,76 @@ func TestAdminPasswordResetCode_HistoryAndStatusGuards(t *testing.T) {
 	}
 	if _, _, err := authSvc.GenerateAdminPasswordResetCode(user.ID, 48*time.Hour); err == nil {
 		t.Fatal("超过 24 小时的有效期应被拒绝")
+	}
+}
+
+// TestAdminPasswordResetCode_AccountOwnershipVerification 验证账号归属核验、防枚举统一错误及连续 5 次输错自动作废。
+func TestAdminPasswordResetCode_AccountOwnershipVerification(t *testing.T) {
+	authSvc, db := setupAdminResetCodeTestEnv(t)
+
+	// 1. 仅设用户名、未绑定邮箱和手机号的账号
+	userOnlyName := seedResetCodeUser(t, db, "dave_only", true)
+	db.Model(userOnlyName).Updates(map[string]interface{}{
+		"email":        "",
+		"phone":        "",
+		"display_name": "Dave Display",
+	})
+	code1, _, err := authSvc.GenerateAdminPasswordResetCode(userOnlyName.ID, 30*time.Minute)
+	if err != nil {
+		t.Fatalf("为仅用户名账号生成重置码失败: %v", err)
+	}
+
+	// 空标识、他人用户名、昵称均必须拒绝
+	if _, err := authSvc.ResetPasswordWithAdminCode("   ", code1, "NewPass@2026!"); err == nil {
+		t.Fatal("未输入账号归属信息时应拒绝重置")
+	}
+	_, errWrongOwner := authSvc.ResetPasswordWithAdminCode("someone_else", code1, "NewPass@2026!")
+	_, errInvalidCode := authSvc.ResetPasswordWithAdminCode("dave_only", "AAAA-BBBB-CCCC-DDDD", "NewPass@2026!")
+	if errWrongOwner == nil || errInvalidCode == nil || errWrongOwner.Error() != errInvalidCode.Error() {
+		t.Fatalf("归属不匹配与重置码无效应返回统一错误信息防枚举，得到 %v / %v", errWrongOwner, errInvalidCode)
+	}
+	if _, err := authSvc.ResetPasswordWithAdminCode("Dave Display", code1, "NewPass@2026!"); err == nil {
+		t.Fatal("不应允许仅凭昵称通过账号归属核验")
+	}
+
+	// 大小写不敏感且带首尾空格的正确用户名可通过并完成重置
+	if _, err := authSvc.ResetPasswordWithAdminCode("  DAVE_ONLY  ", code1, "NewPass@2026!"); err != nil {
+		t.Fatalf("输入正确用户名（忽略大小写和空格）应成功重置，实错: %v", err)
+	}
+
+	// 2. 绑定了邮箱与手机号的账号：邮箱（忽略大小写）与手机号均可确认归属
+	userBound := seedResetCodeUser(t, db, "erin_bound", true)
+	db.Model(userBound).Updates(map[string]interface{}{
+		"email": "erin@example.com",
+		"phone": "13800008888",
+	})
+	codeEmail, _, err := authSvc.GenerateAdminPasswordResetCode(userBound.ID, 30*time.Minute)
+	if err != nil {
+		t.Fatalf("生成邮箱验证测试重置码失败: %v", err)
+	}
+	if _, err := authSvc.ResetPasswordWithAdminCode("ERIN@EXAMPLE.COM", codeEmail, "NewEmailPass@2026!"); err != nil {
+		t.Fatalf("输入正确绑定邮箱（忽略大小写）应成功重置，实错: %v", err)
+	}
+
+	codePhone, _, err := authSvc.GenerateAdminPasswordResetCode(userBound.ID, 30*time.Minute)
+	if err != nil {
+		t.Fatalf("生成手机验证测试重置码失败: %v", err)
+	}
+	if _, err := authSvc.ResetPasswordWithAdminCode("13800008888", codePhone, "NewPhonePass@2026!"); err != nil {
+		t.Fatalf("输入正确绑定手机号应成功重置，实错: %v", err)
+	}
+
+	// 3. 同一重置码连续输错 5 次账号归属后自动作废，第 6 次即便输入正确用户名也失败
+	codeBrute, _, err := authSvc.GenerateAdminPasswordResetCode(userBound.ID, 30*time.Minute)
+	if err != nil {
+		t.Fatalf("生成防爆破测试重置码失败: %v", err)
+	}
+	for i := 0; i < adminResetCodeMaxAccountFails; i++ {
+		if _, err := authSvc.ResetPasswordWithAdminCode("wrong_user", codeBrute, "NewPass@2026!"); err == nil {
+			t.Fatalf("第 %d 次错误归属不应通过", i+1)
+		}
+	}
+	if _, err := authSvc.ResetPasswordWithAdminCode("erin_bound", codeBrute, "FinalPass@2026!"); err == nil {
+		t.Fatal("连续 5 次输错归属后重置码应已自动作废，不允许再使用")
 	}
 }
