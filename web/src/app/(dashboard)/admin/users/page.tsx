@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, Fragment, useRef } from 'react';
+import { useState, useEffect, useCallback, Fragment, useRef } from 'react';
 import Toast from '@/components/ui/Toast';
 import { useRouter } from 'next/navigation';
 import { formatUA, formatProviderName } from '@/lib/utils';
@@ -429,13 +429,6 @@ function getActionDescription(log: LogEntry) {
 
 
 
-function formatDate(iso: string) {
-  if (!iso) return '—';
-  const date = new Date(iso);
-  if (isNaN(date.getTime())) return '—';
-  return date.toLocaleDateString('zh-CN');
-}
-
 function formatDateTime(iso: string | undefined) {
   if (!iso) return '—';
   const date = new Date(iso);
@@ -499,7 +492,7 @@ export default function AdminUsersPage() {
   const [search, setSearch] = useState('');
   const [users, setUsers] = useState<UserRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const isFirstMount = useRef(true);
+  const prevSearchRef = useRef(search);
   const [total, setTotal] = useState(0);
 
   // Current logged in user info (to check superadmin privilege)
@@ -565,15 +558,6 @@ export default function AdminUsersPage() {
   const [selectedSubLog, setSelectedSubLog] = useState<LogEntry | null>(null);
   const [selectedSession, setSelectedSession] = useState<UserSession | null>(null);
 
-  const copyToClipboard = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast('已复制到剪贴板', 'success');
-    } catch (err) {
-      showToast('复制失败', 'error');
-    }
-  };
-
   // Pagination states
   const [usersPage, setUsersPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -591,7 +575,7 @@ export default function AdminUsersPage() {
         const data = await res.json();
         setIdentities(data || []);
       }
-    } catch (err) {
+    } catch {
       // error handled silently
     } finally {
       setLoadingIdentities(false);
@@ -606,7 +590,7 @@ export default function AdminUsersPage() {
         const data = await res.json();
         setPasskeys(data || []);
       }
-    } catch (err) {
+    } catch {
       // error handled silently
     } finally {
       setLoadingPasskeys(false);
@@ -621,7 +605,7 @@ export default function AdminUsersPage() {
         const data = await res.json();
         setUserLogs(data.logs || []);
       }
-    } catch (err) {
+    } catch {
       // error handled silently
     } finally {
       setLoadingUserLogs(false);
@@ -636,7 +620,7 @@ export default function AdminUsersPage() {
         const data = await res.json();
         setUserSessions(data || []);
       }
-    } catch (err) {
+    } catch {
       // error handled silently
     } finally {
       setLoadingUserSessions(false);
@@ -1025,7 +1009,7 @@ export default function AdminUsersPage() {
     });
   };
 
-  const fetchUsers = async (query: string, page: number = usersPage, size: number = pageSize) => {
+  const fetchUsers = useCallback(async (query: string, page: number, size: number) => {
     try {
       setLoading(true);
       const params = new URLSearchParams();
@@ -1042,24 +1026,22 @@ export default function AdminUsersPage() {
       } else if (res.status === 401 || res.status === 403) {
         router.replace('/login');
       }
-    } catch (err) {
+    } catch {
       // error handled silently
     } finally {
       setLoading(false);
     }
-  };
+  }, [router]);
 
   useEffect(() => {
-    if (isFirstMount.current) {
-      isFirstMount.current = false;
-      fetchUsers(search, 1, pageSize);
-      return;
-    }
+    const isSearchChanged = prevSearchRef.current !== search;
+    prevSearchRef.current = search;
+    const delay = isSearchChanged ? 300 : 0;
     const timer = setTimeout(() => {
-      fetchUsers(search, 1, pageSize);
-    }, 300);
+      void fetchUsers(search, 1, pageSize);
+    }, delay);
     return () => clearTimeout(timer);
-  }, [search]);
+  }, [search, pageSize, fetchUsers]);
 
   const handlePageChange = (page: number) => {
     fetchUsers(search, page, pageSize);
@@ -1067,7 +1049,6 @@ export default function AdminUsersPage() {
 
   const handlePageSizeChange = (size: number) => {
     setPageSize(size);
-    fetchUsers(search, 1, size);
   };
 
   const toggleStatus = async (user: UserRow) => {

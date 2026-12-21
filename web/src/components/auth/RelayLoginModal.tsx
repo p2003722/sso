@@ -74,6 +74,11 @@ export default function RelayLoginModal({
   const reqSeqRef = useRef(0);
   const consumingRef = useRef(false);
 
+  const invalidateRelayRequests = useCallback(() => {
+    reqSeqRef.current++;
+    consumingRef.current = false;
+  }, []);
+
   const createRelay = useCallback(async (providerKey: string) => {
     const seq = ++reqSeqRef.current;
     setCreating(true);
@@ -134,13 +139,11 @@ export default function RelayLoginModal({
       }, 0);
       return () => {
         clearTimeout(timer);
-        reqSeqRef.current++;
-        consumingRef.current = false;
+        invalidateRelayRequests();
       };
     }
-    reqSeqRef.current++;
-    consumingRef.current = false;
-  }, [open, defaultProvider, createRelay]);
+    invalidateRelayRequests();
+  }, [open, defaultProvider, createRelay, invalidateRelayRequests]);
 
   const consumeApprovedRelay = useCallback(
     async (pollToken: string) => {

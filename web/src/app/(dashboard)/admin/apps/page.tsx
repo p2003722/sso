@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import { InfoModule, LinksModule } from '@/components/layout/modules';
 import Toast from '@/components/ui/Toast';
@@ -20,7 +20,7 @@ import TableSkeleton from '@/components/skeleton/TableSkeleton';
 import Avatar from '@/components/ui/Avatar';
 import AvatarCropper from '@/components/ui/AvatarCropper';
 import { Icon } from '@iconify/react';
-import { parseUA, formatTime, formatProviderName } from '@/lib/utils';
+import { formatTime, formatProviderName } from '@/lib/utils';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
 import SegmentedControl from '@/components/ui/SegmentedControl';
@@ -639,7 +639,7 @@ export default function AdminAppsPage() {
     });
   };
 
-  const fetchApps = async () => {
+  const fetchApps = useCallback(async () => {
     try {
       const res = await fetch('/api/admin/apps', { credentials: 'include' });
       if (res.ok) {
@@ -648,12 +648,12 @@ export default function AdminAppsPage() {
       } else if (res.status === 401 || res.status === 403) {
         router.replace('/login');
       }
-    } catch (err) {
+    } catch {
       // error handled silently
     } finally {
       setLoading(false);
     }
-  };
+  }, [router]);
 
   const fetchAuthorizedUsers = async (appId: string) => {
     setLoadingModalData(true);
@@ -692,7 +692,7 @@ export default function AdminAppsPage() {
       void fetchApps();
     }, 0);
     return () => clearTimeout(timer);
-  }, []);
+  }, [fetchApps]);
 
   useEffect(() => {
     if (!dashboardApp) return;
@@ -807,16 +807,6 @@ export default function AdminAppsPage() {
     } catch {
       showToast('更新图标失败', 'error');
     }
-  };
-
-  const triggerCreateLogoUpload = () => {
-    setUploadTarget('new');
-    fileInputRef.current?.click();
-  };
-
-  const triggerEditLogoUpload = () => {
-    setUploadTarget('edit');
-    fileInputRef.current?.click();
   };
 
   const triggerListLogoUpload = (appId: string) => {
@@ -963,7 +953,7 @@ export default function AdminAppsPage() {
     return () => {
       cancelled = true;
     };
-  }, [editingApp?.id]);
+  }, [editingAppId]);
 
   // 保存小程序列表：每行 Secret 留空表示不修改原密文；无 id 的行为新建（Secret 必填）
   const handleSaveMiniappCredentials = async () => {

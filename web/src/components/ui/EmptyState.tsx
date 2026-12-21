@@ -56,7 +56,6 @@ export default function EmptyState({
         className,
       )}
     >
-      {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src="/images/nodata.png"
         alt=""

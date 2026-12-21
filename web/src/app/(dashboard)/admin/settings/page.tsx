@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import { InfoModule, LinksModule } from '@/components/layout/modules';
 import Toast from '@/components/ui/Toast';
@@ -329,6 +329,13 @@ export default function AdminSettingsPage() {
     wechatMpConfig: null,
   });
 
+  // Toast
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+
+  const showToast = useCallback((message: string, type: 'success' | 'error' = 'success') => {
+    setToast({ message, type });
+  }, []);
+
   // Domain Verifications state
   const [verifications, setVerifications] = useState<DomainVerification[]>([]);
   const [loadingVerifications, setLoadingVerifications] = useState(false);
@@ -544,7 +551,7 @@ export default function AdminSettingsPage() {
   const [customExpiry, setCustomExpiry] = useState('');
   const [expiryOption, setExpiryOption] = useState('168h'); // '12h', '24h', '72h', '168h', '720h', 'custom'
 
-  const fetchSystemSettings = async () => {
+  const fetchSystemSettings = useCallback(async () => {
     try {
       setLoadingSettings(true);
       const res = await fetch('/api/admin/system-settings', { credentials: 'include' });
@@ -561,12 +568,12 @@ export default function AdminSettingsPage() {
       } else {
         showToast('获取系统设置失败', 'error');
       }
-    } catch (err) {
+    } catch {
       showToast('获取系统设置失败', 'error');
     } finally {
       setLoadingSettings(false);
     }
-  };
+  }, [showToast]);
 
   const handleSaveSystemSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -606,7 +613,7 @@ export default function AdminSettingsPage() {
         const data = await res.json();
         showToast(data.error || '保存系统设置失败', 'error');
       }
-    } catch (err) {
+    } catch {
       showToast('保存系统设置失败', 'error');
     } finally {
       setSavingSettings(false);
@@ -634,7 +641,7 @@ export default function AdminSettingsPage() {
   const [dbStatus, setDbStatus] = useState<IPDBStatus | null>(null);
   const [loadingDBStatus, setLoadingDBStatus] = useState(false);
 
-  const fetchDBStatus = async () => {
+  const fetchDBStatus = useCallback(async () => {
     try {
       setLoadingDBStatus(true);
       const res = await fetch('/api/admin/ip2region/status', { credentials: 'include' });
@@ -644,22 +651,14 @@ export default function AdminSettingsPage() {
       } else {
         showToast('获取 IP 数据库状态失败', 'error');
       }
-    } catch (err) {
+    } catch {
       showToast('获取 IP 数据库状态失败', 'error');
     } finally {
       setLoadingDBStatus(false);
     }
-  };
+  }, [showToast]);
 
-  // Toast
-  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
-
-  const showToast = (message: string, type: 'success' | 'error' = 'success') => {
-    setToast({ message, type });
-  };
-
-  
-  const fetchConfigs = async () => {
+  const fetchConfigs = useCallback(async () => {
     try {
       setLoading(true);
       const res = await fetch('/api/admin/social-configs', { credentials: 'include' });
@@ -671,12 +670,12 @@ export default function AdminSettingsPage() {
       } else {
         showToast('获取三方登录配置失败', 'error');
       }
-    } catch (err) {
+    } catch {
       showToast('获取三方登录配置失败', 'error');
     } finally {
       setLoading(false);
     }
-  };
+  }, [router, showToast]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -684,7 +683,7 @@ export default function AdminSettingsPage() {
       void fetchSystemSettings();
     }, 0);
     return () => clearTimeout(timer);
-  }, []);
+  }, [fetchConfigs, fetchSystemSettings]);
 
   useEffect(() => {
     if (activeTab === 'ip2region') {
@@ -693,7 +692,7 @@ export default function AdminSettingsPage() {
       }, 0);
       return () => clearTimeout(timer);
     }
-  }, [activeTab]);
+  }, [activeTab, fetchDBStatus]);
 
   const handleEditClick = (config: SocialConfig) => {
     setShowHelp(false);
@@ -764,7 +763,7 @@ export default function AdminSettingsPage() {
           showToast(data.error || '保存配置失败', 'error');
         }
       }
-    } catch (err) {
+    } catch {
       showToast('保存配置失败', 'error');
     } finally {
       setSaving(false);
@@ -801,7 +800,7 @@ export default function AdminSettingsPage() {
         const data = await res.json();
         showToast(data.error || '数据库上传失败', 'error');
       }
-    } catch (err) {
+    } catch {
       showToast('数据库上传请求失败', 'error');
     } finally {
       setUploading(false);

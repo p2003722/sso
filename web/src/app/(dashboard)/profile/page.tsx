@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import Toast from '@/components/ui/Toast';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -117,7 +117,6 @@ export default function ProfilePage() {
   const [emailVerified, setEmailVerified] = useState(false);
   const [phoneVerified, setPhoneVerified] = useState(false);
   const [username, setUsername] = useState('');
-  const [usernameUpdatedAt, setUsernameUpdatedAt] = useState<string | null>(null);
   
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
   const [hasTOTPSecret, setHasTOTPSecret] = useState(false);
@@ -228,7 +227,7 @@ export default function ProfilePage() {
     });
   };
 
-  const fetchPasskeys = async () => {
+  const fetchPasskeys = useCallback(async () => {
     try {
       const res = await fetch('/api/user/passkeys', { credentials: 'include' });
       if (res.ok) {
@@ -240,9 +239,9 @@ export default function ProfilePage() {
     } catch (err) {
       devError('Failed to fetch passkeys:', err);
     }
-  };
+  }, []);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
       const profileRes = await fetch('/api/user/profile', { credentials: 'include' });
       if (!profileRes.ok) {
@@ -259,7 +258,6 @@ export default function ProfilePage() {
       setPhoneVerified(profileData.phone_verified || false);
       setUsername(profileData.username || '');
       setOriginalUsername(profileData.username || '');
-      setUsernameUpdatedAt(profileData.username_updated_at || null);
       setTwoFactorEnabled(profileData.two_factor_enabled || false);
       setHasTOTPSecret(profileData.has_totp_secret || false);
       setTwoFactorMode(profileData.two_factor_mode || 'strict');
@@ -281,12 +279,12 @@ export default function ProfilePage() {
       }
 
       await fetchPasskeys();
-    } catch (err) {
+    } catch {
       // error handled silently
     } finally {
       setLoading(false);
     }
-  };
+  }, [router, fetchPasskeys]);
 
   const handleUpdateTwoFactorMode = async (mode: 'loose' | 'smart' | 'strict') => {
     try {
@@ -350,7 +348,7 @@ export default function ProfilePage() {
           setTwoFactorMode(pendingMode);
           showToast('两步验证已开启并设置为指定策略', 'success');
         }
-      } catch (err) {
+      } catch {
         // ignore
       } finally {
         setPendingMode(null);
@@ -363,7 +361,7 @@ export default function ProfilePage() {
       void fetchData();
     }, 0);
     return () => clearTimeout(timer);
-  }, []);
+  }, [fetchData]);
 
   const [savingNickname, setSavingNickname] = useState(false);
   const [savingUsername, setSavingUsername] = useState(false);

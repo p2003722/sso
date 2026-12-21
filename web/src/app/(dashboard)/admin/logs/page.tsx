@@ -1,6 +1,6 @@
 'use client';
  
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import { InfoModule, LinksModule, AdminActivityModule } from '@/components/layout/modules';
 import { useRouter } from 'next/navigation';
@@ -487,7 +487,7 @@ export default function AdminLogsPage() {
   const [selectedLog, setSelectedLog] = useState<LogEntry | null>(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
 
-  const fetchLogs = async (action: string, page: number, size: number = pageSize) => {
+  const fetchLogs = useCallback(async (action: string, page: number, size: number) => {
     try {
       const apiAction = action === 'all' ? '' : action;
       const params = new URLSearchParams();
@@ -504,12 +504,12 @@ export default function AdminLogsPage() {
       } else if (res.status === 401 || res.status === 403) {
         router.replace('/login');
       }
-    } catch (err) {
+    } catch {
       // error handled silently
     } finally {
       setLoading(false);
     }
-  };
+  }, [router]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -517,7 +517,7 @@ export default function AdminLogsPage() {
       void fetchLogs(actionFilter, 1, pageSize);
     }, 0);
     return () => clearTimeout(timer);
-  }, [actionFilter]);
+  }, [actionFilter, pageSize, fetchLogs]);
 
   const handlePageChange = (page: number) => {
     setLoading(true);
@@ -526,8 +526,6 @@ export default function AdminLogsPage() {
 
   const handlePageSizeChange = (size: number) => {
     setPageSize(size);
-    setLoading(true);
-    fetchLogs(actionFilter, 1, size);
   };
 
   if (loading && logs.length === 0) {

@@ -89,7 +89,6 @@ export function setupFetchInterceptor() {
           return originalFetch.call(this, input, init);
         }
 
-        const method = (init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
         const headers = new Headers(init?.headers || (input instanceof Request ? input.headers : {}));
 
         // 如果调用方已经显式提供了 X-Signature，不重复加签

@@ -7,12 +7,11 @@ import Avatar from '@/components/ui/Avatar';
 import Badge from '@/components/ui/Badge';
 import Card from '@/components/ui/Card';
 import EmptyState from '@/components/ui/EmptyState';
-import Spinner from '@/components/ui/Spinner';
 import { Icon } from '@iconify/react';
 import AdminDashboardSkeleton from '@/components/skeleton/AdminDashboardSkeleton';
 import { formatProviderName } from '@/lib/utils';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
-import { InfoModule, LinksModule, ActivityModule, AdminActivityModule } from '@/components/layout/modules';
+import { LinksModule, AdminActivityModule } from '@/components/layout/modules';
 
 interface StatsData {
   total_users: number;

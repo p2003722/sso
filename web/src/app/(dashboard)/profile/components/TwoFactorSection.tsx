@@ -4,7 +4,6 @@ import { useState, useEffect } from 'react';
 import Modal from '@/components/ui/Modal';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
-import Badge from '@/components/ui/Badge';
 import Select from '@/components/ui/Select';
 import Spinner from '@/components/ui/Spinner';
 import { Icon } from '@iconify/react';
@@ -208,54 +207,6 @@ export default function TwoFactorSection({
       setError(err instanceof Error ? err.message : '发送验证码失败，请重试');
     } finally {
       setSendingSetupVerifyCode(false);
-    }
-  };
-
-  const handleStart2FASetup = async () => {
-    setError('');
-    setTwoFactorSetupLoading(true);
-    try {
-      const res = await fetch('/api/auth/2fa/setup-init', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || '初始化两步验证失败');
-      }
-      setTwoFactorSecret(data.secret);
-      setTwoFactorKeyUri(data.key_uri);
-      setTwoFactorBackupCodes(data.backup_codes || []);
-      setTwoFactorSetupStep(1);
-      setTwoFactorVerifyCode('');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '初始化两步验证失败，请重试');
-    } finally {
-      setTwoFactorSetupLoading(false);
-    }
-  };
-
-  const handleDirectEnable2FA = async () => {
-    setError('');
-    setTwoFactorSetupLoading(true);
-    try {
-      const res = await fetch('/api/auth/2fa/enable', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || '开启两步验证失败');
-      }
-      showToast('两步验证已成功启用！', 'success');
-      onCloseSetupModal();
-      onSuccess();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '开启失败，请重试');
-    } finally {
-      setTwoFactorSetupLoading(false);
     }
   };
 

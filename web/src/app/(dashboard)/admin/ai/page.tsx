@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import Button from '@/components/ui/Button';
@@ -112,7 +112,7 @@ export default function AdminAIPage() {
   const [reportLoading, setReportLoading] = useState(false);
   const [windowHours, setWindowHours] = useState(24);
 
-  const fetchReport = async (hours: number) => {
+  const fetchReport = useCallback(async (hours: number) => {
     setReportLoading(true);
     try {
       const res = await fetch(`/api/admin/ai/report?window=${hours}`, { credentials: 'include' });
@@ -126,7 +126,7 @@ export default function AdminAIPage() {
     } finally {
       setReportLoading(false);
     }
-  };
+  }, [router]);
 
   // ---- AI 助手 ----
   const [messages, setMessages] = useState<ChatMsg[]>([]);
@@ -144,7 +144,7 @@ export default function AdminAIPage() {
   const [cfg, setCfg] = useState({ llm_enabled: false, llm_base_url: '', llm_model: '', llm_api_key: '' });
   const [savingCfg, setSavingCfg] = useState(false);
 
-  const fetchConfig = async () => {
+  const fetchConfig = useCallback(async () => {
     try {
       const res = await fetch('/api/admin/system-settings', { credentials: 'include' });
       if (res.ok) {
@@ -158,7 +158,7 @@ export default function AdminAIPage() {
         setLlmReady(data.llm_enabled === 'true' && !!(data.llm_model));
       }
     } catch { /* ignore */ }
-  };
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -166,7 +166,7 @@ export default function AdminAIPage() {
       void fetchConfig();
     }, 0);
     return () => clearTimeout(timer);
-  }, []);
+  }, [fetchReport, fetchConfig]);
 
   const saveConfig = async () => {
     setSavingCfg(true);
