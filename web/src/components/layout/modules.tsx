@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Icon } from '@iconify/react';
 import Card from '@/components/ui/Card';
 import Skeleton from '@/components/ui/Skeleton';
+import EmptyState from '@/components/ui/EmptyState';
 import { cn } from '@/lib/utils';
 import { formatAuditActionLabel } from '@/lib/audit-labels';
 
@@ -144,7 +145,7 @@ export function ActivityModule({ title = '最近活动' }: { title?: string }) {
           <Skeleton width="94%" height="14px" />
         </div>
       ) : logs.length === 0 ? (
-        <p className="py-2 text-[13px] text-[var(--ink-3)]">— 暂无活动记录</p>
+        <EmptyState size="xs" title="暂无活动记录" />
       ) : (
         <div className="divide-y divide-[var(--border-hairline)]">
           {logs.map((log) => (
@@ -217,7 +218,7 @@ export function AdminActivityModule() {
           <Skeleton width="94%" height="14px" />
         </div>
       ) : logs.length === 0 ? (
-        <p className="py-2 text-[13px] text-[var(--ink-3)]">— 暂无审计记录</p>
+        <EmptyState size="xs" title="暂无审计记录" />
       ) : (
         <div className="divide-y divide-[var(--border-hairline)]">
           {logs.map((log) => {

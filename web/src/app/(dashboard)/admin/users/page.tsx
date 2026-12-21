@@ -9,6 +9,7 @@ import Badge from '@/components/ui/Badge';
 import Card from '@/components/ui/Card';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Pagination from '@/components/ui/Pagination';
+import EmptyState from '@/components/ui/EmptyState';
 import Switch from '@/components/ui/Switch';
 import Spinner from '@/components/ui/Spinner';
 import TableSkeleton from '@/components/skeleton/TableSkeleton';
@@ -1408,8 +1409,8 @@ export default function AdminUsersPage() {
 
               {users.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-[13.5px] text-[var(--ink-3)]">
-                    — 未搜索到相关用户
+                  <td colSpan={7} className="px-4 py-2 text-center text-[var(--ink-3)]">
+                    <EmptyState size="md" title="未搜索到相关用户" />
                   </td>
                 </tr>
               )}
@@ -1593,7 +1594,7 @@ export default function AdminUsersPage() {
                   <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                     <div className="flex min-w-0 items-center gap-2.5">
                       <span className="font-medium text-[var(--ink-1)]">电子邮箱</span>
-                      <span className="truncate text-[var(--ink-3)]">{editForm.email || '— 未绑定'}</span>
+                      <span className="truncate text-[var(--ink-3)]">{editForm.email || '未绑定'}</span>
                     </div>
                     {editForm.email && !isTargetSuperAdmin && (
                       <Button
@@ -1611,7 +1612,7 @@ export default function AdminUsersPage() {
                   <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                     <div className="flex min-w-0 items-center gap-2.5">
                       <span className="font-medium text-[var(--ink-1)]">手机号码</span>
-                      <span className="tnum truncate text-[var(--ink-3)]">{editForm.phone || '— 未绑定'}</span>
+                      <span className="tnum truncate text-[var(--ink-3)]">{editForm.phone || '未绑定'}</span>
                     </div>
                     {editForm.phone && !isTargetSuperAdmin && (
                       <Button
@@ -1630,7 +1631,7 @@ export default function AdminUsersPage() {
                     <div className="flex min-w-0 items-center gap-2.5">
                       <span className="font-medium text-[var(--ink-1)]">身份验证器 App (TOTP)</span>
                       <span className="text-[var(--ink-3)]">
-                        {editModal.user?.has_totp_secret ? '已绑定' : '— 未绑定'}
+                        {editModal.user?.has_totp_secret ? '已绑定' : '未绑定'}
                       </span>
                     </div>
                     {editModal.user?.has_totp_secret && !isReadOnlySuperAdmin && (
@@ -1825,7 +1826,7 @@ export default function AdminUsersPage() {
                   <Skeleton height="40px" variant="rectangular" />
                 ) : passkeys.length === 0 ? (
                   <div className="rounded-[var(--rad-sm)] border border-[var(--border-hairline)] px-3.5 py-2.5 text-[13px] text-[var(--ink-3)]">
-                    — 未绑定任何通行密钥
+                    未绑定任何通行密钥
                   </div>
                 ) : (() => {
                   const pageSizeVal = 5;
@@ -1880,7 +1881,7 @@ export default function AdminUsersPage() {
                   </div>
                 ) : identities.length === 0 ? (
                   <div className="rounded-[var(--rad-sm)] border border-dashed border-[var(--border-hairline)] py-4 text-center text-[13px] text-[var(--ink-3)]">
-                    — 未绑定任何社交账号
+                    未绑定任何社交账号
                   </div>
                 ) : (() => {
                   const pageSizeVal = 5;
@@ -1985,7 +1986,9 @@ export default function AdminUsersPage() {
                           ))}
                           {filteredLogs.length === 0 && (
                             <tr>
-                              <td colSpan={4} className="py-6 text-center text-[var(--ink-3)]">— 暂无登录日志</td>
+                              <td colSpan={4} className="px-3 py-2 text-center text-[var(--ink-3)]">
+                                <EmptyState size="sm" title="暂无登录日志" />
+                              </td>
                             </tr>
                           )}
                         </tbody>
@@ -2061,7 +2064,9 @@ export default function AdminUsersPage() {
                           ))}
                           {filteredLogs.length === 0 && (
                             <tr>
-                              <td colSpan={4} className="py-6 text-center text-[var(--ink-3)]">— 暂无操作日志</td>
+                              <td colSpan={4} className="px-3 py-2 text-center text-[var(--ink-3)]">
+                                <EmptyState size="sm" title="暂无操作日志" />
+                              </td>
                             </tr>
                           )}
                         </tbody>
@@ -2323,7 +2328,9 @@ export default function AdminUsersPage() {
                           {renderSessionRows(paginatedPortal, false)}
                           {portalSessions.length === 0 && (
                             <tr>
-                              <td colSpan={4} className="py-5 text-center text-[var(--ink-3)]">— 暂无网页门户会话</td>
+                              <td colSpan={4} className="px-3 py-2 text-center text-[var(--ink-3)]">
+                                <EmptyState size="sm" title="暂无网页门户会话" />
+                              </td>
                             </tr>
                           )}
                         </tbody>
@@ -2351,8 +2358,8 @@ export default function AdminUsersPage() {
                       </div>
 
                       {appGroups.length === 0 ? (
-                        <div className="rounded-[var(--rad-sm)] border border-[var(--border-hairline)] py-5 text-center text-[12px] text-[var(--ink-3)]">
-                          — 暂无应用独立会话
+                        <div className="rounded-[var(--rad-sm)] border border-[var(--border-hairline)] px-3 py-2">
+                          <EmptyState size="sm" title="暂无应用独立会话" />
                         </div>
                       ) : (
                         <div className="flex flex-col gap-3">
@@ -2519,7 +2526,7 @@ export default function AdminUsersPage() {
 
               <div className="font-medium text-[var(--ink-3)]">设备指纹：</div>
               <div className="break-all font-mono text-[var(--ink-1)]">
-                {selectedSession.device_id || '— 无设备指纹'}
+                {selectedSession.device_id || '无设备指纹'}
               </div>
 
               <div className="font-medium text-[var(--ink-3)]">登录初始 IP：</div>

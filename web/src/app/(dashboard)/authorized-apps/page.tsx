@@ -10,6 +10,7 @@ import Toast from '@/components/ui/Toast';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Spinner from '@/components/ui/Spinner';
 import Pagination from '@/components/ui/Pagination';
+import EmptyState from '@/components/ui/EmptyState';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import { InfoModule, LinksModule, ActivityModule } from '@/components/layout/modules';
 import { paginate, pageAfterDelete } from '@/lib/pagination';
@@ -145,14 +146,12 @@ export default function AuthorizedAppsPage() {
       </PageHeadPortal>
 
       {apps.length === 0 ? (
-        <Card padding="lg" className="py-12 text-center">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[var(--bg-sunken)] text-[var(--ink-3)]">
-            <Icon icon="lucide:layout-grid" width={26} height={26} />
-          </div>
-          <h2 className="text-[16px] font-semibold text-[var(--ink-1)]">— 暂无授权应用</h2>
-          <p className="mx-auto mt-1.5 max-w-[360px] text-[13.5px] leading-relaxed text-[var(--ink-3)]">
-            目前没有任何应用使用您的账号进行单点登录授权。访问支持 SSO 的系统并同意授权后将显示在此处。
-          </p>
+        <Card padding="lg">
+          <EmptyState
+            size="lg"
+            title="暂无授权应用"
+            description="目前没有任何应用使用您的账号进行单点登录授权。访问支持 SSO 的系统并同意授权后将显示在此处。"
+          />
         </Card>
       ) : (
         <>

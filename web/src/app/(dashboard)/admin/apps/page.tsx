@@ -11,6 +11,7 @@ import Badge from '@/components/ui/Badge';
 import Modal from '@/components/ui/Modal';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Pagination from '@/components/ui/Pagination';
+import EmptyState from '@/components/ui/EmptyState';
 import Switch from '@/components/ui/Switch';
 import Input from '@/components/ui/Input';
 import Spinner from '@/components/ui/Spinner';
@@ -1371,26 +1372,25 @@ export default function AdminAppsPage() {
         ))}
 
         {apps.length === 0 && (
-          <Card padding="lg" className="py-12 text-center">
-            <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-[var(--rad-md)] bg-[var(--bg-sunken)] text-[var(--ink-3)]">
-              <Icon icon="lucide:boxes" width={26} height={26} />
-            </div>
-            <div className="text-[17px] font-semibold text-[var(--ink-1)]">— 还没有接入应用</div>
-            <p className="mx-auto mt-1.5 max-w-[380px] text-[13.5px] text-[var(--ink-3)]">
-              注册 OAuth 2.0 / OIDC 客户端后，您的应用即可接入单点登录、令牌签发与单点登出。
-            </p>
-            <Button
-              type="button"
-              variant="primary"
-              size="sm"
-              className="mt-4"
-              onClick={() => {
-                setCreatedSecret(null);
-                setShowModal(true);
-              }}
-            >
-              注册第一个应用
-            </Button>
+          <Card padding="lg">
+            <EmptyState
+              size="lg"
+              title="还没有接入应用"
+              description="注册 OAuth 2.0 / OIDC 客户端后，您的应用即可接入单点登录、令牌签发与单点登出。"
+              action={
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    setCreatedSecret(null);
+                    setShowModal(true);
+                  }}
+                >
+                  注册第一个应用
+                </Button>
+              }
+            />
           </Card>
         )}
       </div>
@@ -1531,8 +1531,8 @@ export default function AdminAppsPage() {
                       ))}
                       {authorizedUsers.length === 0 && (
                         <tr>
-                          <td colSpan={3} className="py-6 text-center text-[var(--ink-3)]">
-                            — 没有已授权的用户
+                          <td colSpan={3} className="px-3 py-2 text-center text-[var(--ink-3)]">
+                            <EmptyState size="sm" title="没有已授权的用户" />
                           </td>
                         </tr>
                       )}
@@ -1595,8 +1595,8 @@ export default function AdminAppsPage() {
                       ))}
                       {appLogs.length === 0 && (
                         <tr>
-                          <td colSpan={4} className="py-6 text-center text-[var(--ink-3)]">
-                            — 暂无审计日志记录
+                          <td colSpan={4} className="px-3 py-2 text-center text-[var(--ink-3)]">
+                            <EmptyState size="sm" title="暂无审计日志记录" />
                           </td>
                         </tr>
                       )}
@@ -1722,8 +1722,8 @@ export default function AdminAppsPage() {
                     ))}
                     {userFilteredLogs.length === 0 && (
                       <tr>
-                        <td colSpan={4} className="py-4 text-center text-[var(--ink-3)]">
-                          — 暂无相关日志轨迹
+                        <td colSpan={4} className="px-3 py-2 text-center text-[var(--ink-3)]">
+                          <EmptyState size="sm" title="暂无相关日志轨迹" />
                         </td>
                       </tr>
                     )}

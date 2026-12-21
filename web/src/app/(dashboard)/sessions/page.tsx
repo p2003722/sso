@@ -12,6 +12,7 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Modal from '@/components/ui/Modal';
 import Input from '@/components/ui/Input';
 import Pagination from '@/components/ui/Pagination';
+import EmptyState from '@/components/ui/EmptyState';
 import {
   parseUA,
   formatTime,
@@ -683,8 +684,8 @@ export default function SessionsPage() {
         </div>
 
         {portalSessions.length === 0 ? (
-          <Card padding="lg" className="py-10 text-center text-[13.5px] text-[var(--ink-3)]">
-            — 当前没有活跃的网页门户会话
+          <Card padding="md">
+            <EmptyState size="md" title="当前没有活跃的网页门户会话" />
           </Card>
         ) : (
           <div className="flex flex-col gap-3">
@@ -720,8 +721,8 @@ export default function SessionsPage() {
         </div>
 
         {appGroups.length === 0 ? (
-          <Card padding="lg" className="py-10 text-center text-[13.5px] text-[var(--ink-3)]">
-            — 暂无活跃的应用独立设备会话
+          <Card padding="md">
+            <EmptyState size="md" title="暂无活跃的应用独立设备会话" />
           </Card>
         ) : (
           <div className="flex flex-col gap-4">

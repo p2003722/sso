@@ -11,6 +11,7 @@ import Badge, { type BadgeVariant } from '@/components/ui/Badge';
 import Toast from '@/components/ui/Toast';
 import Spinner from '@/components/ui/Spinner';
 import Pagination from '@/components/ui/Pagination';
+import EmptyState from '@/components/ui/EmptyState';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import { InfoModule, LinksModule, ActivityModule } from '@/components/layout/modules';
 import { paginate } from '@/lib/pagination';
@@ -165,14 +166,12 @@ export default function AgentDelegationsPage() {
           <p className="mt-3 text-[13.5px] text-[var(--ink-3)]">正在加载委托记录…</p>
         </Card>
       ) : items.length === 0 ? (
-        <Card padding="lg" className="py-12 text-center">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[var(--bg-sunken)] text-[var(--ink-3)]">
-            <Icon icon="lucide:bot" width={26} height={26} />
-          </div>
-          <h2 className="text-[16px] font-semibold text-[var(--ink-1)]">— 暂无委托记录</h2>
-          <p className="mx-auto mt-1.5 max-w-[380px] text-[13.5px] leading-relaxed text-[var(--ink-3)]">
-            当有 AI Agent 请求代表您执行敏感操作时，会先通过短信或邮件向您索取确认码，收到后在此输入即可完成批准。
-          </p>
+        <Card padding="lg">
+          <EmptyState
+            size="lg"
+            title="暂无委托记录"
+            description="当有 AI Agent 请求代表您执行敏感操作时，会先通过短信或邮件向您索取确认码，收到后在此输入即可完成批准。"
+          />
         </Card>
       ) : (
         <>
@@ -195,7 +194,7 @@ export default function AgentDelegationsPage() {
                       </div>
 
                       <p className="mt-1.5 text-[13.5px] text-[var(--ink-2)]">
-                        请求操作：<span className="font-medium text-[var(--ink-1)]">{d.action || '— 未说明操作内容'}</span>
+                        请求操作：<span className="font-medium text-[var(--ink-1)]">{d.action || '未说明操作内容'}</span>
                       </p>
 
                       {d.scopes && d.scopes.length > 0 && (

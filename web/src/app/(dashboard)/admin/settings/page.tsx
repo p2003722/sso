@@ -15,6 +15,7 @@ import Spinner from '@/components/ui/Spinner';
 import Select from '@/components/ui/Select';
 import Switch from '@/components/ui/Switch';
 import SegmentedControl from '@/components/ui/SegmentedControl';
+import EmptyState from '@/components/ui/EmptyState';
 import { Icon } from '@iconify/react';
 import { GoogleMark, MicrosoftMark, XMark } from '@/components/icons/BrandMarks';
 
@@ -1089,7 +1090,7 @@ export default function AdminSettingsPage() {
                   </div>
                 </div>
               ) : (
-                <div className="text-[13px] text-[var(--ink-3)]">— 无法获取数据库状态</div>
+                <div className="text-[13px] text-[var(--ink-3)]">无法获取数据库状态</div>
               )}
             </div>
 
@@ -1218,27 +1219,25 @@ export default function AdminSettingsPage() {
                 <Spinner size="md" />
               </div>
             ) : verifications.length === 0 ? (
-              <div className="rounded-[var(--rad-sm)] border border-dashed border-[var(--border-hairline)] bg-[var(--bg-sunken)] px-4 py-10 text-center">
-                <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-3)]">
-                  <Icon icon="lucide:file-text" width={22} height={22} />
-                </div>
-                <div className="text-[14px] font-medium text-[var(--ink-1)]">
-                  — 暂未配置任何域名核验文件
-                </div>
-                <p className="mt-1 mb-4 text-[12.5px] text-[var(--ink-3)]">
-                  如果微信或第三方平台提示需要放置校验 txt 文件，请点击下方按钮快速配置。
-                </p>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    setVerifyForm({ filename: '', content: '' });
-                    setShowVerifyModal(true);
-                  }}
-                >
-                  添加第一个核验文件
-                </Button>
+              <div className="rounded-[var(--rad-sm)] border border-dashed border-[var(--border-hairline)] bg-[var(--bg-sunken)] px-4">
+                <EmptyState
+                  size="md"
+                  title="暂未配置任何域名核验文件"
+                  description="如果微信或第三方平台提示需要放置校验 txt 文件，请点击下方按钮快速配置。"
+                  action={
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setVerifyForm({ filename: '', content: '' });
+                        setShowVerifyModal(true);
+                      }}
+                    >
+                      添加第一个核验文件
+                    </Button>
+                  }
+                />
               </div>
             ) : (
               <div className="divide-y divide-[var(--border-hairline)] overflow-hidden rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">

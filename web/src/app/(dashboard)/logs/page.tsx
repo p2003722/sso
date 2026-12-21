@@ -9,6 +9,7 @@ import Button from '@/components/ui/Button';
 import Badge, { type BadgeVariant } from '@/components/ui/Badge';
 import TableSkeleton from '@/components/skeleton/TableSkeleton';
 import Pagination from '@/components/ui/Pagination';
+import EmptyState from '@/components/ui/EmptyState';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import { InfoModule, LinksModule } from '@/components/layout/modules';
 import AuditLogDetailModal from '@/components/audit/AuditLogDetailModal';
@@ -304,7 +305,7 @@ export default function LogsPage() {
         </div>
 
         {logs.length === 0 ? (
-          <div className="py-12 text-center text-[13.5px] text-[var(--ink-3)]">— 暂无活动日志记录</div>
+          <EmptyState size="md" title="暂无活动日志记录" />
         ) : (
           <div className="overflow-x-auto">
             <table className="tnum w-full min-w-[600px] border-collapse text-left text-[13px]">

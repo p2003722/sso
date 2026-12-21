@@ -1409,7 +1409,7 @@ export default function ProfilePage() {
                           </span>
                         </div>
                       ) : (
-                        <span className="text-[12px] text-[var(--ink-3)]">— 暂未绑定账号</span>
+                        <span className="text-[12px] text-[var(--ink-3)]">暂未绑定账号</span>
                       )}
                     </div>
 

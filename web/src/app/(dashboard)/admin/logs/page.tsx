@@ -11,6 +11,7 @@ import Pagination from '@/components/ui/Pagination';
 import TableSkeleton from '@/components/skeleton/TableSkeleton';
 import Select from '@/components/ui/Select';
 import Card from '@/components/ui/Card';
+import EmptyState from '@/components/ui/EmptyState';
 import AuditLogDetailModal from '@/components/audit/AuditLogDetailModal';
 import { Icon } from '@iconify/react';
 import { formatProviderName } from '@/lib/utils';
@@ -622,9 +623,7 @@ export default function AdminLogsPage() {
       {/* Logs Table */}
       <Card padding="none" className="overflow-hidden">
         {logs.length === 0 ? (
-          <div className="py-12 text-center text-[13.5px] text-[var(--ink-3)]">
-            — 没有匹配的日志记录
-          </div>
+          <EmptyState size="md" title="没有匹配的日志记录" />
         ) : (
           <>
             <div className="overflow-x-auto">

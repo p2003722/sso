@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import EmptyState from '@/components/ui/EmptyState';
 
 interface Column<T> {
   key: string;
@@ -25,7 +26,7 @@ export default function Table<T extends Record<string, unknown>>({
   columns,
   data,
   rowKey = 'id',
-  emptyText = '— 暂无记录，等待数据产生后展示',
+  emptyText = '暂无记录，等待数据产生后展示',
   className,
 }: TableProps<T>) {
   return (
@@ -54,9 +55,9 @@ export default function Table<T extends Record<string, unknown>>({
             <tr>
               <td
                 colSpan={columns.length}
-                className="px-4 py-12 text-center text-[13px] text-[var(--ink-3)]"
+                className="px-4 py-4 text-center text-[13px] text-[var(--ink-3)]"
               >
-                {emptyText}
+                <EmptyState size="sm" title={emptyText} />
               </td>
             </tr>
           ) : (

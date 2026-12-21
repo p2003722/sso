@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import Avatar from '@/components/ui/Avatar';
 import Badge from '@/components/ui/Badge';
 import Card from '@/components/ui/Card';
+import EmptyState from '@/components/ui/EmptyState';
 import Spinner from '@/components/ui/Spinner';
 import { Icon } from '@iconify/react';
 import AdminDashboardSkeleton from '@/components/skeleton/AdminDashboardSkeleton';
@@ -622,9 +623,7 @@ export default function AdminDashboardPage() {
             ))}
           </div>
         ) : (
-          <div className="py-10 text-center text-[13px] text-[var(--ink-3)]">
-            — 暂无安全日志记录
-          </div>
+          <EmptyState size="sm" title="暂无安全日志记录" />
         )}
       </Card>
     </div>
