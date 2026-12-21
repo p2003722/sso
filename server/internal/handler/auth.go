@@ -82,9 +82,11 @@ func (h *AuthHandler) getOrSetDeviceID(w http.ResponseWriter, r *http.Request) s
 // Register handles POST /api/auth/register.
 func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
-		Username string `json:"username"`
+		Email       string `json:"email"`
+		Password    string `json:"password"`
+		Username    string `json:"username"`
+		DisplayName string `json:"display_name"`
+		AvatarData  string `json:"avatar_data"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
@@ -108,7 +110,15 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := h.authService.Register(req.Email, req.Password, req.Username)
+	// 预校验可选的自定义头像
+	if strings.TrimSpace(req.AvatarData) != "" {
+		if _, _, err := service.DecodeAvatarDataURL(req.AvatarData); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeError(err)})
+			return
+		}
+	}
+
+	user, err := h.authService.RegisterWithProfile(req.Email, req.Password, req.Username, req.DisplayName, req.AvatarData)
 	if err != nil {
 		if errors.Is(err, service.ErrInvalidUsernameFormat) || errors.Is(err, service.ErrReservedUsername) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -131,9 +141,9 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 
-	// Automatically log the user in
+	// Automatically log the user in（使用用户名登录，兼容未填写选填邮箱的注册）
 	deviceID := h.getOrSetDeviceID(w, r)
-	loggedInUser, session, err := h.authService.Login(req.Email, req.Password, ExtractIP(r), r.UserAgent(), deviceID)
+	loggedInUser, session, err := h.authService.Login(req.Username, req.Password, ExtractIP(r), r.UserAgent(), deviceID)
 	if err != nil {
 		// Log the error but return StatusCreated since user was registered
 		resp := map[string]interface{}{

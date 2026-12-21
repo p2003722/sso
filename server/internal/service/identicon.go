@@ -84,7 +84,7 @@ var palettes = []Palette{
 
 // GenerateIdenticon 基于超采样算法生成高精度、完全铺满、平滑抗锯齿的包豪斯几何拼接头像 (PNG 格式)
 func GenerateIdenticon(userID string, seed string) (string, error) {
-	uploadDir := "./data/uploads"
+	uploadDir := avatarUploadDir
 	if err := os.MkdirAll(uploadDir, 0755); err != nil {
 		return "", fmt.Errorf("create upload dir: %w", err)
 	}

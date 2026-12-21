@@ -12,9 +12,18 @@ interface AvatarCropperProps {
   onClose: () => void;
   imageSrc: string;
   onCrop: (croppedBlob: Blob) => void;
+  outputType?: 'image/png' | 'image/jpeg' | 'image/webp';
+  quality?: number;
 }
 
-export default function AvatarCropper({ open, onClose, imageSrc, onCrop }: AvatarCropperProps) {
+export default function AvatarCropper({
+  open,
+  onClose,
+  imageSrc,
+  onCrop,
+  outputType = 'image/png',
+  quality = 0.92,
+}: AvatarCropperProps) {
   const [crop, setCrop] = useState<Crop>({
     unit: '%',
     x: 10,
@@ -77,10 +86,14 @@ export default function AvatarCropper({ open, onClose, imageSrc, onCrop }: Avata
         OUTPUT_SIZE,
       );
 
-      canvas.toBlob((blob) => {
-        setLoading(false);
-        if (blob) onCrop(blob);
-      }, 'image/png');
+      canvas.toBlob(
+        (blob) => {
+          setLoading(false);
+          if (blob) onCrop(blob);
+        },
+        outputType,
+        quality,
+      );
     } catch (err) {
       devError('Failed to crop image:', err);
       setLoading(false);

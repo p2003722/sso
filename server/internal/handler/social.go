@@ -562,38 +562,38 @@ func (h *SocialHandler) Callback(w http.ResponseWriter, r *http.Request) {
 			log.Printf("[SOCIAL] Database query failed for %s: %v", providerName, err)
 			h.redirectToFrontend(w, r, "", "系统错误")
 			return
-		}
-
-		// Identity exists: perform normal social login
-		deviceID := h.getOrSetDeviceID(w, r)
-		user, session, err = h.authService.SocialLogin(providerName, userInfo, ExtractIP(r), r.UserAgent(), deviceID)
-		if err != nil {
-			var tfErr *service.TwoFactorError
-			if errors.As(err, &tfErr) {
-				h.authService.LogAudit(tfErr.UserID, "social_login", ExtractIP(r), r.UserAgent(), map[string]interface{}{
-					"provider":     providerName,
-					"requires_2fa": true,
-					"device_id":    deviceID,
-				})
-				statusVal := "2fa"
-				if tfErr.Type == "setup" {
-					statusVal = "2fa_setup"
+		} else {
+			// Identity exists: perform normal social login（避免免密建号分支后重复调用 SocialLogin）
+			deviceID := h.getOrSetDeviceID(w, r)
+			user, session, err = h.authService.SocialLogin(providerName, userInfo, ExtractIP(r), r.UserAgent(), deviceID)
+			if err != nil {
+				var tfErr *service.TwoFactorError
+				if errors.As(err, &tfErr) {
+					h.authService.LogAudit(tfErr.UserID, "social_login", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+						"provider":     providerName,
+						"requires_2fa": true,
+						"device_id":    deviceID,
+					})
+					statusVal := "2fa"
+					if tfErr.Type == "setup" {
+						statusVal = "2fa_setup"
+					}
+					successQuery := fmt.Sprintf("%s&temp_token=%s&user_id=%s", statusVal, tfErr.TempToken, tfErr.UserID)
+					h.redirectToFrontend(w, r, successQuery, "")
+					return
 				}
-				successQuery := fmt.Sprintf("%s&temp_token=%s&user_id=%s", statusVal, tfErr.TempToken, tfErr.UserID)
-				h.redirectToFrontend(w, r, successQuery, "")
+
+				var delErr *service.AccountPendingDeletionError
+				if errors.As(err, &delErr) {
+					statusVal := fmt.Sprintf("account_pending_deletion&user_id=%s&username=%s&temp_token=%s", delErr.UserID, url.QueryEscape(delErr.Username), delErr.TempToken)
+					h.redirectToFrontend(w, r, statusVal, "")
+					return
+				}
+
+				log.Printf("[SOCIAL] Social login failed for %s: %v", providerName, err)
+				h.redirectToFrontend(w, r, "", "第三方登录失败")
 				return
 			}
-			
-			var delErr *service.AccountPendingDeletionError
-			if errors.As(err, &delErr) {
-				statusVal := fmt.Sprintf("account_pending_deletion&user_id=%s&username=%s&temp_token=%s", delErr.UserID, url.QueryEscape(delErr.Username), delErr.TempToken)
-				h.redirectToFrontend(w, r, statusVal, "")
-				return
-			}
-			
-			log.Printf("[SOCIAL] Social login failed for %s: %v", providerName, err)
-			h.redirectToFrontend(w, r, "", "第三方登录失败")
-			return
 		}
 	}
 
@@ -956,6 +956,8 @@ func (h *SocialHandler) BindNew(w http.ResponseWriter, r *http.Request) {
 		Password    string `json:"password"`
 		Email       string `json:"email"`
 		ClientID    string `json:"client_id"`
+		AvatarMode  string `json:"avatar_mode"`
+		AvatarData  string `json:"avatar_data"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
@@ -975,12 +977,14 @@ func (h *SocialHandler) BindNew(w http.ResponseWriter, r *http.Request) {
 	}
 
 	deviceID := h.getOrSetDeviceID(w, r)
-	user, session, err := h.authService.BindSocialToNewUser(
+	user, session, err := h.authService.BindSocialToNewUserWithAvatar(
 		req.TempToken,
 		req.Username,
 		req.DisplayName,
 		req.Password,
 		req.Email,
+		req.AvatarMode,
+		req.AvatarData,
 		ExtractIP(r),
 		r.UserAgent(),
 		deviceID,

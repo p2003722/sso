@@ -9,6 +9,7 @@ import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
 import Spinner from '@/components/ui/Spinner';
 import SegmentedControl from '@/components/ui/SegmentedControl';
+import RegisterAvatarPicker, { type RegisterAvatarMode } from '@/components/auth/RegisterAvatarPicker';
 import {
   validateRedirect,
   navigateAfterAuth,
@@ -107,6 +108,8 @@ function SocialBindContent() {
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
   const [regEmail, setRegEmail] = useState('');
+  const [avatarMode, setAvatarMode] = useState<RegisterAvatarMode>('default');
+  const [customAvatarDataUrl, setCustomAvatarDataUrl] = useState('');
   const [checkingUsername, setCheckingUsername] = useState(false);
   const [usernameAvailable, setUsernameAvailable] = useState<boolean | null>(null);
 
@@ -129,8 +132,9 @@ function SocialBindContent() {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || '无法获取第三方账号信息');
         setTempInfo(data);
-        if (data.email) setRegEmail(data.email);
-        if (data.name) setDisplayName(data.name);
+        if (data.email) setRegEmail((prev) => prev || data.email);
+        if (data.name) setDisplayName((prev) => prev || data.name);
+        if (data.avatar) setAvatarMode('social');
       } catch (err) {
         setError(err instanceof Error ? err.message : '获取会话失效，请重新登录');
       } finally {
@@ -379,6 +383,8 @@ function SocialBindContent() {
           password: regPassword,
           email: regEmail,
           client_id: searchParams.get('client_id') || '',
+          avatar_mode: avatarMode,
+          ...(avatarMode === 'custom' && customAvatarDataUrl ? { avatar_data: customAvatarDataUrl } : {}),
         }),
       });
 
@@ -506,6 +512,12 @@ function SocialBindContent() {
           </TabsPrimitive.List>
 
           <TabsPrimitive.Content value="bind" className="flex flex-col gap-4 outline-none">
+            {tempInfo?.avatar && (
+              <div className="flex items-center gap-2 rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[12px] text-[var(--ink-2)]">
+                <Icon icon="lucide:info" width={14} height={14} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                <span>若已有账号当前使用的是默认头像，绑定后将自动同步为该{getProviderName(providerParam)}头像。</span>
+              </div>
+            )}
             <SegmentedControl
               options={[
                 { key: 'password' as const, label: '密码验证' },
@@ -673,6 +685,19 @@ function SocialBindContent() {
 
           <TabsPrimitive.Content value="register" className="outline-none">
             <form onSubmit={handleBindNew} className="flex flex-col gap-4">
+              <RegisterAvatarPicker
+                socialAvatarUrl={tempInfo?.avatar}
+                socialProviderName={getProviderName(providerParam)}
+                previewName={displayName || username}
+                mode={avatarMode}
+                customDataUrl={customAvatarDataUrl}
+                onChange={({ mode, customDataUrl }) => {
+                  setAvatarMode(mode);
+                  setCustomAvatarDataUrl(customDataUrl);
+                }}
+                disabled={loading}
+              />
+
               <div>
                 <Input
                   label="用户名"

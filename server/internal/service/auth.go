@@ -210,8 +210,22 @@ func (s *AuthService) LogAudit(userID, action, ip, userAgent string, metadata ma
 
 // Register creates a new user with password and username (email is optional).
 func (s *AuthService) Register(email, password, username string) (*database.User, error) {
+	return s.RegisterWithProfile(email, password, username, "", "")
+}
+
+// RegisterWithProfile 创建新用户，支持可选昵称与 Base64 头像（预校验通过后按 UUID 规范落盘本地）。
+func (s *AuthService) RegisterWithProfile(email, password, username, displayName, avatarData string) (*database.User, error) {
 	if err := ValidateUsername(username); err != nil {
 		return nil, err
+	}
+
+	var customAvatarBytes []byte
+	if strings.TrimSpace(avatarData) != "" {
+		decoded, _, err := DecodeAvatarDataURL(avatarData)
+		if err != nil {
+			return nil, err
+		}
+		customAvatarBytes = decoded
 	}
 
 	// Check if username already exists (case-insensitive)
@@ -241,20 +255,33 @@ func (s *AuthService) Register(email, password, username string) (*database.User
 		return nil, fmt.Errorf("hash password: %w", err)
 	}
 
+	resolvedDisplayName := strings.TrimSpace(displayName)
+	if resolvedDisplayName == "" {
+		resolvedDisplayName = username
+	}
+
 	user := &database.User{
 		ID:           uuid.New().String(),
 		Email:        email,
 		Username:     username,
 		PasswordHash: string(hash),
-		DisplayName:  username,
+		DisplayName:  resolvedDisplayName,
 		Role:         "user",
 		IsActive:     true,
 	}
 
-	// Generate default Identicon avatar
-	avatarURL, err := GenerateIdenticon(user.ID, username)
-	if err == nil {
+	if len(customAvatarBytes) > 0 {
+		avatarURL, err := SaveAvatarBytes(customAvatarBytes)
+		if err != nil {
+			return nil, err
+		}
 		user.AvatarURL = avatarURL
+	} else {
+		// Generate default Identicon avatar
+		avatarURL, err := GenerateIdenticon(user.ID, username)
+		if err == nil {
+			user.AvatarURL = avatarURL
+		}
 	}
 
 	if err := s.db.Create(user).Error; err != nil {
@@ -493,29 +520,47 @@ func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserIn
 			return &user, nil, &AccountPendingDeletionError{UserID: user.ID, Username: user.Username, TempToken: tempToken}
 		}
 
-		// Update identity info
+		// 解析并本地化第三方头像：若身份记录与用户均已持有有效本地自定义头像，则直接复用避免重复下载。
+		localAvatar := ""
+		if existingLocal, ok := ExtractLocalUploadPath(identity.ProviderAvatar); ok && !IsDefaultAvatarURL(existingLocal) && !IsDefaultAvatarURL(user.AvatarURL) && !IsExternalHTTPURL(user.AvatarURL) {
+			localAvatar = existingLocal
+		} else {
+			localAvatar = LocalizeSocialAvatar(userInfo.AvatarURL)
+			if localAvatar == "" {
+				if existingLocal, ok := ExtractLocalUploadPath(identity.ProviderAvatar); ok && !IsDefaultAvatarURL(existingLocal) {
+					localAvatar = existingLocal
+				}
+			}
+		}
+
+		// Update identity info（绝不存储第三方外链 URL）
 		rawJSON, _ := json.Marshal(userInfo.RawData)
 		s.db.Model(&identity).Updates(map[string]interface{}{
 			"provider_email":  userInfo.Email,
 			"provider_name":   userInfo.Name,
-			"provider_avatar": userInfo.AvatarURL,
+			"provider_avatar": localAvatar,
 			"provider_data":   string(rawJSON),
 		})
 
-		// 同步更新微信用户的昵称和头像（特别是临时模式无感登录的用户或当前使用默认头像/昵称的用户）
-		if strings.HasPrefix(providerName, "wechat") {
-			userUpdates := make(map[string]interface{})
-			if userInfo.AvatarURL != "" && (user.AvatarURL == "" || strings.HasPrefix(user.AvatarURL, "data:image/svg+xml")) {
-				userUpdates["avatar_url"] = userInfo.AvatarURL
-				user.AvatarURL = userInfo.AvatarURL
+		// 同步用户头像与默认微信昵称：
+		// - 当用户当前是默认头像或历史外链头像时，自动替换为本地化后的第三方头像；
+		// - 若无可用第三方头像且当前仍是外链，降级生成本地默认几何头像以消除失效裂图。
+		userUpdates := make(map[string]interface{})
+		if localAvatar != "" && (IsDefaultAvatarURL(user.AvatarURL) || IsExternalHTTPURL(user.AvatarURL)) {
+			userUpdates["avatar_url"] = localAvatar
+			user.AvatarURL = localAvatar
+		} else if IsExternalHTTPURL(user.AvatarURL) {
+			if fallbackURL, genErr := GenerateIdenticon(user.ID, user.Username); genErr == nil {
+				userUpdates["avatar_url"] = fallbackURL
+				user.AvatarURL = fallbackURL
 			}
-			if userInfo.Name != "" && (user.DisplayName == "" || user.DisplayName == "微信用户" || user.DisplayName == user.Username || strings.HasPrefix(user.DisplayName, "wechat_")) {
-				userUpdates["display_name"] = userInfo.Name
-				user.DisplayName = userInfo.Name
-			}
-			if len(userUpdates) > 0 {
-				s.db.Model(&user).Updates(userUpdates)
-			}
+		}
+		if strings.HasPrefix(providerName, "wechat") && userInfo.Name != "" && (user.DisplayName == "" || user.DisplayName == "微信用户" || user.DisplayName == user.Username || strings.HasPrefix(user.DisplayName, "wechat_")) {
+			userUpdates["display_name"] = userInfo.Name
+			user.DisplayName = userInfo.Name
+		}
+		if len(userUpdates) > 0 {
+			s.db.Model(&user).Updates(userUpdates)
 		}
 
 		// Check 2FA requirement
@@ -537,6 +582,9 @@ func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserIn
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil, fmt.Errorf("find identity: %w", err)
 	}
+
+	// 统一将第三方头像下载到本地并按 UUID 规范命名（绝不存储外链 URL）
+	localAvatar := LocalizeSocialAvatar(userInfo.AvatarURL)
 
 	// Identity doesn't exist - try to link by email
 	var user database.User
@@ -577,7 +625,7 @@ func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserIn
 			Email:       userInfo.Email,
 			Username:    username,
 			DisplayName: displayName,
-			AvatarURL:   userInfo.AvatarURL,
+			AvatarURL:   localAvatar,
 			Role:        "user",
 			IsActive:    true,
 		}
@@ -597,6 +645,11 @@ func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserIn
 		if err := s.db.Create(&user).Error; err != nil {
 			return nil, nil, fmt.Errorf("create user: %w", err)
 		}
+	} else if localAvatar != "" && IsDefaultAvatarURL(user.AvatarURL) {
+		// 邮箱自动关联到已有账号且当前为默认头像时，同步使用本地化后的第三方头像
+		if err := s.db.Model(&user).Update("avatar_url", localAvatar).Error; err == nil {
+			user.AvatarURL = localAvatar
+		}
 	}
 
 	if !user.IsActive {
@@ -610,7 +663,7 @@ func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserIn
 		return &user, nil, ErrAccountPendingDeletion
 	}
 
-	// Create the identity link
+	// Create the identity link（仅保存本地路径）
 	rawJSON, _ := json.Marshal(userInfo.RawData)
 	identity = database.UserIdentity{
 		ID:             uuid.New().String(),
@@ -619,7 +672,7 @@ func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserIn
 		ProviderUserID: userInfo.ProviderUserID,
 		ProviderEmail:  userInfo.Email,
 		ProviderName:   userInfo.Name,
-		ProviderAvatar: userInfo.AvatarURL,
+		ProviderAvatar: localAvatar,
 		ProviderData:   string(rawJSON),
 	}
 	if err := s.db.Create(&identity).Error; err != nil {
@@ -644,7 +697,12 @@ func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserIn
 }
 
 // LinkSocialIdentity links a social provider identity to an existing user.
+// 当目标用户当前为默认头像且第三方返回了有效头像时，自动将其本地化并同步为用户头像。
 func (s *AuthService) LinkSocialIdentity(userID string, providerName string, userInfo *provider.UserInfo, ip, userAgent, deviceID string) (*database.User, *database.Session, error) {
+	return s.linkSocialIdentity(userID, providerName, userInfo, ip, userAgent, deviceID, true)
+}
+
+func (s *AuthService) linkSocialIdentity(userID string, providerName string, userInfo *provider.UserInfo, ip, userAgent, deviceID string, syncDefaultAvatar bool) (*database.User, *database.Session, error) {
 	var identity database.UserIdentity
 
 	// Check if identity already exists
@@ -656,10 +714,18 @@ func (s *AuthService) LinkSocialIdentity(userID string, providerName string, use
 	}
 	err := query.First(&identity).Error
 
+	// 本地化第三方头像（若已是本地自定义头像则幂等直接复用，绝不存外链 URL）
+	localAvatar := LocalizeSocialAvatar(userInfo.AvatarURL)
+
 	if err == nil {
 		// Identity exists
 		if identity.UserID != userID {
 			return nil, nil, errors.New("该第三方账号已被绑定到其他用户")
+		}
+		if localAvatar == "" {
+			if existingLocal, ok := ExtractLocalUploadPath(identity.ProviderAvatar); ok && !IsDefaultAvatarURL(existingLocal) {
+				localAvatar = existingLocal
+			}
 		}
 
 		// Update identity info
@@ -667,13 +733,18 @@ func (s *AuthService) LinkSocialIdentity(userID string, providerName string, use
 		s.db.Model(&identity).Updates(map[string]interface{}{
 			"provider_email":  userInfo.Email,
 			"provider_name":   userInfo.Name,
-			"provider_avatar": userInfo.AvatarURL,
+			"provider_avatar": localAvatar,
 			"provider_data":   string(rawJSON),
 		})
 
 		var user database.User
 		if err := s.db.First(&user, "id = ?", userID).Error; err != nil {
 			return nil, nil, err
+		}
+		if syncDefaultAvatar && localAvatar != "" && IsDefaultAvatarURL(user.AvatarURL) {
+			if err := s.db.Model(&user).Update("avatar_url", localAvatar).Error; err == nil {
+				user.AvatarURL = localAvatar
+			}
 		}
 
 		session, err := s.createSession(user.ID, ip, userAgent, deviceID)
@@ -711,7 +782,7 @@ func (s *AuthService) LinkSocialIdentity(userID string, providerName string, use
 		}
 	}
 
-	// Create the identity link
+	// Create the identity link（仅保存本地路径）
 	rawJSON, _ := json.Marshal(userInfo.RawData)
 	identity = database.UserIdentity{
 		ID:             uuid.New().String(),
@@ -720,7 +791,7 @@ func (s *AuthService) LinkSocialIdentity(userID string, providerName string, use
 		ProviderUserID: userInfo.ProviderUserID,
 		ProviderEmail:  userInfo.Email,
 		ProviderName:   userInfo.Name,
-		ProviderAvatar: userInfo.AvatarURL,
+		ProviderAvatar: localAvatar,
 		ProviderData:   string(rawJSON),
 	}
 	if err := s.db.Create(&identity).Error; err != nil {
@@ -730,6 +801,11 @@ func (s *AuthService) LinkSocialIdentity(userID string, providerName string, use
 	var user database.User
 	if err := s.db.First(&user, "id = ?", userID).Error; err != nil {
 		return nil, nil, err
+	}
+	if syncDefaultAvatar && localAvatar != "" && IsDefaultAvatarURL(user.AvatarURL) {
+		if err := s.db.Model(&user).Update("avatar_url", localAvatar).Error; err == nil {
+			user.AvatarURL = localAvatar
+		}
 	}
 
 	session, err := s.createSession(user.ID, ip, userAgent, deviceID)
@@ -2112,8 +2188,10 @@ func (s *AuthService) ClearSecurityVerifyToken(userID string) error {
 }
 
 // CreateTempSocialLogin creates a temporary social login record.
+// 在进入 /social-bind 预览前即将第三方头像本地化落盘，防止存储或展示即将过期的外链 URL。
 func (s *AuthService) CreateTempSocialLogin(providerName string, userInfo *provider.UserInfo) (string, error) {
 	rawJSON, _ := json.Marshal(userInfo.RawData)
+	localAvatar := LocalizeSocialAvatar(userInfo.AvatarURL)
 	id := uuid.New().String()
 	tempLogin := database.TempSocialLogin{
 		ID:             id,
@@ -2121,7 +2199,7 @@ func (s *AuthService) CreateTempSocialLogin(providerName string, userInfo *provi
 		ProviderUserID: userInfo.ProviderUserID,
 		ProviderEmail:  userInfo.Email,
 		ProviderName:   userInfo.Name,
-		ProviderAvatar: userInfo.AvatarURL,
+		ProviderAvatar: localAvatar,
 		ProviderData:   string(rawJSON),
 		ExpiresAt:      time.Now().Add(10 * time.Minute),
 	}
@@ -2253,6 +2331,25 @@ func (s *AuthService) BindSocialToNewUser(
 	userAgent string,
 	deviceID string,
 ) (*database.User, *database.Session, error) {
+	return s.BindSocialToNewUserWithAvatar(tempSocialToken, username, displayName, password, email, "social", "", ip, userAgent, deviceID)
+}
+
+// BindSocialToNewUserWithAvatar 创建新账号并关联第三方身份，支持选择头像模式：
+// - "custom"（或 avatarData 非空）：使用用户裁剪上传的 Base64 头像，不被第三方头像覆盖；
+// - "default"：保留系统生成的默认几何头像；
+// - 其他（默认 "social"）：优先同步本地化后的第三方头像（无可用头像时保留默认几何头像）。
+func (s *AuthService) BindSocialToNewUserWithAvatar(
+	tempSocialToken string,
+	username string,
+	displayName string,
+	password string,
+	email string,
+	avatarMode string,
+	avatarData string,
+	ip string,
+	userAgent string,
+	deviceID string,
+) (*database.User, *database.Session, error) {
 	// 1. Verify temporary social token
 	tempLogin, err := s.GetTempSocialLogin(tempSocialToken)
 	if err != nil {
@@ -2263,28 +2360,31 @@ func (s *AuthService) BindSocialToNewUser(
 		return nil, nil, errors.New("用户名和密码不能为空")
 	}
 
+	normalizedMode := strings.ToLower(strings.TrimSpace(avatarMode))
+	trimmedAvatarData := strings.TrimSpace(avatarData)
+	if normalizedMode == "custom" && trimmedAvatarData == "" {
+		return nil, nil, errors.New("请选择并裁剪自定义头像")
+	}
+	if trimmedAvatarData != "" {
+		if _, _, err := DecodeAvatarDataURL(trimmedAvatarData); err != nil {
+			return nil, nil, err
+		}
+	}
+
 	finalEmail := email
 	if finalEmail == "" {
 		finalEmail = tempLogin.ProviderEmail
 	}
 
-	// 2. Register user
-	user, err := s.Register(finalEmail, password, username)
-	if err != nil {
-		return nil, nil, err
+	resolvedDisplayName := strings.TrimSpace(displayName)
+	if resolvedDisplayName == "" {
+		resolvedDisplayName = strings.TrimSpace(tempLogin.ProviderName)
 	}
 
-	// Update user details
-	updates := map[string]interface{}{}
-	if displayName != "" {
-		updates["display_name"] = displayName
-		user.DisplayName = displayName
-	} else if tempLogin.ProviderName != "" {
-		updates["display_name"] = tempLogin.ProviderName
-		user.DisplayName = tempLogin.ProviderName
-	}
-	if len(updates) > 0 {
-		s.db.Model(user).Updates(updates)
+	// 2. Register user（传入自定义头像或生成默认几何头像）
+	user, err := s.RegisterWithProfile(finalEmail, password, username, resolvedDisplayName, trimmedAvatarData)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	// 3. Link the social identity
@@ -2298,7 +2398,8 @@ func (s *AuthService) BindSocialToNewUser(
 		RawData:        providerData,
 	}
 
-	linkedUser, session, err := s.LinkSocialIdentity(user.ID, tempLogin.Provider, userInfo, ip, userAgent, deviceID)
+	syncDefaultAvatar := trimmedAvatarData == "" && normalizedMode != "default"
+	linkedUser, session, err := s.linkSocialIdentity(user.ID, tempLogin.Provider, userInfo, ip, userAgent, deviceID, syncDefaultAvatar)
 	if err != nil {
 		return nil, nil, err
 	}

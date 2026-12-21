@@ -91,6 +91,10 @@ func New(
 				case "/api/user/upload-avatar",
 					"/api/admin/apps/upload-logo",
 					"/api/admin/ip2region/upload":
+				case "/api/auth/register",
+					"/api/social/bind-new":
+					// 允许注册请求携带裁剪后的 Base64 头像（原始图片上限 2MB）
+					r.Body = http.MaxBytesReader(w, r.Body, 3<<20)
 				default:
 					r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1MB
 				}

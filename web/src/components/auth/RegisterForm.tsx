@@ -7,6 +7,7 @@ import { Icon } from '@iconify/react';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
 import PasswordStrength from '@/components/ui/PasswordStrength';
+import RegisterAvatarPicker, { type RegisterAvatarMode } from '@/components/auth/RegisterAvatarPicker';
 import { useAuth } from '@/hooks/useAuth';
 
 export default function RegisterForm() {
@@ -38,6 +39,8 @@ export default function RegisterForm() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [avatarMode, setAvatarMode] = useState<RegisterAvatarMode>('default');
+  const [avatarDataUrl, setAvatarDataUrl] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [usernameAvailable, setUsernameAvailable] = useState<boolean | null>(null);
   const [usernameUnavailableReason, setUsernameUnavailableReason] = useState('');
@@ -132,6 +135,7 @@ export default function RegisterForm() {
           email,
           password,
           confirm_password: confirmPassword,
+          ...(avatarMode === 'custom' && avatarDataUrl ? { avatar_data: avatarDataUrl } : {}),
         }),
       });
 
@@ -169,6 +173,17 @@ export default function RegisterForm() {
       )}
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+        <RegisterAvatarPicker
+          previewName={username}
+          mode={avatarMode}
+          customDataUrl={avatarDataUrl}
+          onChange={({ mode, customDataUrl }) => {
+            setAvatarMode(mode);
+            setAvatarDataUrl(customDataUrl);
+          }}
+          disabled={loading}
+        />
+
         <div className="flex flex-col gap-1">
           <Input
             label="用户名"
