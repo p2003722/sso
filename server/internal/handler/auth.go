@@ -87,6 +87,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		Username    string `json:"username"`
 		DisplayName string `json:"display_name"`
 		AvatarData  string `json:"avatar_data"`
+		Redirect    string `json:"redirect"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
@@ -143,7 +144,9 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 
 	// Automatically log the user in（使用用户名登录，兼容未填写选填邮箱的注册）
 	deviceID := h.getOrSetDeviceID(w, r)
-	loggedInUser, session, err := h.authService.Login(req.Username, req.Password, ExtractIP(r), r.UserAgent(), deviceID)
+	app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, req.Redirect)
+	sessOpts := buildSessionCreateOptions(app, platform, isAppFlow)
+	loggedInUser, session, err := h.authService.Login(req.Username, req.Password, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 	if err != nil {
 		// Log the error but return StatusCreated since user was registered
 		resp := map[string]interface{}{
@@ -167,18 +170,20 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Set session cookie
-	setSessionCookie(w, r, session.TokenHash, h.authService.GetSessionExpiry())
+	// 按会话类型分流写入 Cookie（独立应用授权流绝不覆写 sso_session）
+	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
 
 	h.authService.LogAudit(loggedInUser.ID, "login", ExtractIP(r), r.UserAgent(), map[string]interface{}{
-		"auto_login": true,
+		"auto_login":   true,
+		"session_type": session.SessionType,
 	})
 
 	resp := map[string]interface{}{
-		"message":      "注册成功",
-		"user":         loggedInUser,
-		"access_token": accessToken,
-		"session_id":   session.ID,
+		"message":       "注册成功",
+		"user":          loggedInUser,
+		"access_token":  accessToken,
+		"session_id":    session.ID,
+		"app_auth_flow": isAppFlow,
 	}
 	if req.Email != "" {
 		resp["email_verification_sent"] = true
@@ -191,6 +196,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
+		Redirect string `json:"redirect"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
@@ -203,7 +209,9 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	deviceID := h.getOrSetDeviceID(w, r)
-	user, session, err := h.authService.Login(req.Email, req.Password, ExtractIP(r), r.UserAgent(), deviceID)
+	app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, req.Redirect)
+	sessOpts := buildSessionCreateOptions(app, platform, isAppFlow)
+	user, session, err := h.authService.Login(req.Email, req.Password, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 	if err != nil {
 		var tfErr *service.TwoFactorError
 		if errors.As(err, &tfErr) {
@@ -265,25 +273,31 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Set session cookie (session.TokenHash holds the raw token temporarily)
-	setSessionCookie(w, r, session.TokenHash, h.authService.GetSessionExpiry())
+	// 按会话类型分流写入 Cookie（独立应用授权流绝不覆写 sso_session）
+	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
 
-	h.authService.LogAudit(user.ID, "login", ExtractIP(r), r.UserAgent(), map[string]interface{}{"device_id": deviceID})
+	h.authService.LogAudit(user.ID, "login", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+		"device_id":    deviceID,
+		"session_type": session.SessionType,
+		"client_id":    session.ClientID,
+	})
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"message":      "登录成功",
-		"user":         user,
-		"access_token": accessToken,
-		"session_id":   session.ID,
+		"message":       "登录成功",
+		"user":          user,
+		"access_token":  accessToken,
+		"session_id":    session.ID,
+		"app_auth_flow": isAppFlow,
 	})
 }
 
 // LoginWithCode handles POST /api/auth/login/code.
 func (h *AuthHandler) LoginWithCode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Target string `json:"target"`
-		Code   string `json:"code"`
-		Type   string `json:"type"`
+		Target   string `json:"target"`
+		Code     string `json:"code"`
+		Type     string `json:"type"`
+		Redirect string `json:"redirect"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
@@ -296,7 +310,9 @@ func (h *AuthHandler) LoginWithCode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	deviceID := h.getOrSetDeviceID(w, r)
-	user, session, err := h.authService.LoginWithCode(req.Target, req.Code, req.Type, ExtractIP(r), r.UserAgent(), deviceID)
+	app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, req.Redirect)
+	sessOpts := buildSessionCreateOptions(app, platform, isAppFlow)
+	user, session, err := h.authService.LoginWithCode(req.Target, req.Code, req.Type, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 	if err != nil {
 		var tfErr *service.TwoFactorError
 		if errors.As(err, &tfErr) {
@@ -359,18 +375,21 @@ func (h *AuthHandler) LoginWithCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	setSessionCookie(w, r, session.TokenHash, h.authService.GetSessionExpiry())
+	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
 
 	h.authService.LogAudit(user.ID, "login_code", ExtractIP(r), r.UserAgent(), map[string]interface{}{
-		"type":      req.Type,
-		"device_id": deviceID,
+		"type":         req.Type,
+		"device_id":    deviceID,
+		"session_type": session.SessionType,
+		"client_id":    session.ClientID,
 	})
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"message":      "登录成功",
-		"user":         user,
-		"access_token": accessToken,
-		"session_id":   session.ID,
+		"message":       "登录成功",
+		"user":          user,
+		"access_token":  accessToken,
+		"session_id":    session.ID,
+		"app_auth_flow": isAppFlow,
 	})
 }
 
@@ -413,101 +432,302 @@ func (h *AuthHandler) SendCode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"message": "验证码已发送"})
 }
 
-// Logout handles GET/POST /api/auth/logout.
+// Logout handles GET/POST /api/auth/logout（兼容 OIDC RP-Initiated Logout 与应用级独立会话精准登出）。
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	session := middleware.SessionFromContext(r.Context())
 	user := middleware.UserFromContext(r.Context())
 
-	if session != nil {
-		h.tokenService.TriggerBackchannelLogout([]string{session.ID})
-		h.authService.Logout(session.ID)
+	// 统一从 query、form 或 JSON 中读取可选登出参数（空 body POST 保持兼容）
+	idTokenHint := strings.TrimSpace(r.URL.Query().Get("id_token_hint"))
+	clientID := strings.TrimSpace(r.URL.Query().Get("client_id"))
+	sessionScope := strings.TrimSpace(r.URL.Query().Get("session_scope"))
+	if sessionScope == "" {
+		sessionScope = strings.TrimSpace(r.URL.Query().Get("client_type"))
 	}
+	targetSID := strings.TrimSpace(r.URL.Query().Get("sid"))
+	postLogoutRedirectURI := strings.TrimSpace(r.URL.Query().Get("post_logout_redirect_uri"))
+	state := strings.TrimSpace(r.URL.Query().Get("state"))
 
-	// Clear session cookie
-	cookieSecure := true
-	cookieSameSite := http.SameSiteNoneMode
-	if isLocalhost(r) {
-		cookieSecure = false
-		cookieSameSite = http.SameSiteLaxMode
-	}
-
-	http.SetCookie(w, &http.Cookie{
-		Name:     "sso_session",
-		Value:    "",
-		Path:     "/",
-		MaxAge:   -1,
-		HttpOnly: true,
-		SameSite: cookieSameSite,
-		Secure:   cookieSecure,
-	})
-
-	if user != nil {
-		var clientName string
-		if r.Method == http.MethodGet {
-			clientID := r.URL.Query().Get("client_id")
-			if clientID != "" {
-				var app database.Application
-				if err := h.db.Where("client_id = ?", clientID).First(&app).Error; err == nil {
-					clientName = app.Name
+	if r.Method == http.MethodPost {
+		ct := strings.ToLower(r.Header.Get("Content-Type"))
+		if strings.Contains(ct, "application/json") && r.Body != nil {
+			var body struct {
+				IDTokenHint           string `json:"id_token_hint"`
+				ClientID              string `json:"client_id"`
+				SessionScope          string `json:"session_scope"`
+				ClientType            string `json:"client_type"`
+				SID                   string `json:"sid"`
+				PostLogoutRedirectURI string `json:"post_logout_redirect_uri"`
+				State                 string `json:"state"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err == nil {
+				if idTokenHint == "" {
+					idTokenHint = strings.TrimSpace(body.IDTokenHint)
+				}
+				if clientID == "" {
+					clientID = strings.TrimSpace(body.ClientID)
+				}
+				if sessionScope == "" {
+					sessionScope = strings.TrimSpace(body.SessionScope)
+				}
+				if sessionScope == "" {
+					sessionScope = strings.TrimSpace(body.ClientType)
+				}
+				if targetSID == "" {
+					targetSID = strings.TrimSpace(body.SID)
+				}
+				if postLogoutRedirectURI == "" {
+					postLogoutRedirectURI = strings.TrimSpace(body.PostLogoutRedirectURI)
+				}
+				if state == "" {
+					state = strings.TrimSpace(body.State)
 				}
 			}
-			if clientName == "" {
-				postLogoutRedirectURI := r.URL.Query().Get("post_logout_redirect_uri")
-				if postLogoutRedirectURI != "" {
-					targetOrigin := getOrigin(postLogoutRedirectURI)
-					if targetOrigin != "" {
-						var apps []database.Application
-						if err := h.db.Find(&apps).Error; err == nil {
-							for _, app := range apps {
-								var uris []string
-								if err := json.Unmarshal([]byte(app.RedirectURIs), &uris); err == nil {
-									for _, u := range uris {
-										if getOrigin(u) == targetOrigin {
-											clientName = app.Name
-											break
-										}
-									}
-								}
-								if clientName != "" {
-									break
-								}
-							}
+		} else if strings.Contains(ct, "application/x-www-form-urlencoded") || strings.Contains(ct, "multipart/form-data") {
+			if err := r.ParseForm(); err == nil {
+				if idTokenHint == "" {
+					idTokenHint = strings.TrimSpace(r.FormValue("id_token_hint"))
+				}
+				if clientID == "" {
+					clientID = strings.TrimSpace(r.FormValue("client_id"))
+				}
+				if sessionScope == "" {
+					sessionScope = strings.TrimSpace(r.FormValue("session_scope"))
+				}
+				if sessionScope == "" {
+					sessionScope = strings.TrimSpace(r.FormValue("client_type"))
+				}
+				if targetSID == "" {
+					targetSID = strings.TrimSpace(r.FormValue("sid"))
+				}
+				if postLogoutRedirectURI == "" {
+					postLogoutRedirectURI = strings.TrimSpace(r.FormValue("post_logout_redirect_uri"))
+				}
+				if state == "" {
+					state = strings.TrimSpace(r.FormValue("state"))
+				}
+			}
+		}
+	}
+
+	auditUserID := ""
+	if user != nil {
+		auditUserID = user.ID
+	}
+	auditSessionType := service.SessionTypePortal
+	auditClientID := clientID
+	revokedSessionIDs := []string{}
+	clearPortalCookie := false
+	handledTargetedAppLogout := false
+
+	// 路径 1：携带 id_token_hint 时，精确按 sid 定位会话（仅销毁对应会话，app 模式绝不伤及门户）
+	if idTokenHint != "" && h.tokenService != nil {
+		if hintSub, hintSID, hintAud, err := h.tokenService.ParseIDTokenHint(idTokenHint); err == nil && hintSID != "" {
+			var targetSess database.Session
+			if err := h.db.First(&targetSess, "id = ?", hintSID).Error; err == nil && targetSess.UserID == hintSub {
+				if targetSess.SessionType == service.SessionTypeApp {
+					if (hintAud == "" || targetSess.ClientID == hintAud) && (clientID == "" || targetSess.ClientID == clientID) {
+						h.tokenService.TriggerBackchannelLogout([]string{targetSess.ID})
+						_ = h.authService.Logout(targetSess.ID)
+						clearAppAuthSessionCookie(w, r)
+						clearOAuthAppFlowCookie(w, r)
+						auditUserID = targetSess.UserID
+						auditSessionType = service.SessionTypeApp
+						auditClientID = targetSess.ClientID
+						revokedSessionIDs = append(revokedSessionIDs, targetSess.ID)
+					}
+					handledTargetedAppLogout = true
+				} else {
+					// id_token_hint 指向门户会话：仅注销该门户会话
+					h.tokenService.TriggerBackchannelLogout([]string{targetSess.ID})
+					_ = h.authService.Logout(targetSess.ID)
+					clearPortalCookie = true
+					auditUserID = targetSess.UserID
+					auditClientID = hintAud
+					if auditClientID == "" {
+						auditClientID = clientID
+					}
+					revokedSessionIDs = append(revokedSessionIDs, targetSess.ID)
+					handledTargetedAppLogout = true
+				}
+			} else if strings.EqualFold(sessionScope, service.SessionTypeApp) {
+				// id_token_hint 对应的独立会话已不存在且请求明确是 app 退出：绝不误删浏览器门户会话
+				handledTargetedAppLogout = true
+			}
+		} else if strings.EqualFold(sessionScope, service.SessionTypeApp) {
+			handledTargetedAppLogout = true
+		}
+	}
+
+	// 路径 2：未命中路径 1，但显式携带 client_id + session_scope=app：仅注销该应用独立会话，绝不清除 sso_session
+	if !handledTargetedAppLogout && clientID != "" && strings.EqualFold(sessionScope, service.SessionTypeApp) {
+		handledTargetedAppLogout = true
+		auditSessionType = service.SessionTypeApp
+		auditClientID = clientID
+		if session != nil && session.SessionType == service.SessionTypeApp && session.ClientID == clientID {
+			revokedSessionIDs = append(revokedSessionIDs, session.ID)
+			auditUserID = session.UserID
+		} else {
+			actorUser := user
+			if actorUser == nil {
+				if appCookie, err := r.Cookie(appAuthSessionCookieName); err == nil && appCookie.Value != "" {
+					if u, s, err := h.authService.ValidateAppSessionToken(appCookie.Value, clientID); err == nil {
+						actorUser = u
+						if targetSID == "" {
+							revokedSessionIDs = append(revokedSessionIDs, s.ID)
+						}
+					}
+				}
+			}
+			if actorUser != nil {
+				auditUserID = actorUser.ID
+				if targetSID != "" {
+					var targetSess database.Session
+					if err := h.db.Where("id = ? AND user_id = ? AND session_type = ? AND client_id = ?",
+						targetSID, actorUser.ID, service.SessionTypeApp, clientID).First(&targetSess).Error; err == nil {
+						revokedSessionIDs = append(revokedSessionIDs, targetSess.ID)
+					}
+				} else if len(revokedSessionIDs) == 0 {
+					var appSessions []database.Session
+					if err := h.db.Where("user_id = ? AND session_type = ? AND client_id = ? AND expires_at > ?",
+						actorUser.ID, service.SessionTypeApp, clientID, time.Now()).Find(&appSessions).Error; err == nil {
+						for _, s := range appSessions {
+							revokedSessionIDs = append(revokedSessionIDs, s.ID)
 						}
 					}
 				}
 			}
 		}
-
-		var metadata map[string]interface{}
-		if clientName != "" {
-			metadata = map[string]interface{}{
-				"client_name": clientName,
+		if len(revokedSessionIDs) > 0 {
+			if h.tokenService != nil {
+				h.tokenService.TriggerBackchannelLogout(revokedSessionIDs)
 			}
-		} else {
-			metadata = map[string]interface{}{
-				"client_name": "SSO 用户中心",
+			for _, sid := range revokedSessionIDs {
+				_ = h.authService.Logout(sid)
 			}
 		}
-		h.authService.LogAudit(user.ID, "logout", ExtractIP(r), r.UserAgent(), metadata)
+		clearAppAuthSessionCookie(w, r)
+		clearOAuthAppFlowCookie(w, r)
 	}
 
-	// For GET requests, support OIDC RP-Initiated Logout redirects
-	if r.Method == http.MethodGet {
-		postLogoutRedirectURI := r.URL.Query().Get("post_logout_redirect_uri")
-		clientID := r.URL.Query().Get("client_id")
+	// 路径 3：常规登出 / 兼容老客户端
+	if !handledTargetedAppLogout {
+		if session != nil && session.SessionType == service.SessionTypeApp {
+			// App Bearer Token 直接调登出：仅精准销毁当前 app 会话，不碰门户 Cookie
+			if h.tokenService != nil {
+				h.tokenService.TriggerBackchannelLogout([]string{session.ID})
+			}
+			_ = h.authService.Logout(session.ID)
+			clearAppAuthSessionCookie(w, r)
+			clearOAuthAppFlowCookie(w, r)
+			auditUserID = session.UserID
+			auditSessionType = service.SessionTypeApp
+			auditClientID = session.ClientID
+			revokedSessionIDs = append(revokedSessionIDs, session.ID)
+		} else {
+			if session != nil {
+				if h.tokenService != nil {
+					h.tokenService.TriggerBackchannelLogout([]string{session.ID})
+				}
+				_ = h.authService.Logout(session.ID)
+				revokedSessionIDs = append(revokedSessionIDs, session.ID)
+			}
+			clearPortalCookie = true
+		}
+	}
 
-		if postLogoutRedirectURI != "" && h.validatePostLogoutRedirectURI(postLogoutRedirectURI, clientID) {
-			http.Redirect(w, r, postLogoutRedirectURI, http.StatusFound)
+	// 仅在门户登出场景下清除浏览器全局门户 sso_session Cookie
+	if clearPortalCookie {
+		cookieSecure := true
+		cookieSameSite := http.SameSiteNoneMode
+		if isLocalhost(r) {
+			cookieSecure = false
+			cookieSameSite = http.SameSiteLaxMode
+		}
+
+		http.SetCookie(w, &http.Cookie{
+			Name:     "sso_session",
+			Value:    "",
+			Path:     "/",
+			MaxAge:   -1,
+			HttpOnly: true,
+			SameSite: cookieSameSite,
+			Secure:   cookieSecure,
+		})
+	}
+
+	if auditUserID != "" {
+		var clientName string
+		if auditClientID != "" {
+			var app database.Application
+			if err := h.db.Where("client_id = ?", auditClientID).First(&app).Error; err == nil {
+				clientName = app.Name
+			}
+		}
+		if clientName == "" && postLogoutRedirectURI != "" {
+			targetOrigin := getOrigin(postLogoutRedirectURI)
+			if targetOrigin != "" {
+				var apps []database.Application
+				if err := h.db.Find(&apps).Error; err == nil {
+					for _, app := range apps {
+						var uris []string
+						if err := json.Unmarshal([]byte(app.RedirectURIs), &uris); err == nil {
+							for _, u := range uris {
+								if getOrigin(u) == targetOrigin {
+									clientName = app.Name
+									break
+								}
+							}
+						}
+						if clientName != "" {
+							break
+						}
+					}
+				}
+			}
+		}
+		if clientName == "" {
+			clientName = "SSO 用户中心"
+		}
+		metadata := map[string]interface{}{
+			"client_name":  clientName,
+			"session_type": auditSessionType,
+		}
+		if auditClientID != "" {
+			metadata["client_id"] = auditClientID
+		}
+		if len(revokedSessionIDs) == 1 {
+			metadata["session_id"] = revokedSessionIDs[0]
+		}
+		h.authService.LogAudit(auditUserID, "logout", ExtractIP(r), r.UserAgent(), metadata)
+	}
+
+	// GET 请求支持 OIDC RP-Initiated Logout 重定向（保留可选 state）
+	if r.Method == http.MethodGet {
+		if postLogoutRedirectURI != "" && h.validatePostLogoutRedirectURI(postLogoutRedirectURI, auditClientID) {
+			target := postLogoutRedirectURI
+			if state != "" {
+				if u, err := url.Parse(target); err == nil {
+					q := u.Query()
+					q.Set("state", state)
+					u.RawQuery = q.Encode()
+					target = u.String()
+				}
+			}
+			http.Redirect(w, r, target, http.StatusFound)
 			return
 		}
 
-		// Fallback to central SSO frontend URL
 		frontendURL := database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL)
 		http.Redirect(w, r, frontendURL, http.StatusFound)
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]string{"message": "登出成功"})
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"message":      "登出成功",
+		"session_type": auditSessionType,
+		"revoked":      len(revokedSessionIDs),
+	})
 }
 
 // getOrigin extracts the origin (scheme + host) of a URI
@@ -519,45 +739,58 @@ func getOrigin(uriStr string) string {
 	return fmt.Sprintf("%s://%s", u.Scheme, u.Host)
 }
 
-// validatePostLogoutRedirectURI checks if a post logout redirect URI is safe to redirect to
+// validatePostLogoutRedirectURI 校验登出回跳地址（支持 HTTP(S) Origin 匹配、精确匹配及自定义 App Scheme）。
 func (h *AuthHandler) validatePostLogoutRedirectURI(uri string, clientID string) bool {
 	if uri == "" {
 		return false
 	}
 
-	// localhost auto-trust removed for security - use registered redirect URIs instead
-
+	parsedTarget, err := url.Parse(uri)
+	if err != nil || parsedTarget.Scheme == "" {
+		return false
+	}
 	targetOrigin := getOrigin(uri)
-	if targetOrigin == "" {
+	isCustom := isCustomAppScheme(uri)
+	if !isCustom && targetOrigin == "" {
 		return false
 	}
 
-	// 2. If client_id is provided, check that specific application
+	matchesRegistered := func(urisJSON string) bool {
+		var uris []string
+		if err := json.Unmarshal([]byte(urisJSON), &uris); err != nil {
+			return false
+		}
+		for _, u := range uris {
+			if u == uri {
+				return true
+			}
+			if isCustom {
+				if parsedReg, err := url.Parse(u); err == nil &&
+					strings.EqualFold(parsedReg.Scheme, parsedTarget.Scheme) &&
+					strings.EqualFold(parsedReg.Host, parsedTarget.Host) {
+					return true
+				}
+			} else if targetOrigin != "" && getOrigin(u) == targetOrigin {
+				return true
+			}
+		}
+		return false
+	}
+
 	if clientID != "" {
 		var app database.Application
 		if err := h.db.Where("client_id = ?", clientID).First(&app).Error; err == nil {
-			var uris []string
-			if err := json.Unmarshal([]byte(app.RedirectURIs), &uris); err == nil {
-				for _, u := range uris {
-					if getOrigin(u) == targetOrigin {
-						return true
-					}
-				}
+			if matchesRegistered(app.RedirectURIs) {
+				return true
 			}
 		}
 	}
 
-	// 3. Check all applications' redirect URIs as fallback
 	var apps []database.Application
 	if err := h.db.Find(&apps).Error; err == nil {
 		for _, app := range apps {
-			var uris []string
-			if err := json.Unmarshal([]byte(app.RedirectURIs), &uris); err == nil {
-				for _, u := range uris {
-					if getOrigin(u) == targetOrigin {
-						return true
-					}
-				}
+			if matchesRegistered(app.RedirectURIs) {
+				return true
 			}
 		}
 	}
@@ -648,6 +881,7 @@ func (h *AuthHandler) RecoverAccount(w http.ResponseWriter, r *http.Request) {
 		UserID    string `json:"user_id"`
 		Password  string `json:"password"`
 		TempToken string `json:"temp_token"`
+		Redirect  string `json:"redirect"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
@@ -669,10 +903,12 @@ func (h *AuthHandler) RecoverAccount(w http.ResponseWriter, r *http.Request) {
 	var err error
 
 	deviceID := h.getOrSetDeviceID(w, r)
+	app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, req.Redirect)
+	sessOpts := buildSessionCreateOptions(app, platform, isAppFlow)
 	if req.TempToken != "" {
-		user, session, err = h.authService.RecoverAccountWithToken(req.UserID, req.TempToken, ExtractIP(r), r.UserAgent(), deviceID)
+		user, session, err = h.authService.RecoverAccountWithToken(req.UserID, req.TempToken, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 	} else {
-		user, session, err = h.authService.RecoverAccount(req.UserID, req.Password, ExtractIP(r), r.UserAgent(), deviceID)
+		user, session, err = h.authService.RecoverAccount(req.UserID, req.Password, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 	}
 
 	if err != nil {
@@ -692,16 +928,17 @@ func (h *AuthHandler) RecoverAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Set session cookie
-	setSessionCookie(w, r, session.TokenHash, h.authService.GetSessionExpiry())
+	// Set session cookie（独立应用流不覆写门户 sso_session）
+	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
 
 	h.authService.LogAudit(user.ID, "recover_account", ExtractIP(r), r.UserAgent(), nil)
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"message":      "账号恢复成功",
-		"user":         user,
-		"access_token": accessToken,
-		"session_id":   session.ID,
+		"message":       "账号恢复成功",
+		"user":          user,
+		"access_token":  accessToken,
+		"session_id":    session.ID,
+		"app_auth_flow": isAppFlow,
 	})
 }
 
@@ -926,6 +1163,7 @@ func (h *AuthHandler) Verify2FA(w http.ResponseWriter, r *http.Request) {
 		Code      string `json:"code"`
 		TempToken string `json:"temp_token"`
 		Method    string `json:"method"`
+		Redirect  string `json:"redirect"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
@@ -943,7 +1181,9 @@ func (h *AuthHandler) Verify2FA(w http.ResponseWriter, r *http.Request) {
 	}
 
 	deviceID := h.getOrSetDeviceID(w, r)
-	user, session, err := h.authService.VerifyTwoFactorCode(req.UserID, method, req.Code, req.TempToken, ExtractIP(r), r.UserAgent(), deviceID)
+	app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, req.Redirect)
+	sessOpts := buildSessionCreateOptions(app, platform, isAppFlow)
+	user, session, err := h.authService.VerifyTwoFactorCode(req.UserID, method, req.Code, req.TempToken, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": sanitizeError(err)})
 		return
@@ -956,16 +1196,20 @@ func (h *AuthHandler) Verify2FA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Set session cookie
-	setSessionCookie(w, r, session.TokenHash, h.authService.GetSessionExpiry())
+	// Set session cookie（独立应用流不覆写门户 sso_session）
+	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
 
-	h.authService.LogAudit(user.ID, "login_2fa", ExtractIP(r), r.UserAgent(), map[string]interface{}{"device_id": deviceID})
+	h.authService.LogAudit(user.ID, "login_2fa", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+		"device_id":    deviceID,
+		"session_type": session.SessionType,
+	})
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"message":      "登录成功",
-		"user":         user,
-		"access_token": accessToken,
-		"session_id":   session.ID,
+		"message":       "登录成功",
+		"user":          user,
+		"access_token":  accessToken,
+		"session_id":    session.ID,
+		"app_auth_flow": isAppFlow,
 	})
 }
 
@@ -1025,6 +1269,7 @@ func (h *AuthHandler) Confirm2FASetup(w http.ResponseWriter, r *http.Request) {
 		Code      string `json:"code"`
 		UserID    string `json:"user_id"`
 		TempToken string `json:"temp_token"`
+		Redirect  string `json:"redirect"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
@@ -1048,7 +1293,9 @@ func (h *AuthHandler) Confirm2FASetup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	deviceID := h.getOrSetDeviceID(w, r)
-	session, err := h.authService.ConfirmTwoFactorSetup(userID, req.Code, tempToken, ExtractIP(r), r.UserAgent(), deviceID)
+	app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, req.Redirect)
+	sessOpts := buildSessionCreateOptions(app, platform, isAppFlow)
+	session, err := h.authService.ConfirmTwoFactorSetup(userID, req.Code, tempToken, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeError(err)})
 		return
@@ -1073,14 +1320,15 @@ func (h *AuthHandler) Confirm2FASetup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Set session cookie
-		setSessionCookie(w, r, session.TokenHash, h.authService.GetSessionExpiry())
+		// Set session cookie（独立应用流不覆写门户 sso_session）
+		setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
 
 		writeJSON(w, http.StatusOK, map[string]interface{}{
-			"message":      "两步验证已启用并登录成功",
-			"user":         user,
-			"access_token": accessToken,
-			"session_id":   session.ID,
+			"message":       "两步验证已启用并登录成功",
+			"user":          user,
+			"access_token":  accessToken,
+			"session_id":    session.ID,
+			"app_auth_flow": isAppFlow,
 		})
 		return
 	}
@@ -1179,10 +1427,12 @@ func (h *AuthHandler) ConfirmPhone2FASetup(w http.ResponseWriter, r *http.Reques
 	h.authService.LogAudit(userID, "bind_phone", ExtractIP(r), r.UserAgent(), map[string]interface{}{"phone": req.Phone})
 	h.authService.LogAudit(userID, "enable_2fa", ExtractIP(r), r.UserAgent(), nil)
 
-	// 4. 如果是登录过程，生成 Session 并设置 Cookie
+	// 4. 如果是登录过程，生成 Session 并按流态写入 Cookie
 	if currentUser == nil {
 		deviceID := h.getOrSetDeviceID(w, r)
-		session, err := h.authService.CreateSession(userID, ExtractIP(r), r.UserAgent(), deviceID)
+		app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, "")
+		sessOpts := buildSessionCreateOptions(app, platform, isAppFlow)
+		session, err := h.authService.CreateSessionWithOptions(userID, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "创建会话失败"})
 			return
@@ -1194,13 +1444,14 @@ func (h *AuthHandler) ConfirmPhone2FASetup(w http.ResponseWriter, r *http.Reques
 			return
 		}
 
-		setSessionCookie(w, r, session.TokenHash, h.authService.GetSessionExpiry())
+		setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
 
 		writeJSON(w, http.StatusOK, map[string]interface{}{
-			"message": "手机绑定成功并登录成功",
-			"user": user,
-			"access_token": accessToken,
-			"session_id": session.ID,
+			"message":       "手机绑定成功并登录成功",
+			"user":          user,
+			"access_token":  accessToken,
+			"session_id":    session.ID,
+			"app_auth_flow": isAppFlow,
 		})
 		return
 	}
@@ -1299,10 +1550,12 @@ func (h *AuthHandler) ConfirmEmail2FASetup(w http.ResponseWriter, r *http.Reques
 	h.authService.LogAudit(userID, "bind_email", ExtractIP(r), r.UserAgent(), map[string]interface{}{"email": req.Email})
 	h.authService.LogAudit(userID, "enable_2fa", ExtractIP(r), r.UserAgent(), nil)
 
-	// 4. 如果是登录过程，生成 Session 并设置 Cookie
+	// 4. 如果是登录过程，生成 Session 并按流态写入 Cookie
 	if currentUser == nil {
 		deviceID := h.getOrSetDeviceID(w, r)
-		session, err := h.authService.CreateSession(userID, ExtractIP(r), r.UserAgent(), deviceID)
+		app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, "")
+		sessOpts := buildSessionCreateOptions(app, platform, isAppFlow)
+		session, err := h.authService.CreateSessionWithOptions(userID, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "创建会话失败"})
 			return
@@ -1314,13 +1567,14 @@ func (h *AuthHandler) ConfirmEmail2FASetup(w http.ResponseWriter, r *http.Reques
 			return
 		}
 
-		setSessionCookie(w, r, session.TokenHash, h.authService.GetSessionExpiry())
+		setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
 
 		writeJSON(w, http.StatusOK, map[string]interface{}{
-			"message": "邮箱绑定成功并登录成功",
-			"user": user,
-			"access_token": accessToken,
-			"session_id": session.ID,
+			"message":       "邮箱绑定成功并登录成功",
+			"user":          user,
+			"access_token":  accessToken,
+			"session_id":    session.ID,
+			"app_auth_flow": isAppFlow,
 		})
 		return
 	}
@@ -1580,7 +1834,9 @@ func (h *AuthHandler) Enable2FA(w http.ResponseWriter, r *http.Request) {
 	// If tempToken was used, create session and log in the user
 	if tempToken != "" {
 		deviceID := h.getOrSetDeviceID(w, r)
-		session, err := h.authService.CreateSession(user.ID, ExtractIP(r), r.UserAgent(), deviceID)
+		app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, "")
+		sessOpts := buildSessionCreateOptions(app, platform, isAppFlow)
+		session, err := h.authService.CreateSessionWithOptions(user.ID, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "会话创建失败"})
 			return
@@ -1590,12 +1846,13 @@ func (h *AuthHandler) Enable2FA(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Token 生成失败"})
 			return
 		}
-		setSessionCookie(w, r, session.TokenHash, h.authService.GetSessionExpiry())
+		setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
 		writeJSON(w, http.StatusOK, map[string]interface{}{
-			"message":      "两步验证已启用并登录成功",
-			"user":         user,
-			"access_token": accessToken,
-			"session_id":   session.ID,
+			"message":       "两步验证已启用并登录成功",
+			"user":          user,
+			"access_token":  accessToken,
+			"session_id":    session.ID,
+			"app_auth_flow": isAppFlow,
 		})
 		return
 	}

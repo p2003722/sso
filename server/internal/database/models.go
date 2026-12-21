@@ -64,16 +64,19 @@ type UserIdentity struct {
 
 // Session represents an active user session.
 type Session struct {
-	ID           string    `gorm:"primaryKey;type:varchar(36)" json:"id"`
-	UserID       string    `gorm:"index;type:varchar(36)" json:"user_id"`
-	TokenHash    string    `gorm:"uniqueIndex;type:varchar(255)" json:"-"`
-	IPAddress    string    `gorm:"type:varchar(45)" json:"ip_address"`
-	LastActiveIP string    `gorm:"type:varchar(45)" json:"last_active_ip"`
-	UserAgent    string    `gorm:"type:text" json:"user_agent"`
-	DeviceID     string    `gorm:"type:varchar(255);default:'';index" json:"device_id"`
-	ExpiresAt    time.Time `json:"expires_at"`
-	LastActiveAt time.Time `json:"last_active_at"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID             string    `gorm:"primaryKey;type:varchar(36)" json:"id"`
+	UserID         string    `gorm:"index;index:idx_sessions_user_type_client,priority:1;type:varchar(36)" json:"user_id"`
+	SessionType    string    `gorm:"type:varchar(16);default:'portal';index:idx_sessions_user_type_client,priority:2" json:"session_type"`
+	ClientID       string    `gorm:"type:varchar(100);default:'';index:idx_sessions_user_type_client,priority:3" json:"client_id"`
+	ClientPlatform string    `gorm:"type:varchar(32);default:''" json:"client_platform"`
+	TokenHash      string    `gorm:"uniqueIndex;type:varchar(255)" json:"-"`
+	IPAddress      string    `gorm:"type:varchar(45)" json:"ip_address"`
+	LastActiveIP   string    `gorm:"type:varchar(45)" json:"last_active_ip"`
+	UserAgent      string    `gorm:"type:text" json:"user_agent"`
+	DeviceID       string    `gorm:"type:varchar(255);default:'';index" json:"device_id"`
+	ExpiresAt      time.Time `json:"expires_at"`
+	LastActiveAt   time.Time `json:"last_active_at"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 // SessionIPHistory represents the history of IP changes for a session.
@@ -107,8 +110,11 @@ type Application struct {
 	HomepageURL          string    `gorm:"type:varchar(500);default:''" json:"homepage_url"`
 	ForceHTTPS           bool      `gorm:"column:force_https;default:false" json:"force_https"`
 	IsLaxRedirect        bool      `gorm:"column:is_lax_redirect;default:false" json:"is_lax_redirect"`
-	AppType              string    `gorm:"type:varchar(20);default:'universal'" json:"app_type"`
-	AllowAutoRegister    bool      `gorm:"column:allow_auto_register;default:false" json:"allow_auto_register"`
+	AppType               string    `gorm:"type:varchar(20);default:'universal'" json:"app_type"`
+	AllowAutoRegister     bool      `gorm:"column:allow_auto_register;default:false" json:"allow_auto_register"`
+	SessionMode           string    `gorm:"column:session_mode;type:varchar(16);default:'portal'" json:"session_mode"`
+	MaxAppSessionsPerUser int       `gorm:"column:max_app_sessions_per_user;default:5" json:"max_app_sessions_per_user"`
+	AppSessionTTLHours    int       `gorm:"column:app_session_ttl_hours;default:0" json:"app_session_ttl_hours"`
 	// WechatMiniappAppID / WechatMiniappAppSecret 为 000020 时代的单组小程序凭据，
 	// 已由 000021 迁入 application_miniapps 子表（多小程序）。列为遗留回滚路径保留，
 	// 新代码不再读取；见 MigrateLegacyMiniAppCredentials。
@@ -157,6 +163,7 @@ type RefreshToken struct {
 	TokenHash string    `gorm:"uniqueIndex;type:varchar(255)"`
 	UserID    string    `gorm:"index;type:varchar(36)"`
 	AppID     string    `gorm:"type:varchar(36)"`
+	SessionID string    `gorm:"type:varchar(36);default:'';index"`
 	FamilyID  string    `gorm:"index;type:varchar(36)"`
 	ExpiresAt time.Time
 	IsRevoked bool      `gorm:"default:false"`

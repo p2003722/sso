@@ -221,6 +221,11 @@ func (h *SocialHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 			SameSite: cookieSameSite,
 			Secure:   cookieSecure,
 		})
+		if app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, redirectParam); isAppFlow {
+			setOAuthAppFlowCookie(w, r, h.cfg, app.ClientID, platform)
+		} else {
+			clearOAuthAppFlowCookie(w, r)
+		}
 	} else {
 		http.SetCookie(w, &http.Cookie{
 			Name:     "social_redirect",
@@ -471,7 +476,14 @@ func (h *SocialHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if currentUser == nil {
+	socialRedirectHint := ""
+	if redirectCookie, err := r.Cookie("social_redirect"); err == nil && redirectCookie.Value != "" {
+		socialRedirectHint = redirectCookie.Value
+	}
+	flowApp, flowPlatform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, socialRedirectHint)
+	sessOpts := buildSessionCreateOptions(flowApp, flowPlatform, isAppFlow)
+
+	if currentUser == nil && !isAppFlow {
 		if cookie, err := r.Cookie("sso_session"); err == nil && cookie.Value != "" {
 			deviceID := h.getOrSetDeviceID(w, r)
 			if u, _, _, err := h.authService.ValidateSession(cookie.Value, ExtractIP(r), deviceID); err == nil {
@@ -487,7 +499,7 @@ func (h *SocialHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		// User is already logged in: link the identity
 		var err error
 		deviceID := h.getOrSetDeviceID(w, r)
-		user, session, err = h.authService.LinkSocialIdentity(currentUser.ID, providerName, userInfo, ExtractIP(r), r.UserAgent(), deviceID)
+		user, session, err = h.authService.LinkSocialIdentity(currentUser.ID, providerName, userInfo, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 		if err != nil {
 			log.Printf("[SOCIAL] Link identity failed for %s: %v", providerName, err)
 			h.redirectToFrontend(w, r, "bind_error", "绑定账号失败："+sanitizeError(err))
@@ -515,22 +527,20 @@ func (h *SocialHandler) Callback(w http.ResponseWriter, r *http.Request) {
 				if !isSeamless && database.GetSetting(h.db, "wechat_seamless_auto_register", "false") == "true" {
 					isSeamless = true
 				}
-				if !isSeamless {
-					if redirectCookie, err := r.Cookie("social_redirect"); err == nil && redirectCookie.Value != "" {
-						if u, err := url.Parse(redirectCookie.Value); err == nil {
-							cid := u.Query().Get("client_id")
-							if cid != "" {
-								var app database.Application
-								if err := h.db.Where("client_id = ?", cid).First(&app).Error; err == nil && app.AllowAutoRegister {
-									isSeamless = true
-								}
+				if !isSeamless && socialRedirectHint != "" {
+					if u, err := url.Parse(socialRedirectHint); err == nil {
+						cid := u.Query().Get("client_id")
+						if cid != "" {
+							var app database.Application
+							if err := h.db.Where("client_id = ?", cid).First(&app).Error; err == nil && app.AllowAutoRegister {
+								isSeamless = true
 							}
-							if !isSeamless {
-								sParam := u.Query().Get("seamless")
-								mParam := u.Query().Get("mode")
-								if sParam == "1" || sParam == "true" || sParam == "wechat" || mParam == "wechat_seamless" {
-									isSeamless = true
-								}
+						}
+						if !isSeamless {
+							sParam := u.Query().Get("seamless")
+							mParam := u.Query().Get("mode")
+							if sParam == "1" || sParam == "true" || sParam == "wechat" || mParam == "wechat_seamless" {
+								isSeamless = true
 							}
 						}
 					}
@@ -540,7 +550,7 @@ func (h *SocialHandler) Callback(w http.ResponseWriter, r *http.Request) {
 			if isSeamless {
 				// Direct auto-register and login! Skip /social-bind
 				deviceID := h.getOrSetDeviceID(w, r)
-				user, session, err = h.authService.SocialLogin(providerName, userInfo, ExtractIP(r), r.UserAgent(), deviceID)
+				user, session, err = h.authService.SocialLogin(providerName, userInfo, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 				if err != nil {
 					log.Printf("[SOCIAL] Seamless SocialLogin failed for %s: %v", providerName, err)
 					h.redirectToFrontend(w, r, "", "微信无感登录失败："+sanitizeError(err))
@@ -565,7 +575,7 @@ func (h *SocialHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		} else {
 			// Identity exists: perform normal social login（避免免密建号分支后重复调用 SocialLogin）
 			deviceID := h.getOrSetDeviceID(w, r)
-			user, session, err = h.authService.SocialLogin(providerName, userInfo, ExtractIP(r), r.UserAgent(), deviceID)
+			user, session, err = h.authService.SocialLogin(providerName, userInfo, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 			if err != nil {
 				var tfErr *service.TwoFactorError
 				if errors.As(err, &tfErr) {
@@ -597,15 +607,17 @@ func (h *SocialHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Set session cookie (session.TokenHash holds the raw token temporarily)
-	setSessionCookie(w, r, session.TokenHash, h.authService.GetSessionExpiry())
+	// 按会话类型分流写入 Cookie（独立应用授权流绝不覆写门户 sso_session）
+	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
 
 	action := "social_login"
 	if currentUser != nil {
 		action = "social_link"
 	}
 	h.authService.LogAudit(user.ID, action, ExtractIP(r), r.UserAgent(), map[string]interface{}{
-		"provider": providerName,
+		"provider":     providerName,
+		"session_type": session.SessionType,
+		"client_id":    session.ClientID,
 	})
 
 	// Redirect to frontend without token in URL - the session cookie is already set
@@ -869,6 +881,8 @@ func (h *SocialHandler) BindExist(w http.ResponseWriter, r *http.Request) {
 	}
 
 	deviceID := h.getOrSetDeviceID(w, r)
+	flowApp, flowPlatform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, "")
+	sessOpts := buildSessionCreateOptions(flowApp, flowPlatform, isAppFlow)
 	user, session, err := h.authService.BindSocialToExistingUser(
 		req.TempToken,
 		req.UserID,
@@ -880,6 +894,7 @@ func (h *SocialHandler) BindExist(w http.ResponseWriter, r *http.Request) {
 		ExtractIP(r),
 		r.UserAgent(),
 		deviceID,
+		sessOpts,
 	)
 
 	if err != nil {
@@ -931,19 +946,21 @@ func (h *SocialHandler) BindExist(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Set session cookie
-	setSessionCookie(w, r, session.TokenHash, h.authService.GetSessionExpiry())
+	// Set session cookie（独立应用流不覆写门户 sso_session）
+	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
 
 	h.authService.LogAudit(user.ID, "social_bind_exist", ExtractIP(r), r.UserAgent(), map[string]interface{}{
-		"provider":  provider,
-		"device_id": deviceID,
+		"provider":     provider,
+		"device_id":    deviceID,
+		"session_type": session.SessionType,
 	})
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"message":      "账户绑定并登录成功",
-		"user":         user,
-		"access_token": accessToken,
-		"session_id":   session.ID,
+		"message":       "账户绑定并登录成功",
+		"user":          user,
+		"access_token":  accessToken,
+		"session_id":    session.ID,
+		"app_auth_flow": isAppFlow,
 	})
 }
 
@@ -977,6 +994,8 @@ func (h *SocialHandler) BindNew(w http.ResponseWriter, r *http.Request) {
 	}
 
 	deviceID := h.getOrSetDeviceID(w, r)
+	flowApp, flowPlatform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, "")
+	sessOpts := buildSessionCreateOptions(flowApp, flowPlatform, isAppFlow)
 	user, session, err := h.authService.BindSocialToNewUserWithAvatar(
 		req.TempToken,
 		req.Username,
@@ -988,6 +1007,7 @@ func (h *SocialHandler) BindNew(w http.ResponseWriter, r *http.Request) {
 		ExtractIP(r),
 		r.UserAgent(),
 		deviceID,
+		sessOpts,
 	)
 
 	if err != nil {
@@ -1021,19 +1041,21 @@ func (h *SocialHandler) BindNew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Set session cookie
-	setSessionCookie(w, r, session.TokenHash, h.authService.GetSessionExpiry())
+	// Set session cookie（独立应用流不覆写门户 sso_session）
+	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
 
 	h.authService.LogAudit(user.ID, "social_bind_new", ExtractIP(r), r.UserAgent(), map[string]interface{}{
-		"provider":  provider,
-		"device_id": deviceID,
+		"provider":     provider,
+		"device_id":    deviceID,
+		"session_type": session.SessionType,
 	})
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"message":      "账户创建并登录成功",
-		"user":         user,
-		"access_token": accessToken,
-		"session_id":   session.ID,
+		"message":       "账户创建并登录成功",
+		"user":          user,
+		"access_token":  accessToken,
+		"session_id":    session.ID,
+		"app_auth_flow": isAppFlow,
 	})
 }
 

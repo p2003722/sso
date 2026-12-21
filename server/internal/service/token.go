@@ -30,15 +30,24 @@ var (
 
 // TokenService handles JWT and refresh token operations.
 type TokenService struct {
-	db     *gorm.DB
-	cfg    *config.Config
+	db         *gorm.DB
+	cfg        *config.Config
+	httpClient *http.Client
 }
 
 // NewTokenService creates a new TokenService.
 func NewTokenService(db *gorm.DB, cfg *config.Config) *TokenService {
 	return &TokenService{
-		db:  db,
-		cfg: cfg,
+		db:         db,
+		cfg:        cfg,
+		httpClient: &http.Client{Timeout: 3 * time.Second},
+	}
+}
+
+// SetHTTPClient 允许自定义 Back-channel Logout HTTP 客户端（用于测试或代理调优）。
+func (s *TokenService) SetHTTPClient(c *http.Client) {
+	if c != nil {
+		s.httpClient = c
 	}
 }
 
@@ -174,6 +183,11 @@ func (s *TokenService) GenerateAgentAccessToken(opts AgentTokenOptions) (string,
 
 // GenerateRefreshToken creates a random refresh token and stores its hash in the database.
 func (s *TokenService) GenerateRefreshToken(user *database.User, appID string) (string, error) {
+	return s.GenerateRefreshTokenWithSession(user, appID, "")
+}
+
+// GenerateRefreshTokenWithSession 生成绑定可选 session_id 的 refresh token，用于应用独立会话联动注销与续签。
+func (s *TokenService) GenerateRefreshTokenWithSession(user *database.User, appID, sessionID string) (string, error) {
 	rawToken := generateSecureToken(48)
 	tokenHash := hashSHA256(rawToken)
 	familyID := uuid.New().String()
@@ -183,6 +197,7 @@ func (s *TokenService) GenerateRefreshToken(user *database.User, appID string) (
 		TokenHash: tokenHash,
 		UserID:    user.ID,
 		AppID:     appID,
+		SessionID: sessionID,
 		FamilyID:  familyID,
 		ExpiresAt: time.Now().Add(30 * 24 * time.Hour), // 30 days
 		IsRevoked: false,
@@ -220,6 +235,30 @@ func (s *TokenService) RefreshAccessToken(rawRefreshToken string) (string, strin
 		return "", "", ErrExpiredToken
 	}
 
+	// 若 refresh_token 已绑定会话，强校验会话是否仍然存活；若已被下线或过期则吊销整个 family
+	now := time.Now()
+	var app *database.Application
+	if rt.AppID != "" {
+		var loadedApp database.Application
+		if err := s.db.Select("id, client_id, app_session_ttl_hours").First(&loadedApp, "id = ?", rt.AppID).Error; err == nil {
+			app = &loadedApp
+		}
+	}
+	if rt.SessionID != "" {
+		var sess database.Session
+		if err := s.db.Where("id = ? AND expires_at > ?", rt.SessionID, now).First(&sess).Error; err != nil {
+			_ = s.RevokeRefreshTokenFamily(rt.FamilyID)
+			return "", "", ErrRevokedToken
+		}
+		// 滑动续签并刷新最近活跃时间
+		ttl := s.resolveSessionTTL(sess.SessionType, app)
+		updates := map[string]interface{}{"last_active_at": now}
+		if ttl > 0 && sess.ExpiresAt.Sub(now) < ttl/2 {
+			updates["expires_at"] = now.Add(ttl)
+		}
+		_ = s.db.Model(&sess).Updates(updates).Error
+	}
+
 	// Revoke old token
 	s.db.Model(&rt).Update("is_revoked", true)
 
@@ -230,22 +269,18 @@ func (s *TokenService) RefreshAccessToken(rawRefreshToken string) (string, strin
 	}
 
 	// 保持受众：refresh_token 记录了签发应用（AppID），反查其 ClientID，
-	// 让刷新后的新 access_token 维持同一 aud 绑定；查不到时回退为无受众，不阻断刷新。
+	// 让刷新后的新 access_token 维持同一 aud 与 sid 绑定。
 	audience := ""
-	if rt.AppID != "" {
-		var app database.Application
-		if err := s.db.Select("client_id").First(&app, "id = ?", rt.AppID).Error; err == nil {
-			audience = app.ClientID
-		}
+	if app != nil {
+		audience = app.ClientID
 	}
 
-	// Generate new access token
-	accessToken, err := s.GenerateAccessToken(&user, "", audience)
+	accessToken, err := s.GenerateAccessToken(&user, rt.SessionID, audience)
 	if err != nil {
 		return "", "", err
 	}
 
-	// Generate new refresh token in the same family
+	// Generate new refresh token in the same family and session
 	newRawToken := generateSecureToken(48)
 	newTokenHash := hashSHA256(newRawToken)
 
@@ -254,8 +289,9 @@ func (s *TokenService) RefreshAccessToken(rawRefreshToken string) (string, strin
 		TokenHash: newTokenHash,
 		UserID:    rt.UserID,
 		AppID:     rt.AppID,
+		SessionID: rt.SessionID,
 		FamilyID:  rt.FamilyID,
-		ExpiresAt: time.Now().Add(30 * 24 * time.Hour),
+		ExpiresAt: now.Add(30 * 24 * time.Hour),
 		IsRevoked: false,
 	}
 
@@ -264,6 +300,90 @@ func (s *TokenService) RefreshAccessToken(rawRefreshToken string) (string, strin
 	}
 
 	return accessToken, newRawToken, nil
+}
+
+func (s *TokenService) resolveSessionTTL(sessionType string, app *database.Application) time.Duration {
+	if sessionType == SessionTypeApp && app != nil && app.AppSessionTTLHours > 0 {
+		return time.Duration(app.AppSessionTTLHours) * time.Hour
+	}
+	val := database.GetSetting(s.db, "session_expiry", "")
+	if val != "" {
+		if dur, err := time.ParseDuration(val); err == nil && dur > 0 {
+			return dur
+		}
+	}
+	return 7 * 24 * time.Hour
+}
+
+// FindRefreshToken 按原始 refresh token 查询数据库记录。
+func (s *TokenService) FindRefreshToken(rawToken string) (*database.RefreshToken, error) {
+	if rawToken == "" {
+		return nil, ErrInvalidToken
+	}
+	tokenHash := hashSHA256(rawToken)
+	var rt database.RefreshToken
+	if err := s.db.Where("token_hash = ?", tokenHash).First(&rt).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrInvalidToken
+		}
+		return nil, err
+	}
+	return &rt, nil
+}
+
+// RevokeRefreshTokenFamily 吊销同一轮换族下的全部 refresh token。
+func (s *TokenService) RevokeRefreshTokenFamily(familyID string) error {
+	if familyID == "" {
+		return nil
+	}
+	return s.db.Model(&database.RefreshToken{}).
+		Where("family_id = ?", familyID).
+		Update("is_revoked", true).Error
+}
+
+// RevokeRefreshTokensBySessionIDs 批量吊销绑定指定会话 ID 的全部 refresh token。
+func (s *TokenService) RevokeRefreshTokensBySessionIDs(sessionIDs []string) error {
+	if len(sessionIDs) == 0 {
+		return nil
+	}
+	return s.db.Model(&database.RefreshToken{}).
+		Where("session_id IN ?", sessionIDs).
+		Update("is_revoked", true).Error
+}
+
+// ParseIDTokenHint 验签并解析 OIDC id_token_hint（允许过期令牌），返回 sub / sid / aud(client_id)。
+func (s *TokenService) ParseIDTokenHint(idToken string) (sub, sid, clientID string, err error) {
+	if strings.TrimSpace(idToken) == "" {
+		return "", "", "", ErrInvalidToken
+	}
+	claims := jwt.MapClaims{}
+	token, err := jwt.ParseWithClaims(idToken, claims, func(t *jwt.Token) (interface{}, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodRSA); !ok {
+			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
+		}
+		if kid, _ := t.Header["kid"].(string); kid != "" &&
+			s.cfg.JWTPreviousPublicKey != nil && kid == s.cfg.JWTPreviousKeyID {
+			return s.cfg.JWTPreviousPublicKey, nil
+		}
+		return s.cfg.JWTPublicKey, nil
+	}, jwt.WithoutClaimsValidation())
+	if err != nil || !token.Valid {
+		return "", "", "", ErrInvalidToken
+	}
+	sub, _ = claims["sub"].(string)
+	sid, _ = claims["sid"].(string)
+	switch aud := claims["aud"].(type) {
+	case string:
+		clientID = aud
+	case []interface{}:
+		if len(aud) > 0 {
+			clientID, _ = aud[0].(string)
+		}
+	}
+	if sub == "" {
+		return "", "", "", ErrInvalidToken
+	}
+	return sub, sid, clientID, nil
 }
 
 // RevokeRefreshToken marks a refresh token as revoked.
@@ -433,44 +553,67 @@ type LogoutTokenClaims struct {
 	jwt.RegisteredClaims
 }
 
-// TriggerBackchannelLogout starts the Single Logout (SLO) process for the given session IDs.
+// TriggerBackchannelLogout 触发精准单点登出（SLO）推送并同步吊销关联 refresh token：
+//   - 若为独立应用会话（session_type='app'）：仅向该会话绑定的 client_id 推送精确 sub+sid，绝不误伤其他应用；
+//   - 若为门户主会话（portal）：向挂载在该门户会话下的 session_clients 推送。
 func (s *TokenService) TriggerBackchannelLogout(sessionIDs []string) {
 	if len(sessionIDs) == 0 {
 		return
 	}
 
-	// Fetch all session clients associated with these session IDs
-	var sessionClients []database.SessionClient
-	if err := s.db.Where("session_id IN ?", sessionIDs).Find(&sessionClients).Error; err != nil {
-		log.Printf("[SLO] Failed to fetch session clients for sessions %v: %v", sessionIDs, err)
-		return
+	// 同步吊销绑定这些会话的全部 refresh token
+	if err := s.RevokeRefreshTokensBySessionIDs(sessionIDs); err != nil {
+		log.Printf("[SLO] Failed to revoke refresh tokens for sessions %v: %v", sessionIDs, err)
 	}
 
-	if len(sessionClients) == 0 {
+	var sessions []database.Session
+	if err := s.db.Where("id IN ?", sessionIDs).Find(&sessions).Error; err != nil {
+		log.Printf("[SLO] Failed to fetch sessions %v: %v", sessionIDs, err)
 		return
 	}
-
-	// For each session client, fetch its application and send Back-Channel Logout request
-	for _, sc := range sessionClients {
-		var app database.Application
-		if err := s.db.Where("client_id = ?", sc.ClientID).First(&app).Error; err != nil {
-			log.Printf("[SLO] Application not found for client ID %s: %v", sc.ClientID, err)
-			continue
+	sessByID := make(map[string]database.Session, len(sessions))
+	var portalSessionIDs []string
+	for _, sess := range sessions {
+		sessByID[sess.ID] = sess
+		if sess.SessionType == SessionTypeApp {
+			if sess.ClientID == "" {
+				continue
+			}
+			var app database.Application
+			if err := s.db.Where("client_id = ?", sess.ClientID).First(&app).Error; err != nil {
+				log.Printf("[SLO] Application not found for app session %s client %s: %v", sess.ID, sess.ClientID, err)
+				continue
+			}
+			if app.BackchannelLogoutURI == "" {
+				continue
+			}
+			go s.sendBackchannelLogoutRequest(sess.UserID, app.ClientID, app.BackchannelLogoutURI, sess.ID)
+		} else {
+			portalSessionIDs = append(portalSessionIDs, sess.ID)
 		}
+	}
 
-		if app.BackchannelLogoutURI == "" {
-			continue
+	if len(portalSessionIDs) > 0 {
+		var sessionClients []database.SessionClient
+		if err := s.db.Where("session_id IN ?", portalSessionIDs).Find(&sessionClients).Error; err != nil {
+			log.Printf("[SLO] Failed to fetch session clients for sessions %v: %v", portalSessionIDs, err)
+		} else {
+			for _, sc := range sessionClients {
+				sess, ok := sessByID[sc.SessionID]
+				if !ok {
+					continue
+				}
+				var app database.Application
+				if err := s.db.Where("client_id = ?", sc.ClientID).First(&app).Error; err != nil {
+					log.Printf("[SLO] Application not found for client ID %s: %v", sc.ClientID, err)
+					continue
+				}
+				if app.BackchannelLogoutURI == "" {
+					continue
+				}
+				go s.sendBackchannelLogoutRequest(sess.UserID, app.ClientID, app.BackchannelLogoutURI, sc.SessionID)
+			}
 		}
-
-		// Find the user ID of the session
-		var sess database.Session
-		if err := s.db.Where("id = ?", sc.SessionID).First(&sess).Error; err != nil {
-			log.Printf("[SLO] Session not found %s: %v", sc.SessionID, err)
-			continue
-		}
-
-		// Send backchannel logout request in a non-blocking goroutine
-		go s.sendBackchannelLogoutRequest(sess.UserID, app.ClientID, app.BackchannelLogoutURI, sc.SessionID)
 	}
 
 	// Clean up session clients records
@@ -510,8 +653,9 @@ func (s *TokenService) sendBackchannelLogoutRequest(userID, clientID, logoutURI,
 	}
 
 	// POST to the client's Back-Channel Logout URI
-	client := &http.Client{
-		Timeout: 3 * time.Second,
+	client := s.httpClient
+	if client == nil {
+		client = &http.Client{Timeout: 3 * time.Second}
 	}
 
 	form := url.Values{}

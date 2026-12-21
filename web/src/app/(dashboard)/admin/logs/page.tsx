@@ -67,6 +67,8 @@ type ActionType =
   | 'admin_unbind_passkey'
   | 'admin_unbind_totp'
   | 'admin_revoke_session'
+  | 'admin_revoke_app_sessions'
+  | 'revoke_app_sessions'
   | 'admin_generate_password_reset_code'
   | 'reset_password_by_admin_code'
   | 'relay_login'
@@ -135,6 +137,8 @@ const actionTypeLabels: Record<string, string> = {
   admin_reset_2fa: '管理员重置2FA',
   admin_unbind_totp: '管理员解绑验证器',
   admin_revoke_session: '管理员强退会话',
+  admin_revoke_app_sessions: '管理员强退应用会话',
+  revoke_app_sessions: '下线应用全部设备',
   login_2fa: '两步验证登录',
   enable_2fa: '开启两步验证',
   disable_2fa: '关闭两步验证',
@@ -232,6 +236,8 @@ const actionTypeBadge: Record<string, 'default' | 'success' | 'warning' | 'error
   admin_unbind_passkey: 'error',
   admin_unbind_totp: 'error',
   admin_revoke_session: 'error',
+  admin_revoke_app_sessions: 'error',
+  revoke_app_sessions: 'warning',
   admin_generate_password_reset_code: 'warning',
   reset_password_by_admin_code: 'warning',
   relay_login: 'success',
@@ -449,6 +455,10 @@ function getActionDescription(log: LogEntry) {
       return `${name} 解绑了用户 @${targetUsername} 的身份验证器 App (TOTP)`;
     case 'admin_revoke_session':
       return `${name} 强制下线了用户 @${targetUsername} 的活动会话`;
+    case 'admin_revoke_app_sessions':
+      return `${name} 强制下线了用户 @${targetUsername} 的应用独立会话`;
+    case 'revoke_app_sessions':
+      return `${name} 下线了指定应用的全部独立设备会话`;
     case 'admin_generate_password_reset_code':
       return `${name} 为用户 @${targetUsername || '未知用户'} 生成了找回密码重置码${expiresInMinutes ? `（有效期 ${expiresInMinutes} 分钟）` : ''}`;
     case 'reset_password_by_admin_code':

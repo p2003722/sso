@@ -252,6 +252,49 @@ func (s *OAuthService) UpdateApplication(appID string, name string, redirectURIs
 	return &app, nil
 }
 
+// ValidateSessionPolicy 校验应用级独立会话策略参数，并归一化空 session_mode 为 "portal"。
+func ValidateSessionPolicy(sessionMode string, maxAppSessions, ttlHours int) (string, error) {
+	mode := strings.ToLower(strings.TrimSpace(sessionMode))
+	if mode == "" {
+		mode = SessionTypePortal
+	}
+	switch mode {
+	case "portal", "app", "hybrid":
+	default:
+		return "", errors.New("会话模式必须是 'portal'、'app' 或 'hybrid'")
+	}
+	if maxAppSessions < 0 || maxAppSessions > 1000 {
+		return "", errors.New("单用户应用会话上限需在 0 至 1000 之间（0 表示不限制）")
+	}
+	if ttlHours < 0 || ttlHours > 87600 {
+		return "", errors.New("独立会话有效期需在 0 至 87600 小时之间（0 表示沿用系统默认）")
+	}
+	return mode, nil
+}
+
+// UpdateApplicationSessionPolicy 显式持久化应用级会话策略（绕过 GORM 忽略零值标签默认值问题）。
+func (s *OAuthService) UpdateApplicationSessionPolicy(appID, sessionMode string, maxAppSessions, ttlHours int) (*database.Application, error) {
+	mode, err := ValidateSessionPolicy(sessionMode, maxAppSessions, ttlHours)
+	if err != nil {
+		return nil, err
+	}
+	var app database.Application
+	if err := s.db.First(&app, "id = ?", appID).Error; err != nil {
+		return nil, errors.New("应用不存在")
+	}
+	if err := s.db.Model(&app).Updates(map[string]interface{}{
+		"session_mode":              mode,
+		"max_app_sessions_per_user": maxAppSessions,
+		"app_session_ttl_hours":     ttlHours,
+	}).Error; err != nil {
+		return nil, fmt.Errorf("更新应用会话策略失败: %w", err)
+	}
+	if err := s.db.First(&app, "id = ?", appID).Error; err != nil {
+		return nil, fmt.Errorf("reload updated application: %w", err)
+	}
+	return &app, nil
+}
+
 // DeleteApplication removes an application.
 func (s *OAuthService) DeleteApplication(appID string) error {
 	result := s.db.Delete(&database.Application{}, "id = ?", appID)

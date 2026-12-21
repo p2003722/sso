@@ -293,7 +293,7 @@ func (s *AuthService) DenyLoginRelay(relayID, rawConfirmToken, actingUserID stri
 
 // ConsumeLoginRelay 由发起端持 pollToken 一次性领取已批准的登录态：
 // 原子将 approved 转为 consumed，并严格执行 2FA 策略，通过后为发起端创建新会话。
-func (s *AuthService) ConsumeLoginRelay(rawPollToken, ip, userAgent, deviceID string) (*database.User, *database.Session, *database.LoginRelay, error) {
+func (s *AuthService) ConsumeLoginRelay(rawPollToken, ip, userAgent, deviceID string, opts ...SessionCreateOptions) (*database.User, *database.Session, *database.LoginRelay, error) {
 	relay, err := s.GetLoginRelayByPollToken(rawPollToken)
 	if err != nil {
 		return nil, nil, nil, err
@@ -340,7 +340,7 @@ func (s *AuthService) ConsumeLoginRelay(rawPollToken, ip, userAgent, deviceID st
 		}
 	}
 
-	session, err := s.createSession(user.ID, ip, userAgent, deviceID)
+	session, err := s.createSessionWithOptions(user.ID, ip, userAgent, deviceID, resolveSessionOptions(opts...))
 	if err != nil {
 		return nil, nil, relay, err
 	}

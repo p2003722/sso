@@ -193,7 +193,9 @@ func (h *AuthHandler) ConsumeLoginRelay(w http.ResponseWriter, r *http.Request) 
 	}
 
 	deviceID := h.getOrSetDeviceID(w, r)
-	user, session, relay, err := h.authService.ConsumeLoginRelay(req.PollToken, ExtractIP(r), r.UserAgent(), deviceID)
+	app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, "")
+	sessOpts := buildSessionCreateOptions(app, platform, isAppFlow)
+	user, session, relay, err := h.authService.ConsumeLoginRelay(req.PollToken, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 	if err != nil {
 		var tfErr *service.TwoFactorError
 		if errors.As(err, &tfErr) {
@@ -228,19 +230,21 @@ func (h *AuthHandler) ConsumeLoginRelay(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	setSessionCookie(w, r, session.TokenHash, h.authService.GetSessionExpiry())
+	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
 
 	h.authService.LogAudit(user.ID, "relay_login", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 		"relay_id":      relay.ID,
 		"auth_provider": relay.AuthProvider,
 		"device_id":     deviceID,
+		"session_type":  session.SessionType,
 	})
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"message":      "登录成功",
-		"user":         user,
-		"access_token": accessToken,
-		"session_id":   session.ID,
+		"message":       "登录成功",
+		"user":          user,
+		"access_token":  accessToken,
+		"session_id":    session.ID,
+		"app_auth_flow": isAppFlow,
 	})
 }
 

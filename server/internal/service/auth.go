@@ -115,6 +115,7 @@ type AuthService struct {
 	sessionExpiry       time.Duration
 	ipService           *IPService
 	auditService        *AuditService
+	onSessionsRevoked   func([]string)
 	adminResetCodeMu    sync.Mutex
 	adminResetCodeFails map[string]int
 }
@@ -292,7 +293,7 @@ func (s *AuthService) RegisterWithProfile(email, password, username, displayName
 }
 
 // Login authenticates a user with email/username/phone and password and creates a session.
-func (s *AuthService) Login(loginKey, password, ip, userAgent, deviceID string) (*database.User, *database.Session, error) {
+func (s *AuthService) Login(loginKey, password, ip, userAgent, deviceID string, opts ...SessionCreateOptions) (*database.User, *database.Session, error) {
 	var user database.User
 	err := s.db.Where("LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) OR phone = ?", loginKey, loginKey, loginKey).First(&user).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -349,7 +350,7 @@ func (s *AuthService) Login(loginKey, password, ip, userAgent, deviceID string) 
 		return &user, nil, &TwoFactorError{Type: errType, UserID: user.ID, TempToken: tempToken}
 	}
 
-	session, err := s.createSession(user.ID, ip, userAgent, deviceID)
+	session, err := s.createSessionWithOptions(user.ID, ip, userAgent, deviceID, resolveSessionOptions(opts...))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -358,7 +359,7 @@ func (s *AuthService) Login(loginKey, password, ip, userAgent, deviceID string) 
 }
 
 // LoginWithCode authenticates a user using a verification code.
-func (s *AuthService) LoginWithCode(target, code, codeType, ip, userAgent, deviceID string) (*database.User, *database.Session, error) {
+func (s *AuthService) LoginWithCode(target, code, codeType, ip, userAgent, deviceID string, opts ...SessionCreateOptions) (*database.User, *database.Session, error) {
 	// Verify the code
 	var vc database.VerificationCode
 	err := s.db.Where("target = ? AND type = ? AND used = ? AND expires_at > ?",
@@ -472,7 +473,7 @@ func (s *AuthService) LoginWithCode(target, code, codeType, ip, userAgent, devic
 		return &user, nil, &TwoFactorError{Type: errType, UserID: user.ID, TempToken: tempToken}
 	}
 
-	session, err := s.createSession(user.ID, ip, userAgent, deviceID)
+	session, err := s.createSessionWithOptions(user.ID, ip, userAgent, deviceID, resolveSessionOptions(opts...))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -481,7 +482,7 @@ func (s *AuthService) LoginWithCode(target, code, codeType, ip, userAgent, devic
 }
 
 // SocialLogin finds or creates a user from social provider info.
-func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserInfo, ip, userAgent, deviceID string) (*database.User, *database.Session, error) {
+func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserInfo, ip, userAgent, deviceID string, opts ...SessionCreateOptions) (*database.User, *database.Session, error) {
 	var identity database.UserIdentity
 
 	// Check if identity already exists
@@ -574,7 +575,7 @@ func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserIn
 			return &user, nil, &TwoFactorError{Type: errType, UserID: user.ID, TempToken: tempToken}
 		}
 
-		session, err := s.createSession(user.ID, ip, userAgent, deviceID)
+		session, err := s.createSessionWithOptions(user.ID, ip, userAgent, deviceID, resolveSessionOptions(opts...))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -691,7 +692,7 @@ func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserIn
 		return &user, nil, &TwoFactorError{Type: errType, UserID: user.ID, TempToken: tempToken}
 	}
 
-	session, err := s.createSession(user.ID, ip, userAgent, deviceID)
+	session, err := s.createSessionWithOptions(user.ID, ip, userAgent, deviceID, resolveSessionOptions(opts...))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -701,11 +702,11 @@ func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserIn
 
 // LinkSocialIdentity links a social provider identity to an existing user.
 // 当目标用户当前为默认头像且第三方返回了有效头像时，自动将其本地化并同步为用户头像。
-func (s *AuthService) LinkSocialIdentity(userID string, providerName string, userInfo *provider.UserInfo, ip, userAgent, deviceID string) (*database.User, *database.Session, error) {
-	return s.linkSocialIdentity(userID, providerName, userInfo, ip, userAgent, deviceID, true)
+func (s *AuthService) LinkSocialIdentity(userID string, providerName string, userInfo *provider.UserInfo, ip, userAgent, deviceID string, opts ...SessionCreateOptions) (*database.User, *database.Session, error) {
+	return s.linkSocialIdentity(userID, providerName, userInfo, ip, userAgent, deviceID, true, opts...)
 }
 
-func (s *AuthService) linkSocialIdentity(userID string, providerName string, userInfo *provider.UserInfo, ip, userAgent, deviceID string, syncDefaultAvatar bool) (*database.User, *database.Session, error) {
+func (s *AuthService) linkSocialIdentity(userID string, providerName string, userInfo *provider.UserInfo, ip, userAgent, deviceID string, syncDefaultAvatar bool, opts ...SessionCreateOptions) (*database.User, *database.Session, error) {
 	var identity database.UserIdentity
 
 	// Check if identity already exists
@@ -751,7 +752,7 @@ func (s *AuthService) linkSocialIdentity(userID string, providerName string, use
 			}
 		}
 
-		session, err := s.createSession(user.ID, ip, userAgent, deviceID)
+		session, err := s.createSessionWithOptions(user.ID, ip, userAgent, deviceID, resolveSessionOptions(opts...))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -812,7 +813,7 @@ func (s *AuthService) linkSocialIdentity(userID string, providerName string, use
 		}
 	}
 
-	session, err := s.createSession(user.ID, ip, userAgent, deviceID)
+	session, err := s.createSessionWithOptions(user.ID, ip, userAgent, deviceID, resolveSessionOptions(opts...))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -820,8 +821,11 @@ func (s *AuthService) linkSocialIdentity(userID string, providerName string, use
 	return &user, session, nil
 }
 
-// Logout deletes a session by its ID.
+// Logout deletes a session by its ID and revokes associated refresh tokens.
 func (s *AuthService) Logout(sessionID string) error {
+	_ = s.db.Model(&database.RefreshToken{}).
+		Where("session_id = ?", sessionID).
+		Update("is_revoked", true).Error
 	result := s.db.Delete(&database.Session{}, "id = ?", sessionID)
 	if result.Error != nil {
 		return fmt.Errorf("delete session: %w", result.Error)
@@ -909,6 +913,11 @@ func (s *AuthService) ValidateSession(sessionToken string, currentIP, deviceID s
 	}
 	if err != nil {
 		return nil, nil, false, fmt.Errorf("find session: %w", err)
+	}
+
+	// 严禁把独立应用会话（session_type='app'）当作门户主 Cookie 使用
+	if session.SessionType == SessionTypeApp {
+		return nil, nil, false, fmt.Errorf("app session cannot be used as portal session")
 	}
 
 	// Session Hijack Detection
@@ -1025,7 +1034,7 @@ func (s *AuthService) ValidateSessionByID(sessionID, currentIP, deviceID string)
 }
 
 // CheckSessionByID 仅校验会话是否仍然有效（未过期/未撤销）且关联用户正常，
-// 不更新会话的活跃 IP 与活跃时间，适用于第三方 OAuth2 应用令牌或 Agent 委托令牌的有状态吊销校验。
+// 不更新门户会话的活跃 IP 与 UA；对于独立应用会话低频刷新 last_active_at。
 func (s *AuthService) CheckSessionByID(sessionID string) (*database.User, *database.Session, error) {
 	session, err := s.loadActiveSession(sessionID)
 	if err != nil {
@@ -1035,6 +1044,12 @@ func (s *AuthService) CheckSessionByID(sessionID string) (*database.User, *datab
 	user, err := s.loadActiveUser(session.UserID)
 	if err != nil {
 		return nil, nil, err
+	}
+
+	if session.SessionType == SessionTypeApp && time.Since(session.LastActiveAt) >= 5*time.Minute {
+		now := time.Now()
+		_ = s.db.Model(session).Update("last_active_at", now).Error
+		session.LastActiveAt = now
 	}
 
 	return user, session, nil
@@ -1324,60 +1339,9 @@ func (s *AuthService) CreateSession(userID, ip, userAgent, deviceID string) (*da
 	return s.createSession(userID, ip, userAgent, deviceID)
 }
 
-// createSession generates a session token and stores it in the database.
+// createSession 生成门户主会话（portal），仅占用全局 max_user_sessions 额度。
 func (s *AuthService) createSession(userID, ip, userAgent, deviceID string) (*database.Session, error) {
-	// Enforce session limit per user
-	maxSessions := database.GetSettingInt(s.db, "max_user_sessions", 10)
-	var activeSessions []database.Session
-	if err := s.db.Where("user_id = ? AND expires_at > ?", userID, time.Now()).Order("created_at ASC").Find(&activeSessions).Error; err == nil {
-		numToDelete := len(activeSessions) - maxSessions + 1
-		if numToDelete > 0 {
-			for i := 0; i < numToDelete && i < len(activeSessions); i++ {
-				s.db.Delete(&database.Session{}, "id = ?", activeSessions[i].ID)
-				s.LogAudit(userID, "session_auto_revoke", ip, userAgent, map[string]interface{}{
-					"revoked_session_id": activeSessions[i].ID,
-					"revoked_session_ip": activeSessions[i].IPAddress,
-				})
-			}
-		}
-	}
-
-	sessionToken := uuid.New().String()
-	tokenHash := hashToken(sessionToken)
-
-	expiry := s.GetSessionExpiry()
-	session := &database.Session{
-		ID:           uuid.New().String(),
-		UserID:       userID,
-		TokenHash:    tokenHash,
-		IPAddress:    ip,
-		LastActiveIP: ip,
-		UserAgent:    userAgent,
-		DeviceID:     deviceID,
-		ExpiresAt:    time.Now().Add(expiry),
-		LastActiveAt: time.Now(),
-	}
-
-	if err := s.db.Create(session).Error; err != nil {
-		return nil, fmt.Errorf("create session: %w", err)
-	}
-
-	// Record initial IP history track
-	ipHistory := &database.SessionIPHistory{
-		ID:        uuid.New().String(),
-		SessionID: session.ID,
-		IPAddress: ip,
-		Location:  s.ipService.Lookup(ip),
-		CreatedAt: time.Now(),
-	}
-	if err := s.db.Create(ipHistory).Error; err != nil {
-		// Log the error but don't fail session creation
-		fmt.Printf("[AUTH] Failed to create initial IP history for session %s: %v\n", session.ID, err)
-	}
-
-	// Store the raw token temporarily so the handler can set the cookie
-	session.TokenHash = sessionToken
-	return session, nil
+	return s.createSessionWithOptions(userID, ip, userAgent, deviceID, SessionCreateOptions{SessionType: SessionTypePortal})
 }
 
 // hashToken creates a SHA-256 hash of the token.
@@ -1387,7 +1351,7 @@ func hashToken(token string) string {
 }
 
 // RecoverAccount restores a user account from pending cancellation.
-func (s *AuthService) RecoverAccount(userID, password, ip, userAgent, deviceID string) (*database.User, *database.Session, error) {
+func (s *AuthService) RecoverAccount(userID, password, ip, userAgent, deviceID string, opts ...SessionCreateOptions) (*database.User, *database.Session, error) {
 	var user database.User
 	if err := s.db.First(&user, "id = ?", userID).Error; err != nil {
 		return nil, nil, ErrUserNotFound
@@ -1412,7 +1376,7 @@ func (s *AuthService) RecoverAccount(userID, password, ip, userAgent, deviceID s
 	}
 
 	// Create session
-	session, err := s.createSession(user.ID, ip, userAgent, deviceID)
+	session, err := s.createSessionWithOptions(user.ID, ip, userAgent, deviceID, resolveSessionOptions(opts...))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1420,7 +1384,7 @@ func (s *AuthService) RecoverAccount(userID, password, ip, userAgent, deviceID s
 	return &user, session, nil
 }
 
-func (s *AuthService) RecoverAccountWithToken(userID, tempToken, ip, userAgent, deviceID string) (*database.User, *database.Session, error) {
+func (s *AuthService) RecoverAccountWithToken(userID, tempToken, ip, userAgent, deviceID string, opts ...SessionCreateOptions) (*database.User, *database.Session, error) {
 	var user database.User
 	if err := s.db.First(&user, "id = ?", userID).Error; err != nil {
 		return nil, nil, ErrUserNotFound
@@ -1453,7 +1417,7 @@ func (s *AuthService) RecoverAccountWithToken(userID, tempToken, ip, userAgent, 
 	}
 
 	// Create session
-	session, err := s.createSession(user.ID, ip, userAgent, deviceID)
+	session, err := s.createSessionWithOptions(user.ID, ip, userAgent, deviceID, resolveSessionOptions(opts...))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1676,7 +1640,7 @@ func (s *AuthService) checkTwoFactorRequirement(user *database.User, ip, userAge
 	return "", false
 }
 
-func (s *AuthService) VerifyTwoFactorCode(userID, method, code, tempToken, ip, userAgent, deviceID string) (*database.User, *database.Session, error) {
+func (s *AuthService) VerifyTwoFactorCode(userID, method, code, tempToken, ip, userAgent, deviceID string, opts ...SessionCreateOptions) (*database.User, *database.Session, error) {
 	var user database.User
 	err := s.db.First(&user, "id = ?", userID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -1802,7 +1766,7 @@ func (s *AuthService) VerifyTwoFactorCode(userID, method, code, tempToken, ip, u
 		return nil, nil, err
 	}
 
-	session, err := s.createSession(user.ID, ip, userAgent, deviceID)
+	session, err := s.createSessionWithOptions(user.ID, ip, userAgent, deviceID, resolveSessionOptions(opts...))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1876,7 +1840,7 @@ func (s *AuthService) InitTwoFactorSetup(userID, tempToken, deviceID string) (st
 	return secret, keyURI, backupCodes, nil
 }
 
-func (s *AuthService) ConfirmTwoFactorSetup(userID, code, tempToken, ip, userAgent, deviceID string) (*database.Session, error) {
+func (s *AuthService) ConfirmTwoFactorSetup(userID, code, tempToken, ip, userAgent, deviceID string, opts ...SessionCreateOptions) (*database.Session, error) {
 	var user database.User
 	err := s.db.First(&user, "id = ?", userID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -1928,7 +1892,7 @@ func (s *AuthService) ConfirmTwoFactorSetup(userID, code, tempToken, ip, userAge
 	// Create session if it was pre-login forced enrollment setup
 	var session *database.Session
 	if tempToken != "" {
-		session, err = s.createSession(user.ID, ip, userAgent, deviceID)
+		session, err = s.createSessionWithOptions(user.ID, ip, userAgent, deviceID, resolveSessionOptions(opts...))
 		if err != nil {
 			return nil, err
 		}
@@ -2242,6 +2206,7 @@ func (s *AuthService) BindSocialToExistingUser(
 	ip string,
 	userAgent string,
 	deviceID string,
+	opts ...SessionCreateOptions,
 ) (*database.User, *database.Session, error) {
 	// 1. Verify temporary social token
 	tempLogin, err := s.GetTempSocialLogin(tempSocialToken)
@@ -2254,7 +2219,7 @@ func (s *AuthService) BindSocialToExistingUser(
 
 	if twoFactorTempToken != "" {
 		// 2FA verification path
-		user, session, err = s.VerifyTwoFactorCode(userID, method, code, twoFactorTempToken, ip, userAgent, deviceID)
+		user, session, err = s.VerifyTwoFactorCode(userID, method, code, twoFactorTempToken, ip, userAgent, deviceID, opts...)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -2265,7 +2230,7 @@ func (s *AuthService) BindSocialToExistingUser(
 		}
 
 		if password != "" {
-			user, session, err = s.Login(identifier, password, ip, userAgent, deviceID)
+			user, session, err = s.Login(identifier, password, ip, userAgent, deviceID, opts...)
 			if err != nil {
 				return nil, nil, err // Can be TwoFactorError
 			}
@@ -2286,7 +2251,7 @@ func (s *AuthService) BindSocialToExistingUser(
 				return nil, nil, fmt.Errorf("查找账户失败: %w", err)
 			}
 
-			user, session, err = s.LoginWithCode(identifier, code, method, ip, userAgent, deviceID)
+			user, session, err = s.LoginWithCode(identifier, code, method, ip, userAgent, deviceID, opts...)
 			if err != nil {
 				return nil, nil, err // Can be TwoFactorError
 			}
@@ -2308,7 +2273,7 @@ func (s *AuthService) BindSocialToExistingUser(
 
 	// If there's already a session from Login/Verify2FA, we might replace or keep it.
 	// LinkSocialIdentity will create a fresh session for the linked user.
-	linkedUser, linkedSession, err := s.LinkSocialIdentity(user.ID, tempLogin.Provider, userInfo, ip, userAgent, deviceID)
+	linkedUser, linkedSession, err := s.LinkSocialIdentity(user.ID, tempLogin.Provider, userInfo, ip, userAgent, deviceID, opts...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -2353,6 +2318,7 @@ func (s *AuthService) BindSocialToNewUserWithAvatar(
 	ip string,
 	userAgent string,
 	deviceID string,
+	opts ...SessionCreateOptions,
 ) (*database.User, *database.Session, error) {
 	// 1. Verify temporary social token
 	tempLogin, err := s.GetTempSocialLogin(tempSocialToken)
@@ -2403,7 +2369,7 @@ func (s *AuthService) BindSocialToNewUserWithAvatar(
 	}
 
 	syncDefaultAvatar := trimmedAvatarData == "" && normalizedMode != "default"
-	linkedUser, session, err := s.linkSocialIdentity(user.ID, tempLogin.Provider, userInfo, ip, userAgent, deviceID, syncDefaultAvatar)
+	linkedUser, session, err := s.linkSocialIdentity(user.ID, tempLogin.Provider, userInfo, ip, userAgent, deviceID, syncDefaultAvatar, opts...)
 	if err != nil {
 		return nil, nil, err
 	}

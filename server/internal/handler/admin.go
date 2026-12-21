@@ -387,8 +387,11 @@ func (h *AdminHandler) CreateApp(w http.ResponseWriter, r *http.Request) {
 		HomepageURL          string   `json:"homepage_url"`
 		ForceHTTPS           bool     `json:"force_https"`
 		IsLaxRedirect        bool     `json:"is_lax_redirect"`
-		AppType              string   `json:"app_type"`
-		AllowAutoRegister    bool     `json:"allow_auto_register"`
+		AppType               string   `json:"app_type"`
+		AllowAutoRegister     bool     `json:"allow_auto_register"`
+		SessionMode           string   `json:"session_mode"`
+		MaxAppSessionsPerUser *int     `json:"max_app_sessions_per_user"`
+		AppSessionTTLHours    *int     `json:"app_session_ttl_hours"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
@@ -413,10 +416,27 @@ func (h *AdminHandler) CreateApp(w http.ResponseWriter, r *http.Request) {
 		req.AppType = "universal"
 	}
 
+	maxAppSessions := 5
+	if req.MaxAppSessionsPerUser != nil {
+		maxAppSessions = *req.MaxAppSessionsPerUser
+	}
+	ttlHours := 0
+	if req.AppSessionTTLHours != nil {
+		ttlHours = *req.AppSessionTTLHours
+	}
+	sessionMode, err := service.ValidateSessionPolicy(req.SessionMode, maxAppSessions, ttlHours)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
 	app, clientSecret, err := h.oauthService.CreateApplication(req.Name, req.RedirectURIs, req.AllowedScopes, req.IsConfidential, req.BackchannelLogoutURI, req.LogoURL, req.HomepageURL, req.ForceHTTPS, req.IsLaxRedirect, req.AppType, req.AllowAutoRegister)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "创建应用失败"})
 		return
+	}
+	if updated, err := h.oauthService.UpdateApplicationSessionPolicy(app.ID, sessionMode, maxAppSessions, ttlHours); err == nil {
+		app = updated
 	}
 
 	writeJSON(w, http.StatusCreated, map[string]interface{}{
@@ -439,9 +459,12 @@ func (h *AdminHandler) UpdateApp(w http.ResponseWriter, r *http.Request) {
 		HomepageURL          string   `json:"homepage_url"`
 		ForceHTTPS           bool     `json:"force_https"`
 		IsLaxRedirect        bool     `json:"is_lax_redirect"`
-		AppType              string   `json:"app_type"`
-		AllowAutoRegister    bool     `json:"allow_auto_register"`
-		IsConfidential       bool     `json:"is_confidential"`
+		AppType               string   `json:"app_type"`
+		AllowAutoRegister     bool     `json:"allow_auto_register"`
+		IsConfidential        bool     `json:"is_confidential"`
+		SessionMode           string   `json:"session_mode"`
+		MaxAppSessionsPerUser *int     `json:"max_app_sessions_per_user"`
+		AppSessionTTLHours    *int     `json:"app_session_ttl_hours"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
@@ -452,10 +475,37 @@ func (h *AdminHandler) UpdateApp(w http.ResponseWriter, r *http.Request) {
 		req.AppType = "universal"
 	}
 
+	existingApp, err := h.oauthService.GetApplication(appID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "应用不存在"})
+		return
+	}
+
+	sessionMode := existingApp.SessionMode
+	if req.SessionMode != "" {
+		sessionMode = req.SessionMode
+	}
+	maxAppSessions := existingApp.MaxAppSessionsPerUser
+	if req.MaxAppSessionsPerUser != nil {
+		maxAppSessions = *req.MaxAppSessionsPerUser
+	}
+	ttlHours := existingApp.AppSessionTTLHours
+	if req.AppSessionTTLHours != nil {
+		ttlHours = *req.AppSessionTTLHours
+	}
+	sessionMode, err = service.ValidateSessionPolicy(sessionMode, maxAppSessions, ttlHours)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
 	app, err := h.oauthService.UpdateApplication(appID, req.Name, req.RedirectURIs, req.AllowedScopes, req.BackchannelLogoutURI, req.LogoURL, req.HomepageURL, req.ForceHTTPS, req.IsLaxRedirect, req.AppType, req.AllowAutoRegister, req.IsConfidential)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
+	}
+	if updated, err := h.oauthService.UpdateApplicationSessionPolicy(app.ID, sessionMode, maxAppSessions, ttlHours); err == nil {
+		app = updated
 	}
 
 	writeJSON(w, http.StatusOK, app)
@@ -1259,6 +1309,16 @@ func (h *AdminHandler) GetUserSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 批量读取应用信息，为应用独立会话补充名称、Logo 与并发上限
+	appsByClientID := map[string]database.Application{}
+	var allApps []database.Application
+	if err := h.db.Select("id, name, client_id, logo_url, max_app_sessions_per_user").Find(&allApps).Error; err == nil {
+		for _, a := range allApps {
+			appsByClientID[a.ClientID] = a
+		}
+	}
+	portalLimit := database.GetSettingInt(h.db, "max_user_sessions", 10)
+
 	type ipHistoryResponse struct {
 		IPAddress string    `json:"ip_address"`
 		Location  string    `json:"location"`
@@ -1267,6 +1327,10 @@ func (h *AdminHandler) GetUserSessions(w http.ResponseWriter, r *http.Request) {
 
 	type sessionResponse struct {
 		database.Session
+		ClientName         string              `json:"client_name"`
+		ClientLogoURL      string              `json:"client_logo_url"`
+		AppMaxSessions     int                 `json:"app_max_sessions"`
+		PortalLimit        int                 `json:"portal_limit"`
 		Location           string              `json:"location"`
 		LastActiveLocation string              `json:"last_active_location"`
 		IPHistory          []ipHistoryResponse `json:"ip_history"`
@@ -1286,8 +1350,28 @@ func (h *AdminHandler) GetUserSessions(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		if s.SessionType == "" {
+			s.SessionType = service.SessionTypePortal
+		}
+		clientName := ""
+		clientLogo := ""
+		appMax := 0
+		if s.ClientID != "" {
+			if a, ok := appsByClientID[s.ClientID]; ok {
+				clientName = a.Name
+				clientLogo = a.LogoURL
+				appMax = a.MaxAppSessionsPerUser
+			} else {
+				clientName = s.ClientID
+			}
+		}
+
 		res[i] = sessionResponse{
 			Session:            s,
+			ClientName:         clientName,
+			ClientLogoURL:      clientLogo,
+			AppMaxSessions:     appMax,
+			PortalLimit:        portalLimit,
 			Location:           formatFullLocation(h.ipService.Lookup(s.IPAddress)),
 			LastActiveLocation: formatFullLocation(h.ipService.Lookup(s.LastActiveIP)),
 			IPHistory:          historyRes,
@@ -1347,6 +1431,66 @@ func (h *AdminHandler) RevokeUserSession(w http.ResponseWriter, r *http.Request)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]string{"message": "会话已成功撤销"})
+}
+
+// RevokeUserAppSessions handles DELETE /api/admin/users/{id}/sessions/apps/{clientId}（强制下线用户某应用全部独立会话）。
+func (h *AdminHandler) RevokeUserAppSessions(w http.ResponseWriter, r *http.Request) {
+	userID := chi.URLParam(r, "id")
+	clientID := strings.TrimSpace(chi.URLParam(r, "clientId"))
+	if clientID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "缺少 client_id 参数"})
+		return
+	}
+
+	var user database.User
+	if err := h.db.First(&user, "id = ?", userID).Error; err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "用户不存在"})
+		return
+	}
+
+	currentUser := middleware.UserFromContext(r.Context())
+	if !canOperateOnUser(currentUser, &user) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权强退超级管理员会话"})
+		return
+	}
+
+	var appSessions []database.Session
+	if err := h.db.Where("user_id = ? AND session_type = ? AND client_id = ?",
+		userID, service.SessionTypeApp, clientID).Find(&appSessions).Error; err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "查询应用会话失败"})
+		return
+	}
+
+	ids := make([]string, 0, len(appSessions))
+	for _, s := range appSessions {
+		ids = append(ids, s.ID)
+	}
+	if len(ids) > 0 {
+		if h.tokenService != nil {
+			h.tokenService.TriggerBackchannelLogout(ids)
+		} else {
+			_ = h.db.Model(&database.RefreshToken{}).Where("session_id IN ?", ids).Update("is_revoked", true).Error
+		}
+		if err := h.db.Where("id IN ?", ids).Delete(&database.Session{}).Error; err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "撤销应用会话失败"})
+			return
+		}
+	}
+
+	if currentUser != nil {
+		h.userService.LogAudit(currentUser.ID, "admin_revoke_app_sessions", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"target_user_id":  userID,
+			"target_username": user.Username,
+			"client_id":       clientID,
+			"session_type":    service.SessionTypeApp,
+			"count":           len(ids),
+		})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"message": "已强退该应用全部会话",
+		"revoked": len(ids),
+	})
 }
 
 // GetUserPasskeys handles GET /api/admin/users/{id}/passkeys.

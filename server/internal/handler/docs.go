@@ -63,7 +63,9 @@ func (h *DocsHandler) HandleAIDocs(w http.ResponseWriter, r *http.Request) {
 | **用户授权页** | GET | {BASE_URL}/api/oauth/authorize | 浏览器访问 | 发起 OAuth2 授权码登录流程 |
 | **令牌换取** | POST | {BASE_URL}/api/oauth/token | client_secret / PKCE | 换取 access_token、id_token、refresh_token |
 | **获取用户信息** | GET | {BASE_URL}/api/oauth/userinfo | Bearer Token | 获取已授权用户的详细画像信息 |
-| **吊销令牌** | POST | {BASE_URL}/api/oauth/token/revoke | client_secret | 吊销指定的 access_token 或 refresh_token |
+| **校验令牌** | POST | {BASE_URL}/api/oauth/introspect | client_secret | 校验 Access Token / Refresh Token 及其绑定会话是否存活 |
+| **吊销令牌** | POST | {BASE_URL}/api/oauth/token/revoke | client_secret | 吊销指定的 access_token 或 refresh_token（联动销毁独立应用会话） |
+| **单点登出** | GET / POST | {BASE_URL}/api/auth/logout | 无需签名 | 支持 id_token_hint 或 client_id + session_scope=app 精准退出应用而不影响门户 |
 | **小程序原生登录** | POST | {BASE_URL}/api/miniapp/login | client_id + wx.login code | 推荐入口：服务端代换 unionid（唯一身份标识），直接签发 Token |
 | **小程序手机号绑定** | POST | {BASE_URL}/api/miniapp/phone-bind | Bearer Token | 用 getPhoneNumber 的动态 code 换取并绑定真实手机号 |
 | **读取 / 修改资料** | GET / PUT | {BASE_URL}/api/user/profile | Bearer Token | 用户名、昵称、头像等资料的读取与修改 |
@@ -256,7 +258,18 @@ GET {BASE_URL}/api/oauth/authorize?
   &state=RANDOM_STATE_STRING
   &code_challenge=CODE_CHALLENGE_FOR_PKCE
   &code_challenge_method=S256
+  &session_scope=app            # 可选（hybrid 模式下显式声明独立应用会话；兼容 client_type=app）
+  &client_platform=android      # 可选：android/ios/windows/macos/linux/tv/wechat/web（兼容 device_type）
 ` + "```" + `
+
+#### 应用级独立会话策略（session_mode）对照
+
+| 应用配置 ` + "`session_mode`" + ` | 是否传 ` + "`session_scope=app`" + ` | 实际会话类型 | 额度计数与淘汰规则 | 是否写入/覆写浏览器 ` + "`sso_session`" + ` |
+| :--- | :--- | :--- | :--- | :--- |
+| ` + "`portal`" + `（默认，兼容老客户端） | 任意 | ` + "`portal`" + ` | 计入门户全局配额（默认 10） | 是 |
+| ` + "`app`" + `（纯独立客户端） | 任意 | ` + "`app`" + ` | 按 ` + "`(user_id, client_id)`" + ` 独立计数，超限仅淘汰本应用最旧会话（0 不限） | **否**（仅用短时流态 Cookie） |
+| ` + "`hybrid`" + `（混合 Web + 原生端） | 是（或 ` + "`client_type=app`" + `） | ` + "`app`" + ` | 按 ` + "`(user_id, client_id)`" + ` 独立计数，与门户彻底隔离 | **否** |
+| ` + "`hybrid`" + `（混合 Web + 原生端） | 否 | ` + "`portal`" + ` | 计入门户全局配额 | 是 |
 
 ### 4.2 换取令牌 (Token Exchange)
 用户同意授权后，SSO 重定向至您的回调地址并附带 code 参数。在您的后端请求：
@@ -305,8 +318,24 @@ Authorization: Bearer <access_token>
 ` + "```" + `
 > **重要安全规范**：请下游应用一律使用 ` + "`sub`" + `（全局唯一真实 UID）作为用户主键与外键关联。本认证中枢不向应用返回易变的 ` + "`username`" + `，从架构上彻底防止下游应用错用用户名导致改名后数据关联失效或冲突。
 
-### 4.4 单点登出通知 (Back-channel Logout)
-如果应用配置了 ` + "`backchannel_logout_uri`" + `，当用户在 SSO 退出登录时，SSO 会主动向该地址发送 POST 请求：
+### 4.4 单点登出与精准退出 (RP-Initiated & Back-channel Logout)
+
+OIDC Discovery 元数据端点已声明 ` + "`end_session_endpoint`" + `、` + "`backchannel_logout_supported: true`" + ` 与 ` + "`backchannel_logout_session_supported: true`" + `（JWT 中携带 ` + "`sid`" + `）。
+
+#### 4.4.1 主动登出（支持应用级精准退出）
+` + "```http" + `
+# 方式 1：携带 id_token_hint 精确销毁签发该令牌的会话（推荐，支持已过期令牌）
+GET {BASE_URL}/api/auth/logout?id_token_hint=<ID_TOKEN>&post_logout_redirect_uri=<REDIRECT_URI>&state=<STATE>
+
+# 方式 2：按 client_id + session_scope=app 精准退出当前用户的该应用会话（绝不影响浏览器门户 sso_session）
+POST {BASE_URL}/api/auth/logout
+Content-Type: application/json
+
+{ "client_id": "YOUR_CLIENT_ID", "session_scope": "app" }
+` + "```" + `
+
+#### 4.4.2 后端通知 (Back-channel Logout)
+如果应用配置了 ` + "`backchannel_logout_uri`" + `，当对应会话被注销、强退或超限淘汰时，SSO 会主动向该地址发送 POST 请求；若被注销的是 ` + "`app`" + ` 独立会话，**仅向所属 ` + "`client_id`" + ` 推送**精确包含 ` + "`sub`" + `、` + "`aud`" + ` 与 ` + "`sid`" + ` 的 RS256 ` + "`logout_token`" + `：
 ` + "```http" + `
 POST <backchannel_logout_uri>
 Content-Type: application/x-www-form-urlencoded

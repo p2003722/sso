@@ -75,6 +75,52 @@ func (s *SessionService) RevokeAllUserSessions(userID string) error {
 	return nil
 }
 
+// GetSessionByIDForUser 查询指定用户下未过期的单条会话。
+func (s *SessionService) GetSessionByIDForUser(userID, sessionID string) (*database.Session, error) {
+	var session database.Session
+	err := s.db.Where("id = ? AND user_id = ?", sessionID, userID).First(&session).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, errors.New("session not found")
+		}
+		return nil, fmt.Errorf("find session: %w", err)
+	}
+	return &session, nil
+}
+
+// GetUserAppSessions 查询指定用户在某个应用下的全部活跃独立会话。
+func (s *SessionService) GetUserAppSessions(userID, clientID string) ([]database.Session, error) {
+	var sessions []database.Session
+	err := s.db.Where("user_id = ? AND session_type = ? AND client_id = ? AND expires_at > ?",
+		userID, SessionTypeApp, clientID, time.Now()).
+		Order("last_active_at DESC").
+		Find(&sessions).Error
+	if err != nil {
+		return nil, fmt.Errorf("find app sessions: %w", err)
+	}
+	return sessions, nil
+}
+
+// RevokeUserAppSessions 删除指定用户在某个应用下的全部独立会话。
+func (s *SessionService) RevokeUserAppSessions(userID, clientID string) (int64, error) {
+	result := s.db.Where("user_id = ? AND session_type = ? AND client_id = ?",
+		userID, SessionTypeApp, clientID).Delete(&database.Session{})
+	if result.Error != nil {
+		return 0, fmt.Errorf("delete app sessions: %w", result.Error)
+	}
+	return result.RowsAffected, nil
+}
+
+// RevokeOtherPortalSessions 删除指定用户除当前会话外的全部门户主会话，不影响应用独立会话。
+func (s *SessionService) RevokeOtherPortalSessions(userID, exceptSessionID string) error {
+	result := s.db.Where("user_id = ? AND (session_type = ? OR session_type = '') AND id != ?",
+		userID, SessionTypePortal, exceptSessionID).Delete(&database.Session{})
+	if result.Error != nil {
+		return fmt.Errorf("delete portal sessions: %w", result.Error)
+	}
+	return nil
+}
+
 // GetSessionIPHistory returns the IP history for a specific session.
 func (s *SessionService) GetSessionIPHistory(sessionID string) ([]database.SessionIPHistory, error) {
 	var history []database.SessionIPHistory

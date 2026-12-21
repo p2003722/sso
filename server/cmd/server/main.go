@@ -84,6 +84,8 @@ func main() {
 	// Initialize services
 	authService := service.NewAuthService(db, cfg.SessionExpiry, ipService)
 	tokenService := service.NewTokenService(db, cfg)
+	// 会话因并发上限被淘汰时，同步触发精准 Back-channel Logout 与 refresh_token 吊销
+	authService.SetOnSessionsRevoked(tokenService.TriggerBackchannelLogout)
 	sessionService := service.NewSessionService(db, cfg.SessionExpiry)
 	userService := service.NewUserService(db, ipService)
 	oauthService := service.NewOAuthService(db)

@@ -439,6 +439,8 @@ func (h *AIHandler) Action(w http.ResponseWriter, r *http.Request) {
 		if len(ids) > 0 {
 			if h.tokenService != nil {
 				h.tokenService.TriggerBackchannelLogout(ids)
+			} else {
+				_ = h.db.Model(&database.RefreshToken{}).Where("session_id IN ?", ids).Update("is_revoked", true).Error
 			}
 			h.db.Where("id IN ?", ids).Delete(&database.Session{})
 		}

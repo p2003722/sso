@@ -153,7 +153,9 @@ export default function LoginForm() {
         throw new Error(data.error || '验证免密登录凭证失败');
       }
 
-      await refreshUser();
+      if (!data.app_auth_flow) {
+        await refreshUser();
+      }
       navigateAfterAuth(router, getRedirectUrl(), { fromLogin: true });
     },
     [getRedirectUrl, refreshUser, router, searchParams],
@@ -338,6 +340,10 @@ export default function LoginForm() {
         body.code = code;
         body.type = 'sms_login';
       }
+      const redirectParam = searchParams.get('redirect') || searchParams.get('return_to') || '';
+      if (redirectParam) {
+        body.redirect = redirectParam;
+      }
 
       const res = await fetch(endpoint, {
         method: 'POST',
@@ -370,7 +376,9 @@ export default function LoginForm() {
         return;
       }
 
-      await refreshUser();
+      if (!data.app_auth_flow) {
+        await refreshUser();
+      }
       navigateAfterAuth(router, getRedirectUrl(), { fromLogin: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : '登录失败，请重试');

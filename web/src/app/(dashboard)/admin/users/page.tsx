@@ -65,6 +65,13 @@ interface IPHistory {
 interface UserSession {
   id: string;
   user_id: string;
+  session_type?: 'portal' | 'app' | string;
+  client_id?: string;
+  client_name?: string;
+  client_logo_url?: string;
+  client_platform?: string;
+  app_max_sessions?: number;
+  portal_limit?: number;
   ip_address: string;
   last_active_ip?: string;
   location?: string;
@@ -108,6 +115,7 @@ const actionTypeLabels: Record<string, string> = {
   admin_reset_2fa: '管理员重置2FA',
   admin_unbind_totp: '管理员解绑验证器',
   admin_revoke_session: '管理员强退会话',
+  admin_revoke_app_sessions: '管理员强退应用会话',
   admin_generate_password_reset_code: '生成密码重置码',
   reset_password_by_admin_code: '重置码重设密码',
   relay_login: '跨端链接登录',
@@ -118,6 +126,7 @@ const actionTypeLabels: Record<string, string> = {
   disable_2fa: '关闭两步验证',
   update_2fa_mode: '更新两步验证模式',
   revoke_other_sessions: '下线其他设备',
+  revoke_app_sessions: '下线应用全部设备',
   unbind_totp: '解绑验证器',
   bind_passkey: '绑定通行密钥',
   login_passkey: '通行密钥登录',
@@ -180,6 +189,7 @@ const actionTypeBadge: Record<string, 'default' | 'success' | 'warning' | 'error
   admin_reset_2fa: 'error',
   admin_unbind_totp: 'error',
   admin_revoke_session: 'error',
+  admin_revoke_app_sessions: 'error',
   admin_generate_password_reset_code: 'warning',
   reset_password_by_admin_code: 'warning',
   relay_login: 'success',
@@ -190,6 +200,7 @@ const actionTypeBadge: Record<string, 'default' | 'success' | 'warning' | 'error
   disable_2fa: 'error',
   update_2fa_mode: 'warning',
   revoke_other_sessions: 'warning',
+  revoke_app_sessions: 'warning',
   unbind_totp: 'error',
   bind_passkey: 'primary',
   login_passkey: 'success',
@@ -381,6 +392,8 @@ function getActionDescription(log: LogEntry) {
       return `客户端 [${clientId || '未知'}] 通过动态注册端点 (RFC 7591) 自助注册`;
     case 'revoke_other_sessions':
       return `${name} 强制下线了该账号的其他所有活动会话`;
+    case 'revoke_app_sessions':
+      return `${name} 下线了应用 [${clientName || clientId || '未知应用'}] 的全部独立会话`;
     case 'unbind_totp':
       return `${name} 解绑了身份验证器 App (TOTP)`;
     case 'bind_passkey':
@@ -405,6 +418,8 @@ function getActionDescription(log: LogEntry) {
       return `${name} 解绑了用户 @${targetUsername} 的身份验证器 App (TOTP)`;
     case 'admin_revoke_session':
       return `${name} 强制下线了用户 @${targetUsername} 的活动会话`;
+    case 'admin_revoke_app_sessions':
+      return `${name} 强退了用户 @${targetUsername} 在应用 [${clientName || clientId || '未知应用'}] 的全部独立会话`;
     default:
       return `${name} 进行了 [${actionTypeLabels[log.action] || log.action}] 操作`;
   }
@@ -652,6 +667,38 @@ export default function AdminUsersPage() {
           showToast('强退请求失败', 'error');
         }
       }
+    );
+  };
+
+  const handleRevokeAppSessions = async (clientId: string, appName: string) => {
+    if (!editModal.user) return;
+    if (isSuperAdminAccount(editModal.user) && !isSuperAdmin) {
+      showToast('无权操作超级管理员账号', 'error');
+      return;
+    }
+    showConfirm(
+      `强退「${appName}」全部会话`,
+      `确定要强制下线该用户在应用「${appName}」下的全部独立设备会话吗？不会影响网页门户或其他应用。`,
+      async () => {
+        try {
+          const res = await fetch(
+            `/api/admin/users/${editModal.user!.id}/sessions/apps/${encodeURIComponent(clientId)}`,
+            {
+              method: 'DELETE',
+              credentials: 'include',
+            },
+          );
+          if (res.ok) {
+            showToast(`已强退「${appName}」的全部独立会话`, 'success');
+            fetchUserSessions(editModal.user!.id);
+          } else {
+            const data = await res.json();
+            showToast(data.error || '强退失败', 'error');
+          }
+        } catch {
+          showToast('强退请求失败', 'error');
+        }
+      },
     );
   };
 
@@ -2042,12 +2089,216 @@ export default function AdminUsersPage() {
           })()}
 
           {modalTab === 'sessions' && (() => {
+            const portalSessions = userSessions.filter((s) => s.session_type !== 'app');
+            const portalLimit = portalSessions[0]?.portal_limit || userSessions[0]?.portal_limit || 10;
+            const appGroupMap = new Map<
+              string,
+              {
+                clientId: string;
+                appName: string;
+                appLogoUrl?: string;
+                maxSessions: number;
+                sessions: UserSession[];
+              }
+            >();
+            for (const s of userSessions) {
+              if (s.session_type !== 'app' || !s.client_id) continue;
+              const existing = appGroupMap.get(s.client_id);
+              if (existing) {
+                existing.sessions.push(s);
+              } else {
+                appGroupMap.set(s.client_id, {
+                  clientId: s.client_id,
+                  appName: s.client_name || s.client_id,
+                  appLogoUrl: s.client_logo_url,
+                  maxSessions: s.app_max_sessions ?? 0,
+                  sessions: [s],
+                });
+              }
+            }
+            const appGroups = Array.from(appGroupMap.values());
+            const formatPlatform = (plat?: string) => {
+              const p = (plat || '').trim().toLowerCase();
+              if (p === 'android') return 'Android';
+              if (p === 'ios') return 'iOS';
+              if (p === 'windows') return 'Windows';
+              if (p === 'macos' || p === 'mac') return 'macOS';
+              if (p === 'linux') return 'Linux';
+              if (p === 'tv') return 'TV';
+              if (p === 'wechat' || p === 'miniapp') return '微信';
+              if (p === 'web') return 'Web';
+              return plat ? plat.toUpperCase() : '未知端';
+            };
             const pageSizeVal = 5;
-            const paginatedSessions = userSessions.slice((sessionsPage - 1) * pageSizeVal, sessionsPage * pageSizeVal);
+            const paginatedPortal = portalSessions.slice((sessionsPage - 1) * pageSizeVal, sessionsPage * pageSizeVal);
+
+            const renderSessionRows = (items: UserSession[], isApp: boolean) =>
+              items.map((session) => {
+                const isExpanded = expandedSessions[session.id];
+                return (
+                  <Fragment key={session.id}>
+                    <tr
+                      onClick={() => setSelectedSession(session)}
+                      className="cursor-pointer transition-colors hover:bg-[var(--bg-hover)]"
+                    >
+                      <td className="break-all px-3 py-2.5">
+                        <div className="tnum font-mono text-[11px] text-[var(--ink-1)]">
+                          <div>
+                            活跃: {session.last_active_ip || session.ip_address}{' '}
+                            {session.last_active_location ? ` ${session.last_active_location}` : ''}
+                          </div>
+                          <div className="mt-0.5 text-[var(--ink-3)]">
+                            登录: {session.ip_address} {session.location ? ` ${session.location}` : ''}
+                          </div>
+                          {session.ip_history && session.ip_history.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleSessionExpand(session.id);
+                              }}
+                              className="mt-1 inline-flex cursor-pointer items-center gap-0.5 border-0 bg-transparent p-0 font-sans text-[11px] font-medium text-[var(--accent)] hover:underline"
+                            >
+                              <Icon icon={isExpanded ? 'lucide:chevron-up' : 'lucide:chevron-down'} width={12} height={12} />
+                              {isExpanded ? '收起轨迹' : `IP 轨迹 (${session.ip_history.length})`}
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 text-[var(--ink-2)]" title={session.user_agent}>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate">{formatUA(session.user_agent)}</span>
+                          {isApp && (
+                            <Badge variant="primary" dot={false}>
+                              {formatPlatform(session.client_platform)}
+                            </Badge>
+                          )}
+                        </div>
+                        {session.device_id && (
+                          <div
+                            className="tnum mt-1 truncate font-mono text-[10.5px] text-[var(--ink-3)]"
+                            title={`完整设备指纹: ${session.device_id}`}
+                          >
+                            指纹: {session.device_id.slice(0, 8)}...{session.device_id.slice(-8)}
+                          </div>
+                        )}
+                      </td>
+                      <td className="tnum px-3 py-2.5 font-mono text-[11px] text-[var(--ink-3)]">
+                        <div className="whitespace-nowrap">活动: {formatDateTime(session.last_active_at)}</div>
+                        <div className="whitespace-nowrap">登录: {formatDateTime(session.created_at)}</div>
+                        <div
+                          className={`whitespace-nowrap ${
+                            new Date(session.expires_at) < new Date() ? 'text-[var(--err)]' : 'text-[var(--ink-3)]'
+                          }`}
+                        >
+                          过期: {formatDateTime(session.expires_at)}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 text-center">
+                        <div
+                          className="flex items-center justify-center gap-1.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setSelectedSession(session)}
+                          >
+                            详情
+                          </Button>
+                          {!isReadOnlySuperAdmin && (
+                            <Button
+                              type="button"
+                              variant="danger-outline"
+                              size="sm"
+                              onClick={() => handleRevokeSession(session.id)}
+                            >
+                              强退
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+
+                    {/* Collapsible IP History Timeline Row */}
+                    {isExpanded && session.ip_history && (
+                      <tr className="bg-[var(--bg-sunken)]">
+                        <td colSpan={4} className="px-4 py-3">
+                          <div className="mb-2.5 flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ink-2)]">
+                            <Icon icon="lucide:route" width={13} height={13} />
+                            <span>该会话的 IP 漂移轨迹</span>
+                          </div>
+                          <div className="flex flex-col">
+                            {session.ip_history.map((hist, index) => (
+                              <div key={index} className="flex min-h-[40px] gap-3">
+                                <div className="flex w-4 shrink-0 flex-col items-center">
+                                  <div
+                                    className={`h-2 w-0.5 ${
+                                      index === 0 ? 'bg-transparent' : 'bg-[var(--border-hairline)]'
+                                    }`}
+                                  />
+                                  <div
+                                    className={`h-2.5 w-2.5 shrink-0 rounded-full border-2 ${
+                                      index === 0
+                                        ? 'border-[var(--accent)] bg-[var(--accent)]'
+                                        : 'border-[var(--border-strong)] bg-[var(--bg-surface)]'
+                                    }`}
+                                  />
+                                  <div
+                                    className={`w-0.5 flex-1 ${
+                                      index === session.ip_history!.length - 1
+                                        ? 'bg-transparent'
+                                        : 'bg-[var(--border-hairline)]'
+                                    }`}
+                                  />
+                                </div>
+                                <div
+                                  className={`flex-1 text-[11.5px] ${
+                                    index === session.ip_history!.length - 1 ? 'pb-0' : 'pb-3'
+                                  }`}
+                                >
+                                  <div className="flex flex-wrap items-center gap-2 leading-snug">
+                                    <span className="tnum font-mono font-medium text-[var(--ink-1)]">
+                                      {hist.ip_address}
+                                    </span>
+                                    <span className="text-[11px] text-[var(--ink-3)]">
+                                      {hist.location || '未知归属地'}
+                                    </span>
+                                    {index === 0 && (
+                                      <Badge variant="primary" dot={false}>
+                                        最新活跃
+                                      </Badge>
+                                    )}
+                                    {index === session.ip_history!.length - 1 && (
+                                      <Badge variant="default" dot={false}>
+                                        登录初始
+                                      </Badge>
+                                    )}
+                                  </div>
+                                  <div className="tnum mt-1 font-mono text-[10.5px] text-[var(--ink-3)]">
+                                    记录时间: {new Date(hist.created_at).toLocaleString('zh-CN')}
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              });
+
             return (
-              <div className="flex min-h-[320px] flex-col gap-3">
+              <div className="flex min-h-[320px] flex-col gap-4">
                 <div className="flex items-center justify-between gap-2">
-                  <h4 className="text-[13px] font-semibold text-[var(--ink-1)]">活动客户端会话</h4>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="text-[13px] font-semibold text-[var(--ink-1)]">网页门户会话</h4>
+                    <Badge variant="default" dot={false} className="tnum">
+                      {portalSessions.length} / {portalLimit}
+                    </Badge>
+                  </div>
                   {isReadOnlySuperAdmin && (
                     <Badge variant="default" dot={false}>只读查看</Badge>
                   )}
@@ -2058,7 +2309,7 @@ export default function AdminUsersPage() {
                   </div>
                 ) : (
                   <>
-                    <div className="max-h-[350px] overflow-auto rounded-[var(--rad-sm)] border border-[var(--border-hairline)]">
+                    <div className="max-h-[260px] overflow-auto rounded-[var(--rad-sm)] border border-[var(--border-hairline)]">
                       <table className="w-full min-w-[500px] table-fixed border-collapse text-left text-[12px]">
                         <thead>
                           <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-sunken)] text-[var(--ink-3)]">
@@ -2069,174 +2320,96 @@ export default function AdminUsersPage() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[var(--border-hairline)]">
-                          {paginatedSessions.map((session) => {
-                            const isExpanded = expandedSessions[session.id];
-                            return (
-                              <Fragment key={session.id}>
-                                <tr
-                                  onClick={() => setSelectedSession(session)}
-                                  className="cursor-pointer transition-colors hover:bg-[var(--bg-hover)]"
-                                >
-                                  <td className="break-all px-3 py-2.5">
-                                    <div className="tnum font-mono text-[11px] text-[var(--ink-1)]">
-                                      <div>
-                                        活跃: {session.last_active_ip || session.ip_address}{' '}
-                                        {session.last_active_location ? ` ${session.last_active_location}` : ''}
-                                      </div>
-                                      <div className="mt-0.5 text-[var(--ink-3)]">
-                                        登录: {session.ip_address} {session.location ? ` ${session.location}` : ''}
-                                      </div>
-                                      {session.ip_history && session.ip_history.length > 1 && (
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            toggleSessionExpand(session.id);
-                                          }}
-                                          className="mt-1 inline-flex cursor-pointer items-center gap-0.5 border-0 bg-transparent p-0 font-sans text-[11px] font-medium text-[var(--accent)] hover:underline"
-                                        >
-                                          <Icon icon={isExpanded ? 'lucide:chevron-up' : 'lucide:chevron-down'} width={12} height={12} />
-                                          {isExpanded ? '收起轨迹' : `IP 轨迹 (${session.ip_history.length})`}
-                                        </button>
-                                      )}
-                                    </div>
-                                  </td>
-                                  <td className="px-3 py-2.5 text-[var(--ink-2)]" title={session.user_agent}>
-                                    <div className="truncate">{formatUA(session.user_agent)}</div>
-                                    {session.device_id && (
-                                      <div
-                                        className="tnum mt-1 truncate font-mono text-[10.5px] text-[var(--ink-3)]"
-                                        title={`完整设备指纹: ${session.device_id}`}
-                                      >
-                                        指纹: {session.device_id.slice(0, 8)}...{session.device_id.slice(-8)}
-                                      </div>
-                                    )}
-                                  </td>
-                                  <td className="tnum px-3 py-2.5 font-mono text-[11px] text-[var(--ink-3)]">
-                                    <div className="whitespace-nowrap">活动: {formatDateTime(session.last_active_at)}</div>
-                                    <div className="whitespace-nowrap">登录: {formatDateTime(session.created_at)}</div>
-                                    <div
-                                      className={`whitespace-nowrap ${
-                                        new Date(session.expires_at) < new Date() ? 'text-[var(--err)]' : 'text-[var(--ink-3)]'
-                                      }`}
-                                    >
-                                      过期: {formatDateTime(session.expires_at)}
-                                    </div>
-                                  </td>
-                                  <td className="px-3 py-2.5 text-center">
-                                    <div
-                                      className="flex items-center justify-center gap-1.5"
-                                      onClick={(e) => e.stopPropagation()}
-                                    >
-                                      <Button
-                                        type="button"
-                                        variant="secondary"
-                                        size="sm"
-                                        onClick={() => setSelectedSession(session)}
-                                      >
-                                        详情
-                                      </Button>
-                                      {!isReadOnlySuperAdmin && (
-                                        <Button
-                                          type="button"
-                                          variant="danger-outline"
-                                          size="sm"
-                                          onClick={() => handleRevokeSession(session.id)}
-                                        >
-                                          强退
-                                        </Button>
-                                      )}
-                                    </div>
-                                  </td>
-                                </tr>
-
-                                {/* Collapsible IP History Timeline Row */}
-                                {isExpanded && session.ip_history && (
-                                  <tr className="bg-[var(--bg-sunken)]">
-                                    <td colSpan={4} className="px-4 py-3">
-                                      <div className="mb-2.5 flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ink-2)]">
-                                        <Icon icon="lucide:route" width={13} height={13} />
-                                        <span>该会话的 IP 漂移轨迹</span>
-                                      </div>
-                                      <div className="flex flex-col">
-                                        {session.ip_history.map((hist, index) => (
-                                          <div key={index} className="flex min-h-[40px] gap-3">
-                                            <div className="flex w-4 shrink-0 flex-col items-center">
-                                              <div
-                                                className={`h-2 w-0.5 ${
-                                                  index === 0 ? 'bg-transparent' : 'bg-[var(--border-hairline)]'
-                                                }`}
-                                              />
-                                              <div
-                                                className={`h-2.5 w-2.5 shrink-0 rounded-full border-2 ${
-                                                  index === 0
-                                                    ? 'border-[var(--accent)] bg-[var(--accent)]'
-                                                    : 'border-[var(--border-strong)] bg-[var(--bg-surface)]'
-                                                }`}
-                                              />
-                                              <div
-                                                className={`w-0.5 flex-1 ${
-                                                  index === session.ip_history!.length - 1
-                                                    ? 'bg-transparent'
-                                                    : 'bg-[var(--border-hairline)]'
-                                                }`}
-                                              />
-                                            </div>
-                                            <div
-                                              className={`flex-1 text-[11.5px] ${
-                                                index === session.ip_history!.length - 1 ? 'pb-0' : 'pb-3'
-                                              }`}
-                                            >
-                                              <div className="flex flex-wrap items-center gap-2 leading-snug">
-                                                <span className="tnum font-mono font-medium text-[var(--ink-1)]">
-                                                  {hist.ip_address}
-                                                </span>
-                                                <span className="text-[11px] text-[var(--ink-3)]">
-                                                  {hist.location || '未知归属地'}
-                                                </span>
-                                                {index === 0 && (
-                                                  <Badge variant="primary" dot={false}>
-                                                    最新活跃
-                                                  </Badge>
-                                                )}
-                                                {index === session.ip_history!.length - 1 && (
-                                                  <Badge variant="default" dot={false}>
-                                                    登录初始
-                                                  </Badge>
-                                                )}
-                                              </div>
-                                              <div className="tnum mt-1 font-mono text-[10.5px] text-[var(--ink-3)]">
-                                                记录时间: {new Date(hist.created_at).toLocaleString('zh-CN')}
-                                              </div>
-                                            </div>
-                                          </div>
-                                        ))}
-                                      </div>
-                                    </td>
-                                  </tr>
-                                )}
-                              </Fragment>
-                            );
-                          })}
-                          {userSessions.length === 0 && (
+                          {renderSessionRows(paginatedPortal, false)}
+                          {portalSessions.length === 0 && (
                             <tr>
-                              <td colSpan={4} className="py-6 text-center text-[var(--ink-3)]">— 暂无活动会话</td>
+                              <td colSpan={4} className="py-5 text-center text-[var(--ink-3)]">— 暂无网页门户会话</td>
                             </tr>
                           )}
                         </tbody>
                       </table>
                     </div>
 
-                    {userSessions.length > 0 && (
+                    {portalSessions.length > pageSizeVal && (
                       <Pagination
                         page={sessionsPage}
-                        total={userSessions.length}
+                        total={portalSessions.length}
                         pageSize={pageSizeVal}
                         onPageChange={setSessionsPage}
                         showPageNumbers={false}
-                        unitLabel="个会话"
+                        unitLabel="个门户会话"
                       />
                     )}
+
+                    {/* 各应用独立会话 */}
+                    <div className="flex flex-col gap-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h4 className="text-[13px] font-semibold text-[var(--ink-1)]">各应用独立会话</h4>
+                        <Badge variant="primary" dot={false} className="tnum">
+                          {appGroups.length} 个应用 · {userSessions.length - portalSessions.length} 台设备
+                        </Badge>
+                      </div>
+
+                      {appGroups.length === 0 ? (
+                        <div className="rounded-[var(--rad-sm)] border border-[var(--border-hairline)] py-5 text-center text-[12px] text-[var(--ink-3)]">
+                          — 暂无应用独立会话
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-3">
+                          {appGroups.map((group) => (
+                            <div
+                              key={group.clientId}
+                              className="overflow-hidden rounded-[var(--rad-sm)] border border-[var(--border-hairline)]"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-sunken)] px-3 py-2">
+                                <div className="flex min-w-0 items-center gap-2">
+                                  {group.appLogoUrl ? (
+                                    <img
+                                      src={group.appLogoUrl}
+                                      alt={group.appName}
+                                      className="h-5 w-5 shrink-0 rounded-[4px] object-cover"
+                                    />
+                                  ) : (
+                                    <Icon icon="lucide:boxes" width={14} height={14} className="shrink-0 text-[var(--accent)]" />
+                                  )}
+                                  <span className="truncate text-[12.5px] font-semibold text-[var(--ink-1)]">
+                                    {group.appName}
+                                  </span>
+                                  <Badge variant="primary" dot={false} className="tnum">
+                                    {group.sessions.length} / {group.maxSessions === 0 ? '不限' : group.maxSessions}
+                                  </Badge>
+                                </div>
+                                {!isReadOnlySuperAdmin && (
+                                  <Button
+                                    type="button"
+                                    variant="danger-outline"
+                                    size="sm"
+                                    onClick={() => handleRevokeAppSessions(group.clientId, group.appName)}
+                                  >
+                                    强退该应用全部设备
+                                  </Button>
+                                )}
+                              </div>
+                              <div className="max-h-[240px] overflow-auto">
+                                <table className="w-full min-w-[500px] table-fixed border-collapse text-left text-[12px]">
+                                  <thead>
+                                    <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-3)]">
+                                      <th className="w-[34%] px-3 py-2 font-medium">IP / 物理地点</th>
+                                      <th className="w-[24%] px-3 py-2 font-medium">客户端 / 平台</th>
+                                      <th className="w-[22%] px-3 py-2 font-medium">最近活动 / 过期</th>
+                                      <th className="w-[20%] px-3 py-2 text-center font-medium">操作</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-[var(--border-hairline)]">
+                                    {renderSessionRows(group.sessions, true)}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </>
                 )}
                 <div className="mt-auto flex justify-end border-t border-[var(--border-hairline)] pt-4">
@@ -2324,6 +2497,25 @@ export default function AdminUsersPage() {
             <div className="grid grid-cols-1 gap-x-4 gap-y-3 text-[13px] sm:grid-cols-[104px_1fr]">
               <div className="font-medium text-[var(--ink-3)]">会话 ID：</div>
               <div className="tnum break-all font-mono text-[var(--ink-1)]">{selectedSession.id}</div>
+
+              <div className="font-medium text-[var(--ink-3)]">会话类型：</div>
+              <div className="flex flex-wrap items-center gap-2 text-[var(--ink-1)]">
+                {selectedSession.session_type === 'app' ? (
+                  <>
+                    <Badge variant="primary" dot={false}>应用独立会话</Badge>
+                    <span className="text-[12.5px] font-medium">
+                      {selectedSession.client_name || selectedSession.client_id || '未知应用'}
+                    </span>
+                    {selectedSession.client_platform && (
+                      <Badge variant="default" dot={false}>
+                        {selectedSession.client_platform}
+                      </Badge>
+                    )}
+                  </>
+                ) : (
+                  <Badge variant="default" dot={false}>网页门户会话</Badge>
+                )}
+              </div>
 
               <div className="font-medium text-[var(--ink-3)]">设备指纹：</div>
               <div className="break-all font-mono text-[var(--ink-1)]">

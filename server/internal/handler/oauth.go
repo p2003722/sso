@@ -96,23 +96,56 @@ func (h *OAuthHandler) authenticateClient(r *http.Request) (*database.Applicatio
 
 // Authorize handles GET /api/oauth/authorize.
 func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
+	clientID := r.URL.Query().Get("client_id")
+	sessionScopeParam := r.URL.Query().Get("session_scope")
+	clientTypeParam := r.URL.Query().Get("client_type")
+	clientPlatformParam := r.URL.Query().Get("client_platform")
+	if clientPlatformParam == "" {
+		clientPlatformParam = r.URL.Query().Get("device_type")
+	}
+
+	var preloadedApp *database.Application
+	effectiveScope := service.SessionTypePortal
+	if clientID != "" {
+		if a, err := h.oauthService.GetApplicationByClientID(clientID); err == nil && a != nil {
+			preloadedApp = a
+			effectiveScope = resolveEffectiveSessionScope(a, sessionScopeParam, clientTypeParam)
+		}
+	}
+	clientPlatform := service.NormalizeClientPlatform(clientPlatformParam, r.UserAgent())
+
+	// 独立应用模式优先读取短时 sso_app_auth 流态 Cookie（防止覆写或误用门户会话）
 	user := middleware.UserFromContext(r.Context())
+	portalSession := middleware.SessionFromContext(r.Context())
+	var preCreatedAppSession *database.Session
+	if effectiveScope == service.SessionTypeApp && preloadedApp != nil {
+		if appCookie, err := r.Cookie(appAuthSessionCookieName); err == nil && appCookie.Value != "" {
+			if appUser, appSess, err := h.authService.ValidateAppSessionToken(appCookie.Value, preloadedApp.ClientID); err == nil {
+				user = appUser
+				preCreatedAppSession = appSess
+			}
+		}
+	}
+
 	if user == nil {
+		// 处于独立应用模式时写入短时流态 Cookie，使登录/验证码/Passkey/微信无感流程不覆写 sso_session
+		if effectiveScope == service.SessionTypeApp && preloadedApp != nil {
+			setOAuthAppFlowCookie(w, r, h.cfg, preloadedApp.ClientID, clientPlatform)
+		} else {
+			clearOAuthAppFlowCookie(w, r)
+		}
+
 		// Redirect user browser to login page instead of returning 401 JSON
 		authorizeURL := r.URL.String()
 		frontendURL := database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL)
 		loginURL := fmt.Sprintf("%s/login?redirect=%s", frontendURL, url.QueryEscape(authorizeURL))
 
 		// Check if client requested seamless mode or application has allow_auto_register
-		clientID := r.URL.Query().Get("client_id")
 		seamlessParam := r.URL.Query().Get("seamless")
 		modeParam := r.URL.Query().Get("mode")
 		isSeamless := seamlessParam == "wechat" || seamlessParam == "true" || seamlessParam == "1" || modeParam == "wechat_seamless"
-		if !isSeamless && clientID != "" {
-			var app database.Application
-			if err := h.db.Where("client_id = ?", clientID).First(&app).Error; err == nil && app.AllowAutoRegister {
-				isSeamless = true
-			}
+		if !isSeamless && preloadedApp != nil && preloadedApp.AllowAutoRegister {
+			isSeamless = true
 		}
 		if isSeamless {
 			loginURL += "&seamless=wechat"
@@ -122,7 +155,6 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	clientID := r.URL.Query().Get("client_id")
 	redirectURI := r.URL.Query().Get("redirect_uri")
 	responseType := r.URL.Query().Get("response_type")
 	scope := r.URL.Query().Get("scope")
@@ -141,10 +173,15 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Validate client
-	app, err := h.oauthService.GetApplicationByClientID(clientID)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_client"})
-		return
+	app := preloadedApp
+	if app == nil {
+		var err error
+		app, err = h.oauthService.GetApplicationByClientID(clientID)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_client"})
+			return
+		}
+		effectiveScope = resolveEffectiveSessionScope(app, sessionScopeParam, clientTypeParam)
 	}
 
 	// Implement Adaptive HTTPS upgrade:
@@ -201,11 +238,33 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 
 	if hasConsent && scopesCovered(consent.GrantedScopes, scope) {
 		// User has already granted these scopes, proceed to create code directly
-		session := middleware.SessionFromContext(r.Context())
 		var sessionID string
-		if session != nil {
-			sessionID = session.ID
+		if effectiveScope == service.SessionTypeApp {
+			var appSess *database.Session
+			if preCreatedAppSession != nil {
+				appSess = preCreatedAppSession
+			} else {
+				var deviceID string
+				if deviceCookie, err := r.Cookie("device_id"); err == nil && deviceCookie != nil {
+					if rawDeviceID, valid := h.authService.VerifyDeviceID(deviceCookie.Value); valid {
+						deviceID = rawDeviceID
+					}
+				}
+				var sessErr error
+				appSess, sessErr = h.authService.CreateAppSession(user.ID, app, ExtractIP(r), r.UserAgent(), deviceID, clientPlatform)
+				if sessErr != nil {
+					redirectWithError(w, r, redirectURI, state, "server_error", "创建独立应用会话失败")
+					return
+				}
+			}
+			sessionID = appSess.ID
+			// 授权完成只清理短时流态 Cookie，绝不修改或清除门户 sso_session
+			clearAppAuthSessionCookie(w, r)
+			clearOAuthAppFlowCookie(w, r)
+		} else if portalSession != nil {
+			sessionID = portalSession.ID
 		}
+
 		nonce := r.URL.Query().Get("nonce")
 		code, err := h.oauthService.CreateAuthorizationCode(user.ID, app.ID, redirectURI, scope, codeChallenge, codeChallengeMethod, sessionID, nonce)
 		if err != nil {
@@ -214,13 +273,15 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 		}
 
 		h.authService.LogAudit(user.ID, "app_authorize", ExtractIP(r), r.UserAgent(), map[string]interface{}{
-			"app_name":     app.Name,
-			"client_id":    app.ClientID,
-			"silent":       true,
-			"redirect_uri": redirectURI,
-			"scope":        scope,
-			"pkce":         codeChallenge != "",
-			"session_id":   sessionID,
+			"app_name":        app.Name,
+			"client_id":       app.ClientID,
+			"silent":          true,
+			"redirect_uri":    redirectURI,
+			"scope":           scope,
+			"pkce":            codeChallenge != "",
+			"session_id":      sessionID,
+			"session_type":    effectiveScope,
+			"client_platform": clientPlatform,
 		})
 
 		redirectURL, _ := url.Parse(redirectURI)
@@ -242,6 +303,10 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	nonce := r.URL.Query().Get("nonce")
+	var preAppSessionID string
+	if preCreatedAppSession != nil {
+		preAppSessionID = preCreatedAppSession.ID
+	}
 	// Store request params in temporary HttpOnly cookie for Consent page retrieval
 	authReq := oauthAuthRequest{
 		ClientID:            clientID,
@@ -251,6 +316,9 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 		CodeChallenge:       codeChallenge,
 		CodeChallengeMethod: codeChallengeMethod,
 		Nonce:               nonce,
+		SessionScope:        effectiveScope,
+		ClientPlatform:      clientPlatform,
+		AppSessionID:        preAppSessionID,
 	}
 
 	authReqBytes, err := json.Marshal(authReq)
@@ -371,7 +439,7 @@ func (h *OAuthHandler) handleAuthorizationCodeGrant(w http.ResponseWriter, r *ht
 		return
 	}
 
-	refreshToken, err := h.tokenService.GenerateRefreshToken(user, ac.AppID)
+	refreshToken, err := h.tokenService.GenerateRefreshTokenWithSession(user, ac.AppID, ac.SessionID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error"})
 		return
@@ -388,10 +456,14 @@ func (h *OAuthHandler) handleAuthorizationCodeGrant(w http.ResponseWriter, r *ht
 		}
 	}
 
+	expiresIn := int(h.tokenService.GetJWTExpiry().Seconds())
+	if expiresIn <= 0 {
+		expiresIn = 900
+	}
 	resp := map[string]interface{}{
 		"access_token":  accessToken,
 		"token_type":    "Bearer",
-		"expires_in":    900, // 15 minutes
+		"expires_in":    expiresIn,
 		"refresh_token": refreshToken,
 		"scope":         ac.Scopes,
 	}
@@ -431,7 +503,8 @@ func (h *OAuthHandler) RevokeToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := h.authenticateClient(r); err != nil {
+	app, err := h.authenticateClient(r)
+	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]interface{}{"error": "invalid_client", "error_description": err.Error()})
 		return
 	}
@@ -442,8 +515,28 @@ func (h *OAuthHandler) RevokeToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Try to revoke as refresh token (access tokens are stateless and can't be revoked)
-	_ = h.tokenService.RevokeRefreshToken(token)
+	// 1. 优先按 refresh_token 吊销，并联动销毁绑定的独立应用会话（绝不影响门户主会话）
+	if rt, err := h.tokenService.FindRefreshToken(token); err == nil && rt != nil {
+		if rt.AppID == app.ID {
+			_ = h.tokenService.RevokeRefreshTokenFamily(rt.FamilyID)
+			if rt.SessionID != "" {
+				var sess database.Session
+				if err := h.db.Where("id = ? AND session_type = ? AND client_id = ?", rt.SessionID, service.SessionTypeApp, app.ClientID).First(&sess).Error; err == nil {
+					h.tokenService.TriggerBackchannelLogout([]string{sess.ID})
+					_ = h.authService.Logout(sess.ID)
+				}
+			}
+		}
+	} else {
+		// 2. 回退尝试按 Access Token 解析，若绑定当前应用的独立会话则同步销毁
+		if claims, err := h.tokenService.ValidateAccessToken(token, app.ClientID); err == nil && claims.SessionID != "" {
+			var sess database.Session
+			if err := h.db.Where("id = ? AND session_type = ? AND client_id = ?", claims.SessionID, service.SessionTypeApp, app.ClientID).First(&sess).Error; err == nil {
+				h.tokenService.TriggerBackchannelLogout([]string{sess.ID})
+				_ = h.authService.Logout(sess.ID)
+			}
+		}
+	}
 
 	// Always return 200 per RFC 7009
 	writeJSON(w, http.StatusOK, map[string]string{"message": "凭证已撤销"})
@@ -539,6 +632,22 @@ type oauthAuthRequest struct {
 	CodeChallenge       string `json:"code_challenge"`
 	CodeChallengeMethod string `json:"code_challenge_method"`
 	Nonce               string `json:"nonce,omitempty"`
+	SessionScope        string `json:"session_scope,omitempty"`
+	ClientPlatform      string `json:"client_platform,omitempty"`
+	AppSessionID        string `json:"app_session_id,omitempty"`
+}
+
+func (h *OAuthHandler) resolveConsentActor(r *http.Request, authReq *oauthAuthRequest) (*database.User, *database.Session) {
+	user := middleware.UserFromContext(r.Context())
+	sess := middleware.SessionFromContext(r.Context())
+	if authReq != nil && authReq.SessionScope == service.SessionTypeApp && authReq.ClientID != "" {
+		if appCookie, err := r.Cookie(appAuthSessionCookieName); err == nil && appCookie.Value != "" {
+			if appUser, appSess, err := h.authService.ValidateAppSessionToken(appCookie.Value, authReq.ClientID); err == nil {
+				return appUser, appSess
+			}
+		}
+	}
+	return user, sess
 }
 
 // GetConsentInfo handles GET /api/oauth/consent.
@@ -587,45 +696,50 @@ func (h *OAuthHandler) GetConsentInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user := middleware.UserFromContext(r.Context())
+	baseURL := database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL)
+
+	var parsedAuthReq *oauthAuthRequest
+	cookie, err := r.Cookie("oauth_auth_request")
+	if err == nil && cookie != nil {
+		if decodedVal, err := url.QueryUnescape(cookie.Value); err == nil {
+			var authReq oauthAuthRequest
+			if err := json.Unmarshal([]byte(decodedVal), &authReq); err == nil {
+				parsedAuthReq = &authReq
+			}
+		}
+	}
+
+	user, _ := h.resolveConsentActor(r, parsedAuthReq)
 	if user == nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "需要登录"})
 		return
 	}
 
-	baseURL := database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL)
-
-	cookie, err := r.Cookie("oauth_auth_request")
-	if err == nil && cookie != nil {
-		decodedVal, err := url.QueryUnescape(cookie.Value)
-		if err == nil {
-			var authReq oauthAuthRequest
-			if err := json.Unmarshal([]byte(decodedVal), &authReq); err == nil {
-				app, err := h.oauthService.GetApplicationByClientID(authReq.ClientID)
-				if err == nil && app != nil {
-					scopes := strings.Fields(authReq.Scope)
-					if len(scopes) == 0 {
-						scopes = []string{"openid", "profile", "email"}
-					}
-					writeJSON(w, http.StatusOK, map[string]interface{}{
-						"data": map[string]interface{}{
-							"client_id":    authReq.ClientID,
-							"app_name":     app.Name,
-							"app_icon_url": app.LogoURL,
-							"scopes":       scopes,
-							"redirect_uri": authReq.RedirectURI,
-							"state":        authReq.State,
-							"user": map[string]interface{}{
-								"id":         user.ID,
-								"name":       user.DisplayName,
-								"avatar_url": FormatAvatarURL(user.AvatarURL, baseURL),
-								"email":      user.Email,
-							},
-						},
-					})
-					return
-				}
+	if parsedAuthReq != nil {
+		app, err := h.oauthService.GetApplicationByClientID(parsedAuthReq.ClientID)
+		if err == nil && app != nil {
+			scopes := strings.Fields(parsedAuthReq.Scope)
+			if len(scopes) == 0 {
+				scopes = []string{"openid", "profile", "email"}
 			}
+			writeJSON(w, http.StatusOK, map[string]interface{}{
+				"data": map[string]interface{}{
+					"client_id":     parsedAuthReq.ClientID,
+					"app_name":      app.Name,
+					"app_icon_url":  app.LogoURL,
+					"scopes":        scopes,
+					"redirect_uri":  parsedAuthReq.RedirectURI,
+					"state":         parsedAuthReq.State,
+					"session_scope": parsedAuthReq.SessionScope,
+					"user": map[string]interface{}{
+						"id":         user.ID,
+						"name":       user.DisplayName,
+						"avatar_url": FormatAvatarURL(user.AvatarURL, baseURL),
+						"email":      user.Email,
+					},
+				},
+			})
+			return
 		}
 	}
 
@@ -781,14 +895,12 @@ func (h *OAuthHandler) ApproveConsent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 2. Standard Web OAuth flow
-	user := middleware.UserFromContext(r.Context())
-	if user == nil {
-		writeConsentError(w, r, h, isJSON, http.StatusUnauthorized, req.ClientID, "需要登录", true)
-		return
-	}
-
 	cookie, err := r.Cookie("oauth_auth_request")
 	if err != nil {
+		if middleware.UserFromContext(r.Context()) == nil {
+			writeConsentError(w, r, h, isJSON, http.StatusUnauthorized, req.ClientID, "需要登录", true)
+			return
+		}
 		writeConsentError(w, r, h, isJSON, http.StatusBadRequest, req.ClientID, "未找到未决的授权请求", false)
 		return
 	}
@@ -802,6 +914,12 @@ func (h *OAuthHandler) ApproveConsent(w http.ResponseWriter, r *http.Request) {
 	var authReq oauthAuthRequest
 	if err := json.Unmarshal([]byte(decodedVal), &authReq); err != nil {
 		writeConsentError(w, r, h, isJSON, http.StatusBadRequest, req.ClientID, "解析授权请求失败", false)
+		return
+	}
+
+	user, resolvedSession := h.resolveConsentActor(r, &authReq)
+	if user == nil {
+		writeConsentError(w, r, h, isJSON, http.StatusUnauthorized, req.ClientID, "需要登录", true)
 		return
 	}
 
@@ -833,20 +951,50 @@ func (h *OAuthHandler) ApproveConsent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session := middleware.SessionFromContext(r.Context())
+	effectiveScope := resolveEffectiveSessionScope(app, authReq.SessionScope, "")
+	clientPlatform := service.NormalizeClientPlatform(authReq.ClientPlatform, r.UserAgent())
 	var sessionID string
-	if session != nil {
-		sessionID = session.ID
+	if effectiveScope == service.SessionTypeApp {
+		// 优先复用本轮独立应用授权流已创建的 app 会话，否则当场创建新独立会话（绝不污染门户 sso_session）
+		if resolvedSession != nil && resolvedSession.SessionType == service.SessionTypeApp && resolvedSession.ClientID == app.ClientID {
+			sessionID = resolvedSession.ID
+		} else if authReq.AppSessionID != "" {
+			var existing database.Session
+			if err := h.db.Where("id = ? AND user_id = ? AND session_type = ? AND client_id = ? AND expires_at > ?",
+				authReq.AppSessionID, user.ID, service.SessionTypeApp, app.ClientID, time.Now()).First(&existing).Error; err == nil {
+				sessionID = existing.ID
+			}
+		}
+		if sessionID == "" {
+			var deviceID string
+			if deviceCookie, err := r.Cookie("device_id"); err == nil && deviceCookie != nil {
+				if rawDeviceID, valid := h.authService.VerifyDeviceID(deviceCookie.Value); valid {
+					deviceID = rawDeviceID
+				}
+			}
+			appSess, sessErr := h.authService.CreateAppSession(user.ID, app, ExtractIP(r), r.UserAgent(), deviceID, clientPlatform)
+			if sessErr != nil {
+				writeConsentError(w, r, h, isJSON, http.StatusInternalServerError, authReq.ClientID, "创建独立应用会话失败", false)
+				return
+			}
+			sessionID = appSess.ID
+		}
+		clearAppAuthSessionCookie(w, r)
+		clearOAuthAppFlowCookie(w, r)
+	} else if resolvedSession != nil {
+		sessionID = resolvedSession.ID
 	}
 
 	h.authService.LogAudit(user.ID, "app_authorize", ExtractIP(r), r.UserAgent(), map[string]interface{}{
-		"app_name":     app.Name,
-		"client_id":    app.ClientID,
-		"silent":       false,
-		"redirect_uri": authReq.RedirectURI,
-		"scope":        scopesString,
-		"pkce":         authReq.CodeChallenge != "",
-		"session_id":   sessionID,
+		"app_name":        app.Name,
+		"client_id":       app.ClientID,
+		"silent":          false,
+		"redirect_uri":    authReq.RedirectURI,
+		"scope":           scopesString,
+		"pkce":            authReq.CodeChallenge != "",
+		"session_id":      sessionID,
+		"session_type":    effectiveScope,
+		"client_platform": clientPlatform,
 	})
 
 	// Generate authorization code
@@ -909,12 +1057,6 @@ func (h *OAuthHandler) DenyConsent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user := middleware.UserFromContext(r.Context())
-	if user == nil {
-		writeConsentError(w, r, h, isJSON, http.StatusUnauthorized, req.ClientID, "需要登录", true)
-		return
-	}
-
 	cookie, err := r.Cookie("oauth_auth_request")
 	if err != nil {
 		writeConsentError(w, r, h, isJSON, http.StatusBadRequest, req.ClientID, "未找到未决的授权请求", false)
@@ -933,10 +1075,19 @@ func (h *OAuthHandler) DenyConsent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	user, _ := h.resolveConsentActor(r, &authReq)
+	if user == nil {
+		writeConsentError(w, r, h, isJSON, http.StatusUnauthorized, req.ClientID, "需要登录", true)
+		return
+	}
+
 	if (req.ClientID != "" && authReq.ClientID != req.ClientID) || (req.State != "" && authReq.State != req.State) {
 		writeConsentError(w, r, h, isJSON, http.StatusBadRequest, req.ClientID, "请求参数不匹配", false)
 		return
 	}
+
+	clearAppAuthSessionCookie(w, r)
+	clearOAuthAppFlowCookie(w, r)
 
 	// Clear cookie
 	http.SetCookie(w, &http.Cookie{
@@ -1009,30 +1160,86 @@ func (h *OAuthHandler) TokenIntrospection(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Validate the token as a JWT access token
-	claims, err := h.tokenService.ValidateAccessToken(token)
-	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]interface{}{"active": false})
+	// 1. 优先按 JWT Access Token 校验，并强校验绑定的会话是否依然存活
+	if claims, err := h.tokenService.ValidateAccessToken(token); err == nil {
+		var sessionType string
+		if claims.SessionID != "" {
+			user, sess, sessErr := h.authService.CheckSessionByID(claims.SessionID)
+			if sessErr != nil || !user.IsActive {
+				writeJSON(w, http.StatusOK, map[string]interface{}{"active": false})
+				return
+			}
+			sessionType = sess.SessionType
+		}
+
+		user, err := h.authService.GetUserByID(claims.UserID)
+		if err != nil || !user.IsActive {
+			writeJSON(w, http.StatusOK, map[string]interface{}{"active": false})
+			return
+		}
+
+		resp := map[string]interface{}{
+			"active":     true,
+			"sub":        claims.UserID,
+			"scope":      claims.Scope,
+			"client_id":  claims.Audience,
+			"user_id":    user.ID,
+			"username":   user.ID,
+			"exp":        claims.ExpiresAt.Unix(),
+			"iat":        claims.IssuedAt.Unix(),
+			"token_type": "Bearer",
+		}
+		if claims.SessionID != "" {
+			resp["sid"] = claims.SessionID
+			if sessionType != "" {
+				resp["session_type"] = sessionType
+			}
+		}
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
 
-	user, err := h.authService.GetUserByID(claims.UserID)
+	// 2. 回退按 refresh_token 校验，与会话存活状态严格联动
+	rt, err := h.tokenService.FindRefreshToken(token)
+	if err != nil || rt.IsRevoked || time.Now().After(rt.ExpiresAt) {
+		writeJSON(w, http.StatusOK, map[string]interface{}{"active": false})
+		return
+	}
+	var sessionType string
+	if rt.SessionID != "" {
+		user, sess, sessErr := h.authService.CheckSessionByID(rt.SessionID)
+		if sessErr != nil || !user.IsActive {
+			writeJSON(w, http.StatusOK, map[string]interface{}{"active": false})
+			return
+		}
+		sessionType = sess.SessionType
+	}
+	user, err := h.authService.GetUserByID(rt.UserID)
 	if err != nil || !user.IsActive {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"active": false})
 		return
 	}
-
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	resp := map[string]interface{}{
 		"active":     true,
-		"sub":        claims.UserID,
-		"scope":      claims.Scope,
-		"client_id":  claims.Audience,
+		"sub":        rt.UserID,
 		"user_id":    user.ID,
 		"username":   user.ID,
-		"exp":        claims.ExpiresAt.Unix(),
-		"iat":        claims.IssuedAt.Unix(),
-		"token_type": "Bearer",
-	})
+		"exp":        rt.ExpiresAt.Unix(),
+		"token_type": "refresh_token",
+	}
+	if rt.AppID != "" {
+		var app database.Application
+		if err := h.db.Select("client_id").First(&app, "id = ?", rt.AppID).Error; err == nil {
+			resp["client_id"] = app.ClientID
+		}
+	}
+	if rt.SessionID != "" {
+		resp["sid"] = rt.SessionID
+		if sessionType != "" {
+			resp["session_type"] = sessionType
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // OIDCDiscovery handles GET /.well-known/openid-configuration.
@@ -1049,6 +1256,9 @@ func (h *OAuthHandler) OIDCDiscovery(w http.ResponseWriter, r *http.Request) {
 		"userinfo_endpoint":                     issuer + "/api/oauth/userinfo",
 		"introspection_endpoint":                issuer + "/api/oauth/introspect",
 		"revocation_endpoint":                   issuer + "/api/oauth/token/revoke",
+		"end_session_endpoint":                  issuer + "/api/auth/logout",
+		"backchannel_logout_supported":          true,
+		"backchannel_logout_session_supported":  true,
 		"device_authorization_endpoint":         issuer + "/api/oauth/device_authorization",
 		"jwks_uri":                              issuer + "/.well-known/jwks.json",
 		"response_types_supported":              []string{"code"},
@@ -1056,7 +1266,7 @@ func (h *OAuthHandler) OIDCDiscovery(w http.ResponseWriter, r *http.Request) {
 		"subject_types_supported":               []string{"public"},
 		"id_token_signing_alg_values_supported": []string{"RS256"},
 		"scopes_supported":                      []string{"openid", "profile", "email"},
-		"claims_supported":                      []string{"sub", "preferred_username", "username", "login", "custom_username", "display_username", "name", "nickname", "email", "email_verified", "picture", "avatar", "avatar_url", "act"},
+		"claims_supported":                      []string{"sub", "sid", "preferred_username", "username", "login", "custom_username", "display_username", "name", "nickname", "email", "email_verified", "picture", "avatar", "avatar_url", "act"},
 		"token_endpoint_auth_methods_supported": []string{"client_secret_post", "client_secret_basic", "none"},
 		"code_challenge_methods_supported":      []string{"S256", "plain"},
 	}

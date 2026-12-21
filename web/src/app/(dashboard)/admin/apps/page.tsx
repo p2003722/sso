@@ -39,6 +39,12 @@ interface App {
   allow_auto_register?: boolean;
   /** 应用级微信小程序 AppID（AppSecret 永不下发，仅在编辑弹窗内以掩码展示） */
   wechat_miniapp_app_id?: string;
+  /** 应用级独立会话模式：portal / app / hybrid */
+  session_mode?: 'portal' | 'app' | 'hybrid' | string;
+  /** 单用户在该应用下的最大独立会话数（0 表示不限） */
+  max_app_sessions_per_user?: number;
+  /** 应用独立会话有效期（小时，0 表示沿用系统默认） */
+  app_session_ttl_hours?: number;
   created_at: string;
 }
 
@@ -100,6 +106,7 @@ const actionTypeLabels: Record<string, string> = {
   admin_reset_2fa: '管理员重置2FA',
   admin_unbind_totp: '管理员解绑验证器',
   admin_revoke_session: '管理员强退会话',
+  admin_revoke_app_sessions: '管理员强退应用会话',
   admin_generate_password_reset_code: '生成密码重置码',
   reset_password_by_admin_code: '重置码重设密码',
   relay_login: '跨端链接登录',
@@ -110,6 +117,7 @@ const actionTypeLabels: Record<string, string> = {
   disable_2fa: '关闭两步验证',
   update_2fa_mode: '更新两步验证模式',
   revoke_other_sessions: '下线其他设备',
+  revoke_app_sessions: '下线应用全部设备',
   unbind_totp: '解绑验证器',
   bind_passkey: '绑定通行密钥',
   login_passkey: '通行密钥登录',
@@ -172,6 +180,7 @@ const actionTypeBadge: Record<string, 'default' | 'success' | 'warning' | 'error
   admin_reset_2fa: 'error',
   admin_unbind_totp: 'error',
   admin_revoke_session: 'error',
+  admin_revoke_app_sessions: 'error',
   admin_generate_password_reset_code: 'warning',
   reset_password_by_admin_code: 'warning',
   relay_login: 'success',
@@ -182,6 +191,7 @@ const actionTypeBadge: Record<string, 'default' | 'success' | 'warning' | 'error
   disable_2fa: 'error',
   update_2fa_mode: 'warning',
   revoke_other_sessions: 'warning',
+  revoke_app_sessions: 'warning',
   unbind_totp: 'error',
   bind_passkey: 'primary',
   login_passkey: 'success',
@@ -373,6 +383,8 @@ function getActionDescription(log: LogEntry) {
       return `客户端 [${clientId || '未知'}] 通过动态注册端点 (RFC 7591) 自助注册`;
     case 'revoke_other_sessions':
       return `${name} 强制下线了该账号的其他所有活动会话`;
+    case 'revoke_app_sessions':
+      return `${name} 下线了应用 [${clientName || clientId || '未知应用'}] 的全部独立会话`;
     case 'unbind_totp':
       return `${name} 解绑了身份验证器 App (TOTP)`;
     case 'bind_passkey':
@@ -397,6 +409,8 @@ function getActionDescription(log: LogEntry) {
       return `${name} 解绑了用户 @${targetUsername} 的身份验证器 App (TOTP)`;
     case 'admin_revoke_session':
       return `${name} 强制下线了用户 @${targetUsername} 的活动会话`;
+    case 'admin_revoke_app_sessions':
+      return `${name} 强退了用户 @${targetUsername} 在应用 [${clientName || clientId || '未知应用'}] 的全部独立会话`;
     default:
       return `${name} 进行了 [${actionTypeLabels[log.action] || log.action}] 操作`;
   }
@@ -462,6 +476,34 @@ function renderAppTypeBadge() {
   );
 }
 
+function renderSessionModeBadge(mode?: string, maxSessions?: number) {
+  const m = (mode || 'portal').toLowerCase();
+  if (m === 'app') {
+    const quota = maxSessions === 0 ? '不限' : `≤${maxSessions ?? 5}`;
+    return (
+      <Badge variant="success" dot={false} className="gap-1 tnum">
+        <Icon icon="lucide:smartphone" width={11} height={11} />
+        独立应用会话 ({quota})
+      </Badge>
+    );
+  }
+  if (m === 'hybrid') {
+    const quota = maxSessions === 0 ? '不限' : `≤${maxSessions ?? 5}`;
+    return (
+      <Badge variant="warning" dot={false} className="gap-1 tnum">
+        <Icon icon="lucide:git-branch" width={11} height={11} />
+        混合会话模式 ({quota})
+      </Badge>
+    );
+  }
+  return (
+    <Badge variant="default" dot={false} className="gap-1">
+      <Icon icon="lucide:globe" width={11} height={11} />
+      共享门户会话
+    </Badge>
+  );
+}
+
 const isSuperAdminAccount = (u?: { username?: string; email?: string } | null) =>
   Boolean(u && (u.username === 'admin' || u.email === 'admin@sso.local'));
 
@@ -486,6 +528,9 @@ export default function AdminAppsPage() {
     allow_auto_register: false,
     wechat_miniapp_app_id: '',
     wechat_miniapp_app_secret: '',
+    session_mode: 'portal' as 'portal' | 'app' | 'hybrid',
+    max_app_sessions_per_user: 5,
+    app_session_ttl_hours: 0,
   });
   const [editingApp, setEditingApp] = useState<{
     id: string;
@@ -500,6 +545,9 @@ export default function AdminAppsPage() {
     app_type?: string;
     allow_auto_register?: boolean;
     is_confidential: boolean;
+    session_mode: 'portal' | 'app' | 'hybrid';
+    max_app_sessions_per_user: number;
+    app_session_ttl_hours: number;
   } | null>(null);
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
 
@@ -804,6 +852,9 @@ export default function AdminAppsPage() {
           is_lax_redirect: newApp.is_lax_redirect,
           app_type: newApp.app_type,
           allow_auto_register: newApp.allow_auto_register,
+          session_mode: newApp.session_mode,
+          max_app_sessions_per_user: Math.max(0, Number(newApp.max_app_sessions_per_user) || 0),
+          app_session_ttl_hours: Math.max(0, Number(newApp.app_session_ttl_hours) || 0),
         }),
       });
 
@@ -842,10 +893,13 @@ export default function AdminAppsPage() {
           homepage_url: '',
           force_https: false,
           is_lax_redirect: false,
-          app_type: 'web',
+          app_type: 'universal',
           allow_auto_register: false,
           wechat_miniapp_app_id: '',
           wechat_miniapp_app_secret: '',
+          session_mode: 'portal',
+          max_app_sessions_per_user: 5,
+          app_session_ttl_hours: 0,
         });
         fetchApps();
         showToast('应用创建成功！', 'success');
@@ -971,6 +1025,9 @@ export default function AdminAppsPage() {
           app_type: editingApp.app_type || 'web',
           allow_auto_register: editingApp.allow_auto_register ?? false,
           is_confidential: editingApp.is_confidential ?? true,
+          session_mode: editingApp.session_mode,
+          max_app_sessions_per_user: Math.max(0, Number(editingApp.max_app_sessions_per_user) || 0),
+          app_session_ttl_hours: Math.max(0, Number(editingApp.app_session_ttl_hours) || 0),
         }),
       });
 
@@ -1211,6 +1268,7 @@ export default function AdminAppsPage() {
                     <h3 className="text-[16px] font-semibold text-[var(--ink-1)]">{app.name}</h3>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {renderAppTypeBadge()}
+                      {renderSessionModeBadge(app.session_mode, app.max_app_sessions_per_user)}
                       <Badge variant="success">活跃</Badge>
                       {app.force_https && <Badge variant="primary">强制 HTTPS</Badge>}
                       {app.is_lax_redirect && <Badge variant="warning">宽松回调</Badge>}
@@ -1290,6 +1348,9 @@ export default function AdminAppsPage() {
                       app_type: app.app_type || 'universal',
                       allow_auto_register: app.allow_auto_register ?? false,
                       is_confidential: app.is_confidential ?? true,
+                      session_mode: (app.session_mode === 'app' || app.session_mode === 'hybrid' ? app.session_mode : 'portal'),
+                      max_app_sessions_per_user: typeof app.max_app_sessions_per_user === 'number' ? app.max_app_sessions_per_user : 5,
+                      app_session_ttl_hours: typeof app.app_session_ttl_hours === 'number' ? app.app_session_ttl_hours : 0,
                     })
                   }
                 >
@@ -1368,6 +1429,7 @@ export default function AdminAppsPage() {
                 <div className="mb-1 flex flex-wrap items-center gap-2">
                   <h2 className="text-[18px] font-semibold text-[var(--ink-1)]">{dashboardApp.name}</h2>
                   {renderAppTypeBadge()}
+                  {renderSessionModeBadge(dashboardApp.session_mode, dashboardApp.max_app_sessions_per_user)}
                   {dashboardApp.force_https && <Badge variant="primary">强制 HTTPS</Badge>}
                   {dashboardApp.is_lax_redirect && <Badge variant="warning">宽松回调</Badge>}
                   {dashboardApp.allow_auto_register && <Badge variant="success">微信无感</Badge>}
@@ -1397,6 +1459,9 @@ export default function AdminAppsPage() {
                     app_type: dashboardApp.app_type || 'universal',
                     allow_auto_register: dashboardApp.allow_auto_register ?? false,
                     is_confidential: dashboardApp.is_confidential ?? true,
+                    session_mode: (dashboardApp.session_mode === 'app' || dashboardApp.session_mode === 'hybrid' ? dashboardApp.session_mode : 'portal'),
+                    max_app_sessions_per_user: typeof dashboardApp.max_app_sessions_per_user === 'number' ? dashboardApp.max_app_sessions_per_user : 5,
+                    app_session_ttl_hours: typeof dashboardApp.app_session_ttl_hours === 'number' ? dashboardApp.app_session_ttl_hours : 0,
                   })
                 }
               >
@@ -1894,6 +1959,73 @@ export default function AdminAppsPage() {
               </div>
             </div>
 
+            {/* 应用级独立会话策略（创建弹窗） */}
+            <div className="rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-3.5">
+              <div className="mb-1 flex flex-wrap items-center gap-2 text-[13px] font-medium text-[var(--ink-1)]">
+                <span>应用级独立会话策略</span>
+                <Badge variant="primary" dot={false}>双轨隔离</Badge>
+              </div>
+              <p className="mb-3 text-[12px] leading-relaxed text-[var(--ink-3)]">
+                控制该应用登录时使用浏览器门户主会话，还是签发互不占额、互不覆写 Cookie 的应用独立会话。
+              </p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {[
+                  { key: 'portal' as const, label: '共享门户会话', desc: '沿用网页 sso_session（默认）' },
+                  { key: 'app' as const, label: '独立应用会话', desc: '全程不占用、不覆写门户 Cookie' },
+                  { key: 'hybrid' as const, label: '混合模式', desc: '按授权参数 session_scope=app 决定' },
+                ].map((item) => {
+                  const active = newApp.session_mode === item.key;
+                  return (
+                    <button
+                      type="button"
+                      key={item.key}
+                      onClick={() => setNewApp({ ...newApp, session_mode: item.key })}
+                      className={`flex cursor-pointer flex-col rounded-[var(--rad-sm)] border px-3 py-2 text-left transition-colors ${
+                        active
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      <span className={`text-[12.5px] font-semibold ${active ? 'text-[var(--accent)]' : 'text-[var(--ink-1)]'}`}>
+                        {item.label}
+                      </span>
+                      <span className="mt-0.5 text-[11px] leading-snug text-[var(--ink-3)]">{item.desc}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {(newApp.session_mode === 'app' || newApp.session_mode === 'hybrid') && (
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Input
+                    label="单用户最大独立会话数"
+                    type="number"
+                    min={0}
+                    value={String(newApp.max_app_sessions_per_user)}
+                    onChange={(e) =>
+                      setNewApp({
+                        ...newApp,
+                        max_app_sessions_per_user: Math.max(0, parseInt(e.target.value || '0', 10) || 0),
+                      })
+                    }
+                    hint="填 0 表示不限，超限仅淘汰本应用最旧设备"
+                  />
+                  <Input
+                    label="独立会话有效期（小时）"
+                    type="number"
+                    min={0}
+                    value={String(newApp.app_session_ttl_hours)}
+                    onChange={(e) =>
+                      setNewApp({
+                        ...newApp,
+                        app_session_ttl_hours: Math.max(0, parseInt(e.target.value || '0', 10) || 0),
+                      })
+                    }
+                    hint="填 0 表示沿用系统默认有效期"
+                  />
+                </div>
+              )}
+            </div>
+
             {/* WeChat MiniApp Credentials */}
             <div className="rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-3.5">
               <div className="mb-1 flex flex-wrap items-center gap-2 text-[13px] font-medium text-[var(--ink-1)]">
@@ -2144,6 +2276,73 @@ export default function AdminAppsPage() {
                   ariaLabel="微信免密无感登录"
                 />
               </div>
+            </div>
+
+            {/* 应用级独立会话策略（编辑弹窗） */}
+            <div className="rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-3.5">
+              <div className="mb-1 flex flex-wrap items-center gap-2 text-[13px] font-medium text-[var(--ink-1)]">
+                <span>应用级独立会话策略</span>
+                <Badge variant="primary" dot={false}>双轨隔离</Badge>
+              </div>
+              <p className="mb-3 text-[12px] leading-relaxed text-[var(--ink-3)]">
+                控制该应用登录时使用浏览器门户主会话，还是签发互不占额、互不覆写 Cookie 的应用独立会话。
+              </p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {[
+                  { key: 'portal' as const, label: '共享门户会话', desc: '沿用网页 sso_session（默认）' },
+                  { key: 'app' as const, label: '独立应用会话', desc: '全程不占用、不覆写门户 Cookie' },
+                  { key: 'hybrid' as const, label: '混合模式', desc: '按授权参数 session_scope=app 决定' },
+                ].map((item) => {
+                  const active = editingApp.session_mode === item.key;
+                  return (
+                    <button
+                      type="button"
+                      key={item.key}
+                      onClick={() => setEditingApp({ ...editingApp, session_mode: item.key })}
+                      className={`flex cursor-pointer flex-col rounded-[var(--rad-sm)] border px-3 py-2 text-left transition-colors ${
+                        active
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      <span className={`text-[12.5px] font-semibold ${active ? 'text-[var(--accent)]' : 'text-[var(--ink-1)]'}`}>
+                        {item.label}
+                      </span>
+                      <span className="mt-0.5 text-[11px] leading-snug text-[var(--ink-3)]">{item.desc}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {(editingApp.session_mode === 'app' || editingApp.session_mode === 'hybrid') && (
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Input
+                    label="单用户最大独立会话数"
+                    type="number"
+                    min={0}
+                    value={String(editingApp.max_app_sessions_per_user)}
+                    onChange={(e) =>
+                      setEditingApp({
+                        ...editingApp,
+                        max_app_sessions_per_user: Math.max(0, parseInt(e.target.value || '0', 10) || 0),
+                      })
+                    }
+                    hint="填 0 表示不限，超限仅淘汰本应用最旧设备"
+                  />
+                  <Input
+                    label="独立会话有效期（小时）"
+                    type="number"
+                    min={0}
+                    value={String(editingApp.app_session_ttl_hours)}
+                    onChange={(e) =>
+                      setEditingApp({
+                        ...editingApp,
+                        app_session_ttl_hours: Math.max(0, parseInt(e.target.value || '0', 10) || 0),
+                      })
+                    }
+                    hint="填 0 表示沿用系统默认有效期"
+                  />
+                </div>
+              )}
             </div>
 
             {/* WeChat MiniApp Credentials */}

@@ -93,7 +93,6 @@ func (h *UserHandler) getOrSetDeviceID(w http.ResponseWriter, r *http.Request) s
 	return newUUID
 }
 
-
 // GetProfile handles GET /api/user/profile.
 func (h *UserHandler) GetProfile(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserFromContext(r.Context())
@@ -262,7 +261,7 @@ func (h *UserHandler) UnlinkIdentity(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"message": "第三方账号已解绑"})
 }
 
-// GetSessions handles GET /api/user/sessions.
+// GetSessions handles GET /api/user/sessions（兼容旧 sessions 数组，新增门户/应用双轨分区与配额用量）。
 func (h *UserHandler) GetSessions(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserFromContext(r.Context())
 	if user == nil {
@@ -281,6 +280,17 @@ func (h *UserHandler) GetSessions(w http.ResponseWriter, r *http.Request) {
 		currentSessionID = currentSession.ID
 	}
 
+	// 批量拉取关联应用元数据
+	appsByClientID := map[string]database.Application{}
+	var allApps []database.Application
+	if err := h.db.Select("id, name, client_id, logo_url, session_mode, max_app_sessions_per_user, app_session_ttl_hours").Find(&allApps).Error; err == nil {
+		for _, app := range allApps {
+			appsByClientID[app.ClientID] = app
+		}
+	}
+
+	portalLimit := database.GetSettingInt(h.db, "max_user_sessions", 10)
+
 	type ipHistoryResponse struct {
 		IPAddress string    `json:"ip_address"`
 		Location  string    `json:"location"`
@@ -290,6 +300,11 @@ func (h *UserHandler) GetSessions(w http.ResponseWriter, r *http.Request) {
 	type sessionResponse struct {
 		ID                 string              `json:"id"`
 		UserID             string              `json:"user_id"`
+		SessionType        string              `json:"session_type"`
+		ClientID           string              `json:"client_id"`
+		ClientName         string              `json:"client_name"`
+		ClientLogoURL      string              `json:"client_logo_url"`
+		ClientPlatform     string              `json:"client_platform"`
 		IPAddress          string              `json:"ip_address"`
 		LastActiveIP       string              `json:"last_active_ip"`
 		Location           string              `json:"location"`
@@ -302,7 +317,22 @@ func (h *UserHandler) GetSessions(w http.ResponseWriter, r *http.Request) {
 		IPHistory          []ipHistoryResponse `json:"ip_history"`
 	}
 
+	type appSessionGroup struct {
+		ClientID    string            `json:"client_id"`
+		AppID       string            `json:"app_id"`
+		AppName     string            `json:"app_name"`
+		AppLogoURL  string            `json:"app_logo_url"`
+		SessionMode string            `json:"session_mode"`
+		MaxSessions int               `json:"max_sessions"`
+		ActiveCount int               `json:"active_count"`
+		Sessions    []sessionResponse `json:"sessions"`
+	}
+
 	res := make([]sessionResponse, len(sessions))
+	portalSessions := make([]sessionResponse, 0)
+	appGroupMap := map[string]*appSessionGroup{}
+	appGroupOrder := make([]string, 0)
+
 	for i, s := range sessions {
 		loc := formatUserLocation(h.ipService.Lookup(s.IPAddress))
 		activeLoc := formatUserLocation(h.ipService.Lookup(s.LastActiveIP))
@@ -317,9 +347,25 @@ func (h *UserHandler) GetSessions(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		res[i] = sessionResponse{
+		sessionType := s.SessionType
+		if sessionType == "" {
+			sessionType = service.SessionTypePortal
+		}
+		clientName := ""
+		clientLogo := ""
+		if app, ok := appsByClientID[s.ClientID]; ok && s.ClientID != "" {
+			clientName = app.Name
+			clientLogo = app.LogoURL
+		}
+
+		item := sessionResponse{
 			ID:                 s.ID,
 			UserID:             s.UserID,
+			SessionType:        sessionType,
+			ClientID:           s.ClientID,
+			ClientName:         clientName,
+			ClientLogoURL:      clientLogo,
+			ClientPlatform:     s.ClientPlatform,
 			IPAddress:          maskIPAddress(s.IPAddress),
 			LastActiveIP:       maskIPAddress(s.LastActiveIP),
 			Location:           loc,
@@ -331,10 +377,50 @@ func (h *UserHandler) GetSessions(w http.ResponseWriter, r *http.Request) {
 			IsCurrent:          s.ID == currentSessionID,
 			IPHistory:          historyRes,
 		}
+		res[i] = item
+
+		if sessionType == service.SessionTypeApp && s.ClientID != "" {
+			grp, exists := appGroupMap[s.ClientID]
+			if !exists {
+				app := appsByClientID[s.ClientID]
+				appName := app.Name
+				if appName == "" {
+					appName = s.ClientID
+				}
+				mode := app.SessionMode
+				if mode == "" {
+					mode = service.SessionTypeApp
+				}
+				grp = &appSessionGroup{
+					ClientID:    s.ClientID,
+					AppID:       app.ID,
+					AppName:     appName,
+					AppLogoURL:  app.LogoURL,
+					SessionMode: mode,
+					MaxSessions: app.MaxAppSessionsPerUser,
+					Sessions:    make([]sessionResponse, 0),
+				}
+				appGroupMap[s.ClientID] = grp
+				appGroupOrder = append(appGroupOrder, s.ClientID)
+			}
+			grp.Sessions = append(grp.Sessions, item)
+			grp.ActiveCount = len(grp.Sessions)
+		} else {
+			portalSessions = append(portalSessions, item)
+		}
+	}
+
+	appGroups := make([]appSessionGroup, 0, len(appGroupOrder))
+	for _, cid := range appGroupOrder {
+		appGroups = append(appGroups, *appGroupMap[cid])
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"sessions": res,
+		"sessions":        res,
+		"portal_limit":    portalLimit,
+		"portal_count":    len(portalSessions),
+		"portal_sessions": portalSessions,
+		"app_groups":      appGroups,
 	})
 }
 
@@ -403,14 +489,114 @@ func (h *UserHandler) RevokeSession(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	h.tokenService.TriggerBackchannelLogout([]string{sessionID})
-	err := h.sessionService.RevokeSession(user.ID, sessionID)
+	// 先校验会话归属，避免对他人或不存在会话误触发 Backchannel Logout
+	targetSess, err := h.sessionService.GetSessionByIDForUser(user.ID, sessionID)
+	if err != nil || targetSess == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "会话不存在"})
+		return
+	}
+
+	if h.tokenService != nil {
+		h.tokenService.TriggerBackchannelLogout([]string{targetSess.ID})
+	}
+	err = h.sessionService.RevokeSession(user.ID, targetSess.ID)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeError(err)})
 		return
 	}
 
 	writeJSON(w, http.StatusOK, map[string]string{"message": "会话已成功下线"})
+}
+
+// RevokeAppSessions handles DELETE /api/user/sessions/apps/{clientId}（下线当前用户在指定应用下的全部独立会话）。
+func (h *UserHandler) RevokeAppSessions(w http.ResponseWriter, r *http.Request) {
+	user := middleware.UserFromContext(r.Context())
+	if user == nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未授权或会话已过期"})
+		return
+	}
+
+	clientID := strings.TrimSpace(chi.URLParam(r, "clientId"))
+	if clientID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "缺少 client_id 参数"})
+		return
+	}
+
+	currentSession := middleware.SessionFromContext(r.Context())
+	if currentSession == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "无法确定当前会话"})
+		return
+	}
+
+	sudoVerified := false
+	if cookie, err := r.Cookie("revoke_sudo_token"); err == nil && cookie.Value != "" {
+		if verifySudoToken(currentSession.ID, cookie.Value) {
+			sudoVerified = true
+		}
+	}
+
+	if !sudoVerified {
+		var req struct {
+			Password    string `json:"password"`
+			VerifyToken string `json:"verify_token"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
+			return
+		}
+		deviceID := h.getOrSetDeviceID(w, r)
+		if err := h.authService.VerifySecurityAction(user.ID, req.Password, "", "", req.VerifyToken, deviceID); err != nil {
+			if (user.PasswordHash != "" && req.Password == "") && req.VerifyToken == "" {
+				writeJSON(w, http.StatusForbidden, map[string]string{
+					"error":   "password_required",
+					"message": "敏感操作需要验证密码或通行密钥",
+				})
+				return
+			}
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeError(err)})
+			return
+		}
+
+		tokenVal := signSudoToken(currentSession.ID, time.Now().Unix())
+		http.SetCookie(w, &http.Cookie{
+			Name:     "revoke_sudo_token",
+			Value:    tokenVal,
+			Path:     "/",
+			MaxAge:   600,
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			Secure:   !isLocalhost(r),
+		})
+	}
+
+	appSessions, err := h.sessionService.GetUserAppSessions(user.ID, clientID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "查询应用会话失败"})
+		return
+	}
+	ids := make([]string, 0, len(appSessions))
+	for _, s := range appSessions {
+		ids = append(ids, s.ID)
+	}
+	if len(ids) > 0 && h.tokenService != nil {
+		h.tokenService.TriggerBackchannelLogout(ids)
+	}
+	deleted, err := h.sessionService.RevokeUserAppSessions(user.ID, clientID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "下线应用会话失败"})
+		return
+	}
+
+	h.userService.LogAudit(user.ID, "revoke_app_sessions", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+		"client_id":    clientID,
+		"session_type": service.SessionTypeApp,
+		"count":        deleted,
+	})
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"message": "已下线该应用全部设备",
+		"revoked": deleted,
+	})
 }
 
 var sudoHMACKey = func() []byte {
@@ -469,20 +655,23 @@ func (h *UserHandler) RevokeOtherSessions(w http.ResponseWriter, r *http.Request
 		}
 	}
 
+	// 提前解析可选 scope（"" / "all" / "portal" / "app"）与 client_id
+	var reqBody struct {
+		Password    string `json:"password"`
+		VerifyToken string `json:"verify_token"`
+		Scope       string `json:"scope"`
+		ClientID    string `json:"client_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&reqBody); err != nil && err != io.EOF {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
+		return
+	}
+
 	// Verify password if not already verified via sudo cookie
 	if !sudoVerified {
-		var req struct {
-			Password    string `json:"password"`
-			VerifyToken string `json:"verify_token"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
-			return
-		}
-
 		deviceID := h.getOrSetDeviceID(w, r)
-		if err := h.authService.VerifySecurityAction(user.ID, req.Password, "", "", req.VerifyToken, deviceID); err != nil {
-			if (user.PasswordHash != "" && req.Password == "") && req.VerifyToken == "" {
+		if err := h.authService.VerifySecurityAction(user.ID, reqBody.Password, "", "", reqBody.VerifyToken, deviceID); err != nil {
+			if (user.PasswordHash != "" && reqBody.Password == "") && reqBody.VerifyToken == "" {
 				writeJSON(w, http.StatusForbidden, map[string]string{
 					"error":   "password_required",
 					"message": "敏感操作需要验证密码或通行密钥",
@@ -506,26 +695,62 @@ func (h *UserHandler) RevokeOtherSessions(w http.ResponseWriter, r *http.Request
 		})
 	}
 
+	scope := strings.ToLower(strings.TrimSpace(reqBody.Scope))
+	if scope == service.SessionTypeApp && strings.TrimSpace(reqBody.ClientID) != "" {
+		appSessions, _ := h.sessionService.GetUserAppSessions(user.ID, strings.TrimSpace(reqBody.ClientID))
+		var ids []string
+		for _, s := range appSessions {
+			if s.ID != currentSession.ID {
+				ids = append(ids, s.ID)
+			}
+		}
+		if len(ids) > 0 && h.tokenService != nil {
+			h.tokenService.TriggerBackchannelLogout(ids)
+		}
+		_, err := h.sessionService.RevokeUserAppSessions(user.ID, strings.TrimSpace(reqBody.ClientID))
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "注销应用会话失败"})
+			return
+		}
+		h.userService.LogAudit(user.ID, "revoke_app_sessions", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"client_id":    strings.TrimSpace(reqBody.ClientID),
+			"session_type": service.SessionTypeApp,
+			"count":        len(ids),
+		})
+		writeJSON(w, http.StatusOK, map[string]string{"message": "该应用所有设备已下线"})
+		return
+	}
+
 	sessions, err := h.sessionService.GetUserSessions(user.ID)
 	if err == nil {
 		var sessionIDs []string
 		for _, sess := range sessions {
-			if sess.ID != currentSession.ID {
-				sessionIDs = append(sessionIDs, sess.ID)
+			if sess.ID == currentSession.ID {
+				continue
 			}
+			if scope == service.SessionTypePortal && sess.SessionType == service.SessionTypeApp {
+				continue
+			}
+			sessionIDs = append(sessionIDs, sess.ID)
 		}
-		if len(sessionIDs) > 0 {
+		if len(sessionIDs) > 0 && h.tokenService != nil {
 			h.tokenService.TriggerBackchannelLogout(sessionIDs)
 		}
 	}
 
-	err = h.sessionService.RevokeAllSessions(user.ID, currentSession.ID)
+	if scope == service.SessionTypePortal {
+		err = h.sessionService.RevokeOtherPortalSessions(user.ID, currentSession.ID)
+	} else {
+		err = h.sessionService.RevokeAllSessions(user.ID, currentSession.ID)
+	}
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "注销其他会话失败"})
 		return
 	}
 
-	h.userService.LogAudit(user.ID, "revoke_other_sessions", ExtractIP(r), r.UserAgent(), nil)
+	h.userService.LogAudit(user.ID, "revoke_other_sessions", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+		"scope": scope,
+	})
 
 	writeJSON(w, http.StatusOK, map[string]string{"message": "其他会话已全部强制下线"})
 }

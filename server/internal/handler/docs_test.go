@@ -54,4 +54,9 @@ func TestDocsHandler_HandleAIDocs(t *testing.T) {
 	if !strings.Contains(body, "https://auth.example.com/api/oauth/authorize") {
 		t.Fatalf("expected body to contain oauth authorize endpoint, got:\n%s", body)
 	}
+	for _, keyword := range []string{"session_scope", "client_platform", "session_mode", "end_session_endpoint", "id_token_hint", "/api/oauth/introspect"} {
+		if !strings.Contains(body, keyword) {
+			t.Fatalf("expected body to contain %q", keyword)
+		}
+	}
 }

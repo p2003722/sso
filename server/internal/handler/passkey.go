@@ -370,23 +370,27 @@ func (h *PasskeyHandler) LoginConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 
 	deviceID := h.getOrSetDeviceID(w, r)
-	session, err := h.authService.CreateSession(user.ID, ExtractIP(r), r.UserAgent(), deviceID)
+	app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, "")
+	sessOpts := buildSessionCreateOptions(app, platform, isAppFlow)
+	session, err := h.authService.CreateSessionWithOptions(user.ID, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "创建会话失败"})
 		return
 	}
 
-	// Set cookie（反向代理下 r.TLS 可能为 nil，统一按 !isLocalhost(r) 决定 Secure）
-	setSessionCookie(w, r, session.TokenHash, h.authService.GetSessionExpiry())
+	// 按会话类型分流写入 Cookie（独立应用授权流绝不覆写门户 sso_session）
+	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
 
 	h.authService.LogAudit(user.ID, "login_passkey", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 		"credential_id": base64.URLEncoding.EncodeToString(credential.ID),
 		"device_id":     deviceID,
+		"session_type":  session.SessionType,
 	})
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"message": "登录成功",
-		"user":    user,
+		"message":       "登录成功",
+		"user":          user,
+		"app_auth_flow": isAppFlow,
 	})
 }
 
@@ -711,17 +715,20 @@ func (h *PasskeyHandler) Login2FAConfirm(w http.ResponseWriter, r *http.Request)
 	})
 
 	// 5. Create session
-	session, err := h.authService.CreateSession(user.ID, ExtractIP(r), r.UserAgent(), deviceID)
+	app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, "")
+	sessOpts := buildSessionCreateOptions(app, platform, isAppFlow)
+	session, err := h.authService.CreateSessionWithOptions(user.ID, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "创建会话失败"})
 		return
 	}
 
-	// Set session cookie
-	setSessionCookie(w, r, session.TokenHash, h.authService.GetSessionExpiry())
+	// Set session cookie（独立应用流不覆写门户 sso_session）
+	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
 
 	h.authService.LogAudit(user.ID, "login_2fa_passkey", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 		"credential_id": base64.URLEncoding.EncodeToString(credential.ID),
+		"session_type":  session.SessionType,
 	})
 
 	// Generate JWT access token
@@ -733,10 +740,11 @@ func (h *PasskeyHandler) Login2FAConfirm(w http.ResponseWriter, r *http.Request)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"message":      "登录成功",
-		"user":         user,
-		"access_token": accessToken,
-		"session_id":   session.ID,
+		"message":       "登录成功",
+		"user":          user,
+		"access_token":  accessToken,
+		"session_id":    session.ID,
+		"app_auth_flow": isAppFlow,
 	})
 }
 
@@ -844,7 +852,9 @@ func (h *PasskeyHandler) BindSocialConfirm(w http.ResponseWriter, r *http.Reques
 	}
 
 	deviceID := h.getOrSetDeviceID(w, r)
-	_, session, err := h.authService.LinkSocialIdentity(user.ID, tempLogin.Provider, userInfo, ExtractIP(r), r.UserAgent(), deviceID)
+	app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, "")
+	sessOpts := buildSessionCreateOptions(app, platform, isAppFlow)
+	_, session, err := h.authService.LinkSocialIdentity(user.ID, tempLogin.Provider, userInfo, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "关联账号失败：" + err.Error()})
 		return
@@ -852,12 +862,13 @@ func (h *PasskeyHandler) BindSocialConfirm(w http.ResponseWriter, r *http.Reques
 
 	_ = h.authService.DeleteTempSocialLogin(tempToken)
 
-	// Set session cookie
-	setSessionCookie(w, r, session.TokenHash, h.authService.GetSessionExpiry())
+	// Set session cookie（独立应用流不覆写门户 sso_session）
+	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
 
 	h.authService.LogAudit(user.ID, "social_bind_passkey", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 		"credential_id": base64.URLEncoding.EncodeToString(credential.ID),
 		"provider":      tempLogin.Provider,
+		"session_type":  session.SessionType,
 	})
 
 	// Generate JWT access token
@@ -869,9 +880,10 @@ func (h *PasskeyHandler) BindSocialConfirm(w http.ResponseWriter, r *http.Reques
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"message":      "绑定并登录成功",
-		"user":         user,
-		"access_token": accessToken,
-		"session_id":   session.ID,
+		"message":       "绑定并登录成功",
+		"user":          user,
+		"access_token":  accessToken,
+		"session_id":    session.ID,
+		"app_auth_flow": isAppFlow,
 	})
 }

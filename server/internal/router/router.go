@@ -212,6 +212,7 @@ func New(
 			r.Get("/identities", userHandler.GetIdentities)
 			r.Delete("/identities/{id}", userHandler.UnlinkIdentity)
 			r.Get("/sessions", userHandler.GetSessions)
+			r.Delete("/sessions/apps/{clientId}", userHandler.RevokeAppSessions)
 			r.Delete("/sessions/{id}", userHandler.RevokeSession)
 			r.Post("/sessions/revoke-others", userHandler.RevokeOtherSessions) // item 15
 			r.Post("/bind-email", userHandler.BindEmail)
@@ -328,6 +329,7 @@ func New(
 			r.Delete("/users/{id}/totp", adminHandler.AdminUnbindTOTP)
 			r.Post("/users/{id}/password-reset-code", adminHandler.GenerateUserPasswordResetCode)
 			r.Get("/users/{id}/sessions", adminHandler.GetUserSessions)
+			r.Delete("/users/{id}/sessions/apps/{clientId}", adminHandler.RevokeUserAppSessions)
 			r.Delete("/users/{id}/sessions/{sessionId}", adminHandler.RevokeUserSession)
 		})
 	})

@@ -176,7 +176,9 @@ export default function RelayLoginModal({
           return;
         }
 
-        await refreshUser();
+        if (!data.app_auth_flow) {
+          await refreshUser();
+        }
         onClose();
         navigateAfterAuth(router, redirectUrl, { fromLogin: true });
       } catch (err) {
