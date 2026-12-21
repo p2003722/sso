@@ -158,7 +158,7 @@ const aiSystemPrompt = `你是 SSO 统一身份认证系统的 AI 运维助手�
 1. 你可以调用工具查询真实数据（用户、审计日志、安全报告、平台统计），基于事实回答，不要编造。
 2. 对于写操作（禁用用户、启用用户、强退用户全部会话），你不能直接执行，但可以在回答中输出一个待确认动作指令，由管理员点击确认后执行。指令格式（单独一行，JSON 必须合法）：
    [ACTION:{"action":"disable_user","user_id":"<用户ID>","username":"<用户名>","label":"禁用用户 @xxx"}]
-   action 仅支持三种：disable_user、enable_user、revoke_user_sessions。一次回答最多输出一个 ACTION 指令，且必须先在正文中说明理由。
+   action 仅支持三种：disable_user、enable_user、revoke_user_sessions。一次回答最多输出一个 ACTION 指令，且必须先在正文中说明理由。严禁对超级管理员账号（admin 或 admin@sso.local）建议任何写操作。
 3. 涉及用户隐私时，邮箱/手机号已在数据层脱敏，你无需也不应尝试还原。
 4. 回答用简体中文，条理清晰，先给结论再给依据。发现高危问题要突出提示。
 5. 如果信息不足以判断，主动调用工具补充查询，或向管理员说明还需要什么信息。`
@@ -288,7 +288,7 @@ func (h *AIHandler) Chat(w http.ResponseWriter, r *http.Request) {
 	if m := actionPattern.FindStringSubmatch(finalContent); m != nil {
 		display = strings.Replace(finalContent, m[0], "", 1)
 		var act SuggestedAction
-		if err := json.Unmarshal([]byte(m[1]), &act); err == nil && act.valid() {
+		if err := json.Unmarshal([]byte(m[1]), &act); err == nil && act.valid() && h.canProposeAction(admin, act) {
 			action = act
 		}
 	}
@@ -390,10 +390,30 @@ func (h *AIHandler) Action(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var target database.User
+	if err := h.db.First(&target, "id = ?", req.UserID).Error; err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "用户不存在"})
+		return
+	}
+	if !canOperateOnUser(admin, &target) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权操作超级管理员账号"})
+		return
+	}
+	if req.Action == "disable_user" {
+		if isSuperAdminUser(&target) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能禁用超级管理员账号"})
+			return
+		}
+		if target.ID == admin.ID {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能禁用您自己的账号"})
+			return
+		}
+	}
+
 	switch req.Action {
 	case "disable_user", "enable_user":
 		isActive := req.Action == "enable_user"
-		if err := h.db.Model(&database.User{}).Where("id = ?", req.UserID).
+		if err := h.db.Model(&target).
 			Update("is_active", isActive).Error; err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "操作失败"})
 			return
@@ -403,25 +423,27 @@ func (h *AIHandler) Action(w http.ResponseWriter, r *http.Request) {
 			label = "启用"
 		}
 		h.logAudit(admin.ID, "ai_assistant_"+req.Action, r, map[string]interface{}{
-			"target_user_id": req.UserID,
-			"target_username": req.Username,
+			"target_user_id":  target.ID,
+			"target_username": target.Username,
 		})
 		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "message": fmt.Sprintf("已%s用户", label)})
 
 	case "revoke_user_sessions":
 		// 与 RevokeUserSession 一致：物理删除会话并触发 Back-channel SLO
 		var sessions []database.Session
-		h.db.Where("user_id = ? AND expires_at > ?", req.UserID, time.Now()).Find(&sessions)
+		h.db.Where("user_id = ? AND expires_at > ?", target.ID, time.Now()).Find(&sessions)
 		ids := make([]string, 0, len(sessions))
 		for _, s := range sessions {
 			ids = append(ids, s.ID)
 		}
 		if len(ids) > 0 {
-			h.tokenService.TriggerBackchannelLogout(ids)
+			if h.tokenService != nil {
+				h.tokenService.TriggerBackchannelLogout(ids)
+			}
 			h.db.Where("id IN ?", ids).Delete(&database.Session{})
 		}
 		h.logAudit(admin.ID, "ai_assistant_revoke_sessions", r, map[string]interface{}{
-			"target_user_id": req.UserID,
+			"target_user_id": target.ID,
 			"count":          len(ids),
 		})
 		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "message": fmt.Sprintf("已强退 %d 个会话", len(ids))})
@@ -429,6 +451,24 @@ func (h *AIHandler) Action(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不支持的动作: " + req.Action})
 	}
+}
+
+// canProposeAction 过滤 AI 返回的待确认写操作建议，避免向管理员弹出越权或自锁确认框。
+func (h *AIHandler) canProposeAction(admin *database.User, act SuggestedAction) bool {
+	if admin == nil || act.UserID == "" {
+		return false
+	}
+	var target database.User
+	if err := h.db.First(&target, "id = ?", act.UserID).Error; err != nil {
+		return false
+	}
+	if !canOperateOnUser(admin, &target) {
+		return false
+	}
+	if act.Action == "disable_user" && (isSuperAdminUser(&target) || target.ID == admin.ID) {
+		return false
+	}
+	return true
 }
 
 func (h *AIHandler) logAudit(userID, action string, r *http.Request, meta map[string]interface{}) {

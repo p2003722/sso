@@ -31,6 +31,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   admin_delete_user: '删除用户账号',
   admin_reset_2fa: '管理员重置 2FA',
   admin_unbind_totp: '管理员解绑验证器',
+  admin_revoke_session: '管理员强退会话',
   login_2fa: '两步验证登录',
   enable_2fa: '开启两步验证',
   disable_2fa: '关闭两步验证',

@@ -109,8 +109,24 @@ func (h *AdminHandler) SetUserStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Prevent admin from disabling themselves
+	// 先查询目标用户并校验操作者权限，严禁普通管理员启停超级管理员账号
+	var target database.User
+	if err := h.db.First(&target, "id = ?", userID).Error; err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "用户不存在"})
+		return
+	}
+
 	currentUser := middleware.UserFromContext(r.Context())
+	if !canOperateOnUser(currentUser, &target) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权操作超级管理员账号"})
+		return
+	}
+	if isSuperAdminUser(&target) && !req.IsActive {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能禁用超级管理员账号"})
+		return
+	}
+
+	// 禁止管理员修改自身启用状态
 	if currentUser != nil && currentUser.ID == userID {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能修改您自己的启用状态"})
 		return
@@ -147,22 +163,28 @@ func (h *AdminHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Protect Super Admin
-	isSuperAdmin := user.Username == "admin" || user.Email == "admin@sso.local"
-	if isSuperAdmin {
+	// 禁止普通管理员修改超级管理员任何资料
+	currentUser := middleware.UserFromContext(r.Context())
+	if !canOperateOnUser(currentUser, &user) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权操作超级管理员账号"})
+		return
+	}
+
+	// 保护超级管理员核心字段
+	if isSuperAdminUser(&user) {
 		if req.Role != "" && req.Role != "admin" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能更改超级管理员的权限"})
 			return
 		}
-		if req.Username != "" && req.Username != "admin" {
+		if req.Username != "" && req.Username != user.Username {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能修改超级管理员的用户名"})
 			return
 		}
-		if req.Email != "" && req.Email != "admin@sso.local" {
+		if req.Email != "" && req.Email != user.Email {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能修改超级管理员的邮箱"})
 			return
 		}
-		if req.Phone != "" && req.Phone != "11111111111" {
+		if req.Phone != "" && req.Phone != user.Phone {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能修改超级管理员的手机号"})
 			return
 		}
@@ -179,7 +201,6 @@ func (h *AdminHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Prevent admin from changing their own role
-	currentUser := middleware.UserFromContext(r.Context())
 	if currentUser != nil && currentUser.ID == userID && req.Role != "" && req.Role != currentUser.Role {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能修改您自己的角色权限"})
 		return
@@ -263,8 +284,7 @@ func (h *AdminHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	isSuperAdmin := currentUser.Username == "admin" || currentUser.Email == "admin@sso.local"
-	if !isSuperAdmin {
+	if !isSuperAdminUser(currentUser) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "只有超级管理员可以删除账号"})
 		return
 	}
@@ -283,8 +303,7 @@ func (h *AdminHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Prevent deleting other admins if they are also superadmin
-	isTargetSuperAdmin := user.Username == "admin" || user.Email == "admin@sso.local"
-	if isTargetSuperAdmin {
+	if isSuperAdminUser(&user) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能删除超级管理员账号"})
 		return
 	}
@@ -962,15 +981,21 @@ func (h *AdminHandler) DeleteUserIdentity(w http.ResponseWriter, r *http.Request
 	userID := chi.URLParam(r, "id")
 	identityID := chi.URLParam(r, "identityId")
 
-	var identity database.UserIdentity
-	if err := h.db.Where("id = ? AND user_id = ?", identityID, userID).First(&identity).Error; err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "未找到该绑定关系"})
-		return
-	}
-
 	var user database.User
 	if err := h.db.First(&user, "id = ?", userID).Error; err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "用户不存在"})
+		return
+	}
+
+	currentUser := middleware.UserFromContext(r.Context())
+	if !canOperateOnUser(currentUser, &user) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权操作超级管理员账号"})
+		return
+	}
+
+	var identity database.UserIdentity
+	if err := h.db.Where("id = ? AND user_id = ?", identityID, userID).First(&identity).Error; err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "未找到该绑定关系"})
 		return
 	}
 
@@ -980,7 +1005,6 @@ func (h *AdminHandler) DeleteUserIdentity(w http.ResponseWriter, r *http.Request
 	}
 
 	// Log audit
-	currentUser := middleware.UserFromContext(r.Context())
 	if currentUser != nil {
 		h.userService.LogAudit(currentUser.ID, "admin_unbind_social", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 			"target_user_id":  userID,
@@ -1002,16 +1026,21 @@ func (h *AdminHandler) UnbindUserEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	oldEmail := user.Email
-	if oldEmail == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "邮箱已处于解绑状态"})
+	currentUser := middleware.UserFromContext(r.Context())
+	if !canOperateOnUser(currentUser, &user) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权操作超级管理员账号"})
 		return
 	}
 
-	// Protect Super Admin
-	isSuperAdmin := user.Username == "admin" || user.Email == "admin@sso.local"
-	if isSuperAdmin {
+	// 保护超级管理员核心邮箱
+	if isSuperAdminUser(&user) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能解绑超级管理员的邮箱"})
+		return
+	}
+
+	oldEmail := user.Email
+	if oldEmail == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "邮箱已处于解绑状态"})
 		return
 	}
 
@@ -1027,7 +1056,6 @@ func (h *AdminHandler) UnbindUserEmail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Log audit
-	currentUser := middleware.UserFromContext(r.Context())
 	if currentUser != nil {
 		h.userService.LogAudit(currentUser.ID, "admin_unbind_email", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 			"target_user_id":  userID,
@@ -1049,9 +1077,14 @@ func (h *AdminHandler) UnbindUserPhone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Protect Super Admin
-	isSuperAdmin := user.Username == "admin" || user.Email == "admin@sso.local"
-	if isSuperAdmin {
+	currentUser := middleware.UserFromContext(r.Context())
+	if !canOperateOnUser(currentUser, &user) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权操作超级管理员账号"})
+		return
+	}
+
+	// 保护超级管理员核心手机号
+	if isSuperAdminUser(&user) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "不能解绑超级管理员的手机号"})
 		return
 	}
@@ -1074,7 +1107,6 @@ func (h *AdminHandler) UnbindUserPhone(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Log audit
-	currentUser := middleware.UserFromContext(r.Context())
 	if currentUser != nil {
 		h.userService.LogAudit(currentUser.ID, "admin_unbind_phone", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 			"target_user_id":  userID,
@@ -1096,6 +1128,12 @@ func (h *AdminHandler) ResetUser2FA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	currentUser := middleware.UserFromContext(r.Context())
+	if !canOperateOnUser(currentUser, &user) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权操作超级管理员账号"})
+		return
+	}
+
 	// Disable 2FA
 	err := h.db.Model(&user).Update("two_factor_enabled", false).Error
 	if err != nil {
@@ -1104,7 +1142,6 @@ func (h *AdminHandler) ResetUser2FA(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Log audit
-	currentUser := middleware.UserFromContext(r.Context())
 	if currentUser != nil {
 		h.userService.LogAudit(currentUser.ID, "admin_reset_2fa", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 			"target_user_id":  userID,
@@ -1125,6 +1162,12 @@ func (h *AdminHandler) AdminUnbindTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	currentUser := middleware.UserFromContext(r.Context())
+	if !canOperateOnUser(currentUser, &user) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权操作超级管理员账号"})
+		return
+	}
+
 	_, err := h.userService.UnbindTOTP(userID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "解绑验证器失败"})
@@ -1132,7 +1175,6 @@ func (h *AdminHandler) AdminUnbindTOTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Log audit
-	currentUser := middleware.UserFromContext(r.Context())
 	if currentUser != nil {
 		h.userService.LogAudit(currentUser.ID, "admin_unbind_totp", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 			"target_user_id":  userID,
@@ -1174,8 +1216,7 @@ func (h *AdminHandler) GenerateUserPasswordResetCode(w http.ResponseWriter, r *h
 	}
 
 	currentUser := middleware.UserFromContext(r.Context())
-	isTargetSuperAdmin := user.Username == "admin" || user.Email == "admin@sso.local"
-	if isTargetSuperAdmin && (currentUser == nil || currentUser.Username != "admin") {
+	if !canOperateOnUser(currentUser, &user) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权为超级管理员生成密码重置码"})
 		return
 	}
@@ -1269,12 +1310,42 @@ func formatFullLocation(loc string) string {
 func (h *AdminHandler) RevokeUserSession(w http.ResponseWriter, r *http.Request) {
 	userID := chi.URLParam(r, "id")
 	sessionID := chi.URLParam(r, "sessionId")
-	h.tokenService.TriggerBackchannelLogout([]string{sessionID})
-	err := h.db.Where("id = ? AND user_id = ?", sessionID, userID).Delete(&database.Session{}).Error
-	if err != nil {
+
+	var user database.User
+	if err := h.db.First(&user, "id = ?", userID).Error; err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "用户不存在"})
+		return
+	}
+
+	currentUser := middleware.UserFromContext(r.Context())
+	if !canOperateOnUser(currentUser, &user) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权强退超级管理员会话"})
+		return
+	}
+
+	// 先校验会话确实属于目标用户，避免跨用户注入触发 Backchannel Logout
+	var session database.Session
+	if err := h.db.Where("id = ? AND user_id = ?", sessionID, userID).First(&session).Error; err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "会话不存在"})
+		return
+	}
+
+	if h.tokenService != nil {
+		h.tokenService.TriggerBackchannelLogout([]string{session.ID})
+	}
+	if err := h.db.Delete(&session).Error; err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "撤销会话失败"})
 		return
 	}
+
+	if currentUser != nil {
+		h.userService.LogAudit(currentUser.ID, "admin_revoke_session", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"target_user_id":  userID,
+			"target_username": user.Username,
+			"session_id":      session.ID,
+		})
+	}
+
 	writeJSON(w, http.StatusOK, map[string]string{"message": "会话已成功撤销"})
 }
 
@@ -1296,15 +1367,21 @@ func (h *AdminHandler) DeleteUserPasskey(w http.ResponseWriter, r *http.Request)
 	userID := chi.URLParam(r, "id")
 	passkeyID := chi.URLParam(r, "passkeyId")
 
-	var passkey database.UserPasskey
-	if err := h.db.Where("id = ? AND user_id = ?", passkeyID, userID).First(&passkey).Error; err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "未找到该通行密钥"})
-		return
-	}
-
 	var user database.User
 	if err := h.db.First(&user, "id = ?", userID).Error; err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "用户不存在"})
+		return
+	}
+
+	currentUser := middleware.UserFromContext(r.Context())
+	if !canOperateOnUser(currentUser, &user) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权操作超级管理员账号"})
+		return
+	}
+
+	var passkey database.UserPasskey
+	if err := h.db.Where("id = ? AND user_id = ?", passkeyID, userID).First(&passkey).Error; err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "未找到该通行密钥"})
 		return
 	}
 
@@ -1314,7 +1391,6 @@ func (h *AdminHandler) DeleteUserPasskey(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Log audit
-	currentUser := middleware.UserFromContext(r.Context())
 	if currentUser != nil {
 		h.userService.LogAudit(currentUser.ID, "admin_unbind_passkey", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 			"target_user_id":  userID,
@@ -1455,6 +1531,16 @@ func (h *AdminHandler) RevokeConsentByAdmin(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	// 校验目标用户权限，禁止普通管理员撤销超级管理员的应用授权
+	var targetUser database.User
+	currentUser := middleware.UserFromContext(r.Context())
+	if err := h.db.First(&targetUser, "id = ?", consent.UserID).Error; err == nil {
+		if !canOperateOnUser(currentUser, &targetUser) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权撤销超级管理员的应用授权"})
+			return
+		}
+	}
+
 	// Fetch app name and client id
 	var app database.Application
 	_ = h.db.Select("name, client_id").First(&app, "id = ?", consent.AppID)
@@ -1466,11 +1552,15 @@ func (h *AdminHandler) RevokeConsentByAdmin(w http.ResponseWriter, r *http.Reque
 	}
 
 	// Log audit event
-	h.userService.LogAudit(consent.UserID, "app_unauthorize", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+	auditMeta := map[string]interface{}{
 		"app_name":  app.Name,
 		"client_id": app.ClientID,
 		"by_admin":  true,
-	})
+	}
+	if currentUser != nil {
+		auditMeta["operator_id"] = currentUser.ID
+	}
+	h.userService.LogAudit(consent.UserID, "app_unauthorize", ExtractIP(r), r.UserAgent(), auditMeta)
 
 	writeJSON(w, http.StatusOK, map[string]string{"message": "已成功取消该用户的应用授权"})
 }

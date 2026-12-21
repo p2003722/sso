@@ -65,6 +65,8 @@ type ActionType =
   | 'miniapp_authorize'
   | 'app_unauthorize'
   | 'admin_unbind_passkey'
+  | 'admin_unbind_totp'
+  | 'admin_revoke_session'
   | 'admin_generate_password_reset_code'
   | 'reset_password_by_admin_code'
   | 'relay_login'
@@ -131,6 +133,8 @@ const actionTypeLabels: Record<string, string> = {
   admin_unbind_phone: '解绑用户手机',
   admin_delete_user: '删除用户账号',
   admin_reset_2fa: '管理员重置2FA',
+  admin_unbind_totp: '管理员解绑验证器',
+  admin_revoke_session: '管理员强退会话',
   login_2fa: '两步验证登录',
   enable_2fa: '开启两步验证',
   disable_2fa: '关闭两步验证',
@@ -226,6 +230,8 @@ const actionTypeBadge: Record<string, 'default' | 'success' | 'warning' | 'error
   miniapp_authorize: 'primary',
   app_unauthorize: 'warning',
   admin_unbind_passkey: 'error',
+  admin_unbind_totp: 'error',
+  admin_revoke_session: 'error',
   admin_generate_password_reset_code: 'warning',
   reset_password_by_admin_code: 'warning',
   relay_login: 'success',
@@ -439,6 +445,10 @@ function getActionDescription(log: LogEntry) {
       return `${name} 创建并关联了新的 ${formatProviderName(provider)} 账号`;
     case 'admin_unbind_passkey':
       return `${name} 解绑了用户 @${targetUsername} 的通行密钥 ${displayName ? `[${displayName}]` : ''}`;
+    case 'admin_unbind_totp':
+      return `${name} 解绑了用户 @${targetUsername} 的身份验证器 App (TOTP)`;
+    case 'admin_revoke_session':
+      return `${name} 强制下线了用户 @${targetUsername} 的活动会话`;
     case 'admin_generate_password_reset_code':
       return `${name} 为用户 @${targetUsername || '未知用户'} 生成了找回密码重置码${expiresInMinutes ? `（有效期 ${expiresInMinutes} 分钟）` : ''}`;
     case 'reset_password_by_admin_code':

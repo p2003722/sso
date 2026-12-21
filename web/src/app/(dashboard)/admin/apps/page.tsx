@@ -20,6 +20,7 @@ import AvatarCropper from '@/components/ui/AvatarCropper';
 import { Icon } from '@iconify/react';
 import { parseUA, formatTime, formatProviderName } from '@/lib/utils';
 import { api, ApiError } from '@/lib/api';
+import { useAuth } from '@/hooks/useAuth';
 import SegmentedControl from '@/components/ui/SegmentedControl';
 
 interface App {
@@ -97,6 +98,8 @@ const actionTypeLabels: Record<string, string> = {
   admin_unbind_phone: '解绑用户手机',
   admin_delete_user: '删除用户账号',
   admin_reset_2fa: '管理员重置2FA',
+  admin_unbind_totp: '管理员解绑验证器',
+  admin_revoke_session: '管理员强退会话',
   admin_generate_password_reset_code: '生成密码重置码',
   reset_password_by_admin_code: '重置码重设密码',
   relay_login: '跨端链接登录',
@@ -167,6 +170,8 @@ const actionTypeBadge: Record<string, 'default' | 'success' | 'warning' | 'error
   admin_unbind_phone: 'error',
   admin_delete_user: 'error',
   admin_reset_2fa: 'error',
+  admin_unbind_totp: 'error',
+  admin_revoke_session: 'error',
   admin_generate_password_reset_code: 'warning',
   reset_password_by_admin_code: 'warning',
   relay_login: 'success',
@@ -388,6 +393,10 @@ function getActionDescription(log: LogEntry) {
       return `${name} 创建并关联了新的 ${formatProviderName(provider)} 账号`;
     case 'admin_unbind_passkey':
       return `${name} 解绑了用户 @${targetUsername} 的通行密钥 ${displayName ? `[${displayName}]` : ''}`;
+    case 'admin_unbind_totp':
+      return `${name} 解绑了用户 @${targetUsername} 的身份验证器 App (TOTP)`;
+    case 'admin_revoke_session':
+      return `${name} 强制下线了用户 @${targetUsername} 的活动会话`;
     default:
       return `${name} 进行了 [${actionTypeLabels[log.action] || log.action}] 操作`;
   }
@@ -453,8 +462,13 @@ function renderAppTypeBadge() {
   );
 }
 
+const isSuperAdminAccount = (u?: { username?: string; email?: string } | null) =>
+  Boolean(u && (u.username === 'admin' || u.email === 'admin@sso.local'));
+
 export default function AdminAppsPage() {
   const router = useRouter();
+  const { user: currentUser } = useAuth();
+  const isSuperAdmin = isSuperAdminAccount(currentUser);
   const [apps, setApps] = useState<App[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
@@ -1007,6 +1021,10 @@ export default function AdminAppsPage() {
   };
 
   const handleRevokeConsent = async (consentId: string, userDisplayName: string) => {
+    if (isSuperAdminAccount(selectedUser) && !isSuperAdmin) {
+      showToast('无权撤销超级管理员的应用授权', 'error');
+      return;
+    }
     showConfirm(
       '撤销用户授权',
       `确定要取消用户 [${userDisplayName}] 对本应用的授权吗？撤销后，该用户下次访问此应用时将重新弹出授权页面。`,
@@ -1581,22 +1599,29 @@ export default function AdminAppsPage() {
             </div>
 
             {/* Cancel user authorization button */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--rad-sm)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-4 py-3">
-              <div className="flex flex-col">
-                <span className="text-[13px] font-semibold text-[var(--err)]">撤销应用访问授权</span>
-                <span className="text-[11.5px] text-[var(--ink-2)]">
-                  撤销后该用户将立即失效对本应用的访问令牌
-                </span>
+            {isSuperAdminAccount(selectedUser) && !isSuperAdmin ? (
+              <div className="flex items-start gap-2.5 rounded-[var(--rad-sm)] border border-[var(--warn)]/30 bg-[var(--warn-soft)] px-4 py-3 text-[12.5px] leading-relaxed text-[var(--ink-1)]">
+                <Icon icon="lucide:shield-alert" width={16} height={16} className="mt-0.5 shrink-0 text-[var(--warn)]" />
+                <span>该用户为超级管理员账号，普通管理员仅可只读查看，无权撤销其应用授权。</span>
               </div>
-              <Button
-                type="button"
-                variant="danger-outline"
-                size="sm"
-                onClick={() => handleRevokeConsent(selectedUser.consent_id, selectedUser.display_name || selectedUser.username)}
-              >
-                取消此用户授权
-              </Button>
-            </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--rad-sm)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-4 py-3">
+                <div className="flex flex-col">
+                  <span className="text-[13px] font-semibold text-[var(--err)]">撤销应用访问授权</span>
+                  <span className="text-[11.5px] text-[var(--ink-2)]">
+                    撤销后该用户将立即失效对本应用的访问令牌
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="danger-outline"
+                  size="sm"
+                  onClick={() => handleRevokeConsent(selectedUser.consent_id, selectedUser.display_name || selectedUser.username)}
+                >
+                  取消此用户授权
+                </Button>
+              </div>
+            )}
 
             {/* Logs Timeline */}
             <div className="flex flex-col gap-2">

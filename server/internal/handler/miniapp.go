@@ -305,7 +305,20 @@ func (h *MiniappHandler) resolveUser(r *http.Request) *database.User {
 	return user
 }
 
-// isSuperAdminUser 与 user handler 中的超管保护策略保持一致。
+// isSuperAdminUser 与管理端超管保护策略保持一致。
 func isSuperAdminUser(user *database.User) bool {
-	return user.Username == "admin" || user.Email == "admin@sso.local"
+	return user != nil && (user.Username == "admin" || user.Email == "admin@sso.local")
+}
+
+// canOperateOnUser 判断当前操作者是否有权对目标用户执行管理写操作：
+// 普通管理员不得操作超级管理员的任何资料、凭据、会话或应用授权；
+// 仅超级管理员可操作超级管理员账号（仍受核心字段与防自锁策略约束）。
+func canOperateOnUser(actor, target *database.User) bool {
+	if actor == nil {
+		return false
+	}
+	if isSuperAdminUser(target) {
+		return isSuperAdminUser(actor)
+	}
+	return true
 }

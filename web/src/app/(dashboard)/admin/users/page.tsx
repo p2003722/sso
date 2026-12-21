@@ -106,6 +106,8 @@ const actionTypeLabels: Record<string, string> = {
   admin_unbind_phone: '解绑用户手机',
   admin_delete_user: '删除用户账号',
   admin_reset_2fa: '管理员重置2FA',
+  admin_unbind_totp: '管理员解绑验证器',
+  admin_revoke_session: '管理员强退会话',
   admin_generate_password_reset_code: '生成密码重置码',
   reset_password_by_admin_code: '重置码重设密码',
   relay_login: '跨端链接登录',
@@ -176,6 +178,8 @@ const actionTypeBadge: Record<string, 'default' | 'success' | 'warning' | 'error
   admin_unbind_phone: 'error',
   admin_delete_user: 'error',
   admin_reset_2fa: 'error',
+  admin_unbind_totp: 'error',
+  admin_revoke_session: 'error',
   admin_generate_password_reset_code: 'warning',
   reset_password_by_admin_code: 'warning',
   relay_login: 'success',
@@ -397,6 +401,10 @@ function getActionDescription(log: LogEntry) {
       return `${name} 创建并关联了新的 ${formatProviderName(provider)} 账号`;
     case 'admin_unbind_passkey':
       return `${name} 解绑了用户 @${targetUsername} 的通行密钥 ${displayName ? `[${displayName}]` : ''}`;
+    case 'admin_unbind_totp':
+      return `${name} 解绑了用户 @${targetUsername} 的身份验证器 App (TOTP)`;
+    case 'admin_revoke_session':
+      return `${name} 强制下线了用户 @${targetUsername} 的活动会话`;
     default:
       return `${name} 进行了 [${actionTypeLabels[log.action] || log.action}] 操作`;
   }
@@ -465,6 +473,9 @@ function getActionLabel(action: string, metadataStr: string) {
   }
   return label;
 }
+
+const isSuperAdminAccount = (u?: { username?: string; email?: string } | null) =>
+  Boolean(u && (u.username === 'admin' || u.email === 'admin@sso.local'));
 
 export default function AdminUsersPage() {
   const router = useRouter();
@@ -617,6 +628,10 @@ export default function AdminUsersPage() {
 
   const handleRevokeSession = async (sessionId: string) => {
     if (!editModal.user) return;
+    if (isSuperAdminAccount(editModal.user) && !isSuperAdmin) {
+      showToast('无权操作超级管理员账号', 'error');
+      return;
+    }
     showConfirm(
       '强退会话',
       '确定要强制下线/强退该活动会话吗？该设备上的用户将被要求重新登录。',
@@ -675,6 +690,10 @@ export default function AdminUsersPage() {
 
   const handleUnbindPasskey = async (passkeyId: string, displayName: string) => {
     if (!editModal.user) return;
+    if (isSuperAdminAccount(editModal.user) && !isSuperAdmin) {
+      showToast('无权操作超级管理员账号', 'error');
+      return;
+    }
     
     showConfirm(
       '解绑通行密钥',
@@ -701,6 +720,10 @@ export default function AdminUsersPage() {
 
   const handleUnbindSocial = async (identityId: string, provider: string) => {
     if (!editModal.user) return;
+    if (isSuperAdminAccount(editModal.user) && !isSuperAdmin) {
+      showToast('无权操作超级管理员账号', 'error');
+      return;
+    }
     
     showConfirm(
       '解绑社交账号',
@@ -727,6 +750,10 @@ export default function AdminUsersPage() {
 
   const handleUnbindEmail = async () => {
     if (!editModal.user) return;
+    if (isSuperAdminAccount(editModal.user)) {
+      showToast(isSuperAdmin ? '不能解绑超级管理员的邮箱' : '无权操作超级管理员账号', 'error');
+      return;
+    }
     if (!editForm.email) return;
 
     showConfirm(
@@ -757,6 +784,10 @@ export default function AdminUsersPage() {
 
   const handleUnbindPhone = async () => {
     if (!editModal.user) return;
+    if (isSuperAdminAccount(editModal.user)) {
+      showToast(isSuperAdmin ? '不能解绑超级管理员的手机号' : '无权操作超级管理员账号', 'error');
+      return;
+    }
     if (!editForm.phone) return;
 
     showConfirm(
@@ -786,6 +817,10 @@ export default function AdminUsersPage() {
   };
 
   const handleResetUser2FA = async (userId: string) => {
+    if (isSuperAdminAccount(editModal.user) && !isSuperAdmin) {
+      showToast('无权操作超级管理员账号', 'error');
+      return;
+    }
     showConfirm(
       '重置两步验证 (2FA)',
       '确定要为该用户强行重置并关闭两步验证 (2FA) 吗？重置后，该用户登录将不再需要进行身份验证器校验。',
@@ -831,6 +866,10 @@ export default function AdminUsersPage() {
   };
 
   const handleGeneratePasswordResetCode = (targetUser: UserRow) => {
+    if (isSuperAdminAccount(targetUser) && !isSuperAdmin) {
+      showToast('无权为超级管理员生成密码重置码', 'error');
+      return;
+    }
     const ttlMinutes = Number(resetCodeTTL) || 30;
     const ttlLabel =
       ttlMinutes === 15
@@ -876,6 +915,10 @@ export default function AdminUsersPage() {
   };
 
   const handleUnbindTOTP = async (userId: string) => {
+    if (isSuperAdminAccount(editModal.user) && !isSuperAdmin) {
+      showToast('无权操作超级管理员账号', 'error');
+      return;
+    }
     showConfirm(
       '解绑身份验证器 App (TOTP)',
       '确定要解绑该用户的身份验证器吗？解绑后将清除该用户的身份验证器密钥。',
@@ -979,6 +1022,10 @@ export default function AdminUsersPage() {
   };
 
   const toggleStatus = async (user: UserRow) => {
+    if (isSuperAdminAccount(user)) {
+      showToast(isSuperAdmin ? '不能修改超级管理员的启用状态' : '无权操作超级管理员账号', 'error');
+      return;
+    }
     const nextActive = !user.is_active;
     const actionLabel = nextActive ? '启用' : '禁用';
     const confirmMsg = `确定要${actionLabel}用户 ${user.display_name || user.username} 吗？`;
@@ -1032,6 +1079,10 @@ export default function AdminUsersPage() {
 
   const saveEdit = async () => {
     if (!editModal.user) return;
+    if (isSuperAdminAccount(editModal.user) && !isSuperAdmin) {
+      showToast('无权操作超级管理员账号', 'error');
+      return;
+    }
     setEditSaving(true);
 
     try {
@@ -1060,7 +1111,9 @@ export default function AdminUsersPage() {
     }
   };
 
-  const isSuperAdmin = !!(currentUser && (currentUser.username === 'admin' || currentUser.email === 'admin@sso.local'));
+  const isSuperAdmin = isSuperAdminAccount(currentUser);
+  const isTargetSuperAdmin = isSuperAdminAccount(editModal.user);
+  const isReadOnlySuperAdmin = isTargetSuperAdmin && !isSuperAdmin;
 
   const handleDeleteUser = async (user: UserRow) => {
     if (!isSuperAdmin) return;
@@ -1256,18 +1309,31 @@ export default function AdminUsersPage() {
                   </td>
                   <td className="whitespace-nowrap px-4 py-3.5">
                     <div className="flex items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        icon={<Icon icon="lucide:pencil" width={13} height={13} />}
-                        onClick={() => openEditModal(user)}
-                        title="编辑用户"
-                      >
-                        编辑
-                      </Button>
+                      {isSuperAdminAccount(user) && !isSuperAdmin ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          icon={<Icon icon="lucide:eye" width={13} height={13} />}
+                          onClick={() => openEditModal(user)}
+                          title="查看超级管理员详情（只读）"
+                        >
+                          查看
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          icon={<Icon icon="lucide:pencil" width={13} height={13} />}
+                          onClick={() => openEditModal(user)}
+                          title="编辑用户"
+                        >
+                          编辑
+                        </Button>
+                      )}
 
-                      {isSuperAdmin && currentUser?.id !== user.id && (
+                      {isSuperAdmin && currentUser?.id !== user.id && !isSuperAdminAccount(user) && (
                         <Button
                           type="button"
                           variant="ghost"
@@ -1284,6 +1350,7 @@ export default function AdminUsersPage() {
                       <Switch
                         size="sm"
                         checked={user.is_active}
+                        disabled={isSuperAdminAccount(user) || currentUser?.id === user.id}
                         onChange={() => toggleStatus(user)}
                         ariaLabel={user.is_active ? '禁用用户' : '启用用户'}
                       />
@@ -1369,6 +1436,15 @@ export default function AdminUsersPage() {
             </div>
           )}
 
+          {isReadOnlySuperAdmin && (
+            <div className="flex items-start gap-2.5 rounded-[var(--rad-sm)] border border-[var(--warn)]/30 bg-[var(--warn-soft)] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[var(--ink-1)]">
+              <Icon icon="lucide:shield-alert" width={16} height={16} className="mt-0.5 shrink-0 text-[var(--warn)]" />
+              <span>
+                当前查看的是超级管理员账号。普通管理员仅支持只读查看，无权执行资料修改、凭据解绑、会话强退或重置操作。
+              </span>
+            </div>
+          )}
+
           {/* Modal Tabs */}
           <div>
             <SegmentedControl
@@ -1392,6 +1468,7 @@ export default function AdminUsersPage() {
                 value={editForm.display_name}
                 onChange={(e) => setEditForm((p) => ({ ...p, display_name: e.target.value }))}
                 placeholder="用户昵称"
+                disabled={isReadOnlySuperAdmin}
               />
 
               <Input
@@ -1399,7 +1476,7 @@ export default function AdminUsersPage() {
                 value={editForm.username}
                 onChange={(e) => setEditForm((p) => ({ ...p, username: e.target.value }))}
                 placeholder="登录用户名"
-                disabled={editModal.user?.username === 'admin'}
+                disabled={isTargetSuperAdmin}
               />
 
               <Input
@@ -1407,7 +1484,7 @@ export default function AdminUsersPage() {
                 value={editForm.email}
                 onChange={(e) => setEditForm((p) => ({ ...p, email: e.target.value }))}
                 placeholder="用户邮箱"
-                disabled={editModal.user?.username === 'admin'}
+                disabled={isTargetSuperAdmin}
               />
 
               <Input
@@ -1415,7 +1492,7 @@ export default function AdminUsersPage() {
                 value={editForm.phone}
                 onChange={(e) => setEditForm((p) => ({ ...p, phone: e.target.value }))}
                 placeholder="用户手机号"
-                disabled={editModal.user?.username === 'admin'}
+                disabled={isTargetSuperAdmin}
               />
 
               <div className="flex flex-col gap-1.5">
@@ -1424,7 +1501,7 @@ export default function AdminUsersPage() {
                 </label>
                 <Select
                   options={
-                    editModal.user?.username === 'admin'
+                    isTargetSuperAdmin
                       ? [{ value: 'admin', label: '超级管理员' }]
                       : [
                           { value: 'user', label: '普通用户' },
@@ -1433,12 +1510,12 @@ export default function AdminUsersPage() {
                   }
                   value={editForm.role}
                   onChange={(val) => setEditForm((p) => ({ ...p, role: val as 'user' | 'admin' }))}
-                  disabled={editModal.user?.username === 'admin'}
+                  disabled={isTargetSuperAdmin}
                 />
               </div>
 
               <div className="mt-2 flex flex-wrap items-center justify-end gap-2.5">
-                {isSuperAdmin && editModal.user && currentUser?.id !== editModal.user.id && (
+                {isSuperAdmin && editModal.user && currentUser?.id !== editModal.user.id && !isTargetSuperAdmin && (
                   <Button
                     type="button"
                     variant="danger-outline"
@@ -1449,11 +1526,13 @@ export default function AdminUsersPage() {
                   </Button>
                 )}
                 <Button type="button" variant="secondary" onClick={() => setEditModal({ open: false, user: null })}>
-                  取消
+                  {isReadOnlySuperAdmin ? '关闭' : '取消'}
                 </Button>
-                <Button type="button" variant="primary" onClick={saveEdit} loading={editSaving} disabled={editSaving}>
-                  {editSaving ? '保存中…' : '保存修改'}
-                </Button>
+                {!isReadOnlySuperAdmin && (
+                  <Button type="button" variant="primary" onClick={saveEdit} loading={editSaving} disabled={editSaving}>
+                    {editSaving ? '保存中…' : '保存修改'}
+                  </Button>
+                )}
               </div>
             </div>
           )}
@@ -1469,13 +1548,12 @@ export default function AdminUsersPage() {
                       <span className="font-medium text-[var(--ink-1)]">电子邮箱</span>
                       <span className="truncate text-[var(--ink-3)]">{editForm.email || '— 未绑定'}</span>
                     </div>
-                    {editForm.email && (
+                    {editForm.email && !isTargetSuperAdmin && (
                       <Button
                         type="button"
                         variant="danger-outline"
                         size="sm"
                         onClick={handleUnbindEmail}
-                        disabled={editModal.user?.username === 'admin'}
                       >
                         解绑
                       </Button>
@@ -1488,13 +1566,12 @@ export default function AdminUsersPage() {
                       <span className="font-medium text-[var(--ink-1)]">手机号码</span>
                       <span className="tnum truncate text-[var(--ink-3)]">{editForm.phone || '— 未绑定'}</span>
                     </div>
-                    {editForm.phone && (
+                    {editForm.phone && !isTargetSuperAdmin && (
                       <Button
                         type="button"
                         variant="danger-outline"
                         size="sm"
                         onClick={handleUnbindPhone}
-                        disabled={editModal.user?.username === 'admin'}
                       >
                         解绑
                       </Button>
@@ -1509,7 +1586,7 @@ export default function AdminUsersPage() {
                         {editModal.user?.has_totp_secret ? '已绑定' : '— 未绑定'}
                       </span>
                     </div>
-                    {editModal.user?.has_totp_secret && (
+                    {editModal.user?.has_totp_secret && !isReadOnlySuperAdmin && (
                       <Button
                         type="button"
                         variant="danger-outline"
@@ -1548,7 +1625,7 @@ export default function AdminUsersPage() {
                         </Badge>
                       )}
                     </div>
-                    {editModal.user?.two_factor_enabled && (
+                    {editModal.user?.two_factor_enabled && !isReadOnlySuperAdmin && (
                       <Button
                         type="button"
                         variant="danger-outline"
@@ -1603,41 +1680,37 @@ export default function AdminUsersPage() {
                         协助未绑定或无法接收手机/邮箱验证码的用户使用一次性重置码重设密码。
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <div className="w-[116px]">
-                        <Select
-                          options={[
-                            { value: '15', label: '15 分钟' },
-                            { value: '30', label: '30 分钟' },
-                            { value: '60', label: '1 小时' },
-                            { value: '1440', label: '24 小时' },
-                          ]}
-                          value={resetCodeTTL}
-                          onChange={setResetCodeTTL}
-                          className="!h-8 text-[12px]"
-                          disabled={
-                            generatingResetCode ||
-                            !editModal.user?.is_active ||
-                            (editModal.user?.username === 'admin' && !isSuperAdmin)
-                          }
-                        />
+                    {isReadOnlySuperAdmin ? (
+                      <Badge variant="warning" dot={false}>仅超级管理员可操作</Badge>
+                    ) : (
+                      <div className="flex shrink-0 items-center gap-2">
+                        <div className="w-[116px]">
+                          <Select
+                            options={[
+                              { value: '15', label: '15 分钟' },
+                              { value: '30', label: '30 分钟' },
+                              { value: '60', label: '1 小时' },
+                              { value: '1440', label: '24 小时' },
+                            ]}
+                            value={resetCodeTTL}
+                            onChange={setResetCodeTTL}
+                            className="!h-8 text-[12px]"
+                            disabled={generatingResetCode || !editModal.user?.is_active}
+                          />
+                        </div>
+                        <Button
+                          type="button"
+                          variant="primary-outline"
+                          size="sm"
+                          icon={<Icon icon="lucide:key-round" width={14} height={14} />}
+                          loading={generatingResetCode}
+                          disabled={generatingResetCode || !editModal.user?.is_active}
+                          onClick={() => editModal.user && handleGeneratePasswordResetCode(editModal.user)}
+                        >
+                          生成重置码
+                        </Button>
                       </div>
-                      <Button
-                        type="button"
-                        variant="primary-outline"
-                        size="sm"
-                        icon={<Icon icon="lucide:key-round" width={14} height={14} />}
-                        loading={generatingResetCode}
-                        disabled={
-                          generatingResetCode ||
-                          !editModal.user?.is_active ||
-                          (editModal.user?.username === 'admin' && !isSuperAdmin)
-                        }
-                        onClick={() => editModal.user && handleGeneratePasswordResetCode(editModal.user)}
-                      >
-                        生成重置码
-                      </Button>
-                    </div>
+                    )}
                   </div>
 
                   {editModal.user && !editModal.user.is_active && (
@@ -1645,7 +1718,7 @@ export default function AdminUsersPage() {
                       该用户当前已被禁用，请先启用账号后再生成重置码。
                     </div>
                   )}
-                  {editModal.user?.username === 'admin' && !isSuperAdmin && (
+                  {isReadOnlySuperAdmin && (
                     <div className="text-[12px] text-[var(--warn)]">
                       仅超级管理员可为超级管理员账号生成重置码。
                     </div>
@@ -1723,14 +1796,16 @@ export default function AdminUsersPage() {
                                 绑定于：{new Date(pk.created_at).toLocaleString('zh-CN')}
                               </span>
                             </div>
-                            <Button
-                              type="button"
-                              variant="danger-outline"
-                              size="sm"
-                              onClick={() => handleUnbindPasskey(pk.id, pk.display_name)}
-                            >
-                              解绑
-                            </Button>
+                            {!isReadOnlySuperAdmin && (
+                              <Button
+                                type="button"
+                                variant="danger-outline"
+                                size="sm"
+                                onClick={() => handleUnbindPasskey(pk.id, pk.display_name)}
+                              >
+                                解绑
+                              </Button>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -1776,14 +1851,16 @@ export default function AdminUsersPage() {
                                 {identity.provider_name || '已绑定'}
                               </span>
                             </div>
-                            <Button
-                              type="button"
-                              variant="danger-outline"
-                              size="sm"
-                              onClick={() => handleUnbindSocial(identity.id, identity.provider)}
-                            >
-                              解绑
-                            </Button>
+                            {!isReadOnlySuperAdmin && (
+                              <Button
+                                type="button"
+                                variant="danger-outline"
+                                size="sm"
+                                onClick={() => handleUnbindSocial(identity.id, identity.provider)}
+                              >
+                                解绑
+                              </Button>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -1969,7 +2046,12 @@ export default function AdminUsersPage() {
             const paginatedSessions = userSessions.slice((sessionsPage - 1) * pageSizeVal, sessionsPage * pageSizeVal);
             return (
               <div className="flex min-h-[320px] flex-col gap-3">
-                <h4 className="text-[13px] font-semibold text-[var(--ink-1)]">活动客户端会话</h4>
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-[13px] font-semibold text-[var(--ink-1)]">活动客户端会话</h4>
+                  {isReadOnlySuperAdmin && (
+                    <Badge variant="default" dot={false}>只读查看</Badge>
+                  )}
+                </div>
                 {loadingUserSessions ? (
                   <div className="flex items-center justify-center py-10">
                     <Spinner size="md" />
@@ -2054,14 +2136,16 @@ export default function AdminUsersPage() {
                                       >
                                         详情
                                       </Button>
-                                      <Button
-                                        type="button"
-                                        variant="danger-outline"
-                                        size="sm"
-                                        onClick={() => handleRevokeSession(session.id)}
-                                      >
-                                        强退
-                                      </Button>
+                                      {!isReadOnlySuperAdmin && (
+                                        <Button
+                                          type="button"
+                                          variant="danger-outline"
+                                          size="sm"
+                                          onClick={() => handleRevokeSession(session.id)}
+                                        >
+                                          强退
+                                        </Button>
+                                      )}
                                     </div>
                                   </td>
                                 </tr>
