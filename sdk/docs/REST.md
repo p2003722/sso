@@ -132,7 +132,7 @@ GET https://sso.example.com/api/oauth/authorize?
 
 3. **OIDC Discovery 与精准退出（绝不影响浏览器门户或其他应用）**：
 
-`GET /.well-known/openid-configuration` 与 `GET /.well-known/oauth-authorization-server`（RFC 8414 别名，供纯 OAuth 2.0 / MCP 客户端发现）均已暴露 `end_session_endpoint`（`/api/auth/logout`）、`backchannel_logout_supported: true`、`backchannel_logout_session_supported: true`、`claims_supported` 中的 `sid`，以及仅含 `["S256"]` 的 `code_challenge_methods_supported`（**已禁用 `plain`，启用 PKCE 时必须成对提交合法的 `S256` 参数**）。
+`GET /.well-known/openid-configuration` 与 `GET /.well-known/oauth-authorization-server`（RFC 8414 别名，供纯 OAuth 2.0 / MCP 客户端发现）均已暴露 `end_session_endpoint`（`/api/auth/logout`）、`backchannel_logout_supported: true`、`backchannel_logout_session_supported: true`、`claims_supported` 中的 `sid`，以及动态跟随系统设置「PKCE 校验方式策略」的 `code_challenge_methods_supported`（**默认仅含 `["S256"]` 推荐模式**；管理员在「系统设置 → 会话与安全」切换为兼容 `plain` 后同步暴露 `["S256", "plain"]`）。
 
 ```bash
 # 方式 1（推荐，浏览器/系统 WebView 跳转）：携带 id_token_hint（允许已过期），支持自定义 Scheme 与 state 透传

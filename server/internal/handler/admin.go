@@ -874,6 +874,9 @@ func (h *AdminHandler) GetSystemSettings(w http.ResponseWriter, r *http.Request)
 	if _, ok := res["auto_consent"]; !ok {
 		res["auto_consent"] = "false"
 	}
+	if _, ok := res[service.SettingPKCEMethodPolicy]; !ok {
+		res[service.SettingPKCEMethodPolicy] = service.PKCEPolicyS256Only
+	}
 
 	writeJSON(w, http.StatusOK, res)
 }
@@ -938,6 +941,12 @@ func (h *AdminHandler) UpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 			if key == "smtp_port" && val != "" {
 				if _, err := strconv.Atoi(val); err != nil {
 					return fmt.Errorf("SMTP 端口必须是有效的整数")
+				}
+			}
+
+			if key == service.SettingPKCEMethodPolicy {
+				if val != service.PKCEPolicyS256Only && val != service.PKCEPolicyAllowPlain {
+					return fmt.Errorf("无效的 PKCE 校验策略，仅支持 s256_only 或 allow_plain")
 				}
 			}
 

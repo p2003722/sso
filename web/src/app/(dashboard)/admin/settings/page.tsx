@@ -1483,7 +1483,7 @@ export default function AdminSettingsPage() {
                 </div>
 
                 {/* Section 1.3: Dynamic Client Registration (RFC 7591) */}
-                <div>
+                <div className="mb-5">
                   <div className="mb-2.5">
                     <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--ink-1)]">
                       <Icon icon="lucide:plug-zap" width={15} height={15} className="text-[var(--accent)]" />
@@ -1517,6 +1517,41 @@ export default function AdminSettingsPage() {
                       badgeText="谨慎"
                       badgeVariant="warning"
                       description="任何客户端均可调用注册端点自助获取 client_id，端点受登录限流保护。"
+                    />
+                  </div>
+                </div>
+
+                {/* Section 1.4: PKCE Verification Method Policy (RFC 7636) */}
+                <div>
+                  <div className="mb-2.5">
+                    <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--ink-1)]">
+                      <Icon icon="lucide:shield-check" width={15} height={15} className="text-[var(--accent)]" />
+                      PKCE 校验方式策略 (PKCE · RFC 7636)
+                    </div>
+                    <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--ink-3)]">
+                      控制客户端携带 PKCE 参数时允许的算法，并实时同步至 Discovery 元数据的{' '}
+                      <code className="font-mono text-[var(--ink-2)]">code_challenge_methods_supported</code>；未传 PKCE 的存量应用不受影响。
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <PolicyChoiceCard
+                      isSelected={systemSettings.pkce_method_policy !== 'allow_plain'}
+                      onClick={() => setSystemSettings((prev) => ({ ...prev, pkce_method_policy: 's256_only' }))}
+                      icon={<Icon icon="lucide:shield-check" width={18} height={18} />}
+                      title="仅允许 S256（默认）"
+                      badgeText="推荐"
+                      badgeVariant="success"
+                      description="符合 OAuth 2.1 / RFC 9700 安全最佳实践，仅接受 SHA-256 摘要校验，禁用明文 plain，防止授权码链路泄漏明文校验值。"
+                    />
+                    <PolicyChoiceCard
+                      isSelected={systemSettings.pkce_method_policy === 'allow_plain'}
+                      onClick={() => setSystemSettings((prev) => ({ ...prev, pkce_method_policy: 'allow_plain' }))}
+                      icon={<Icon icon="lucide:shield-alert" width={18} height={18} />}
+                      title="兼容 plain 模式（S256 + plain）"
+                      badgeText="兼容旧端"
+                      badgeVariant="warning"
+                      description="优先支持 S256，同时向后兼容不支持 SHA-256 的老旧客户端使用明文 plain（含省略 method 参数默认按 plain 处理）。"
                     />
                   </div>
                 </div>

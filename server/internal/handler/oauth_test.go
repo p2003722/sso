@@ -447,7 +447,7 @@ func computeS256Challenge(verifier string) string {
 }
 
 func TestOAuthDiscovery_RFC8414AndS256Only(t *testing.T) {
-	_, _, h, _ := setupOAuthHandlerTestDB(t)
+	db, cfg, h, oauthService := setupOAuthHandlerTestDB(t)
 
 	checkMeta := func(path string) map[string]interface{} {
 		w := httptest.NewRecorder()
@@ -473,7 +473,7 @@ func TestOAuthDiscovery_RFC8414AndS256Only(t *testing.T) {
 
 	methods, ok := oauthMeta["code_challenge_methods_supported"].([]interface{})
 	if !ok || len(methods) != 1 || methods[0] != "S256" {
-		t.Fatalf("code_challenge_methods_supported 期望仅含 [S256]，实际 %v", oauthMeta["code_challenge_methods_supported"])
+		t.Fatalf("默认 code_challenge_methods_supported 期望仅含 [S256]，实际 %v", oauthMeta["code_challenge_methods_supported"])
 	}
 
 	for _, field := range []string{"revocation_endpoint_auth_methods_supported", "introspection_endpoint_auth_methods_supported"} {
@@ -481,6 +481,58 @@ func TestOAuthDiscovery_RFC8414AndS256Only(t *testing.T) {
 		if !ok || len(vals) != 2 || vals[0] != "client_secret_post" || vals[1] != "client_secret_basic" {
 			t.Fatalf("%s 字段不符合预期: %v", field, oauthMeta[field])
 		}
+	}
+
+	// 验证管理员系统设置默认返回 s256_only，并可切换为 allow_plain、拒绝非法值
+	adminHandler := NewAdminHandler(nil, oauthService, nil, db, cfg, nil, nil, nil)
+	wGet := httptest.NewRecorder()
+	adminHandler.GetSystemSettings(wGet, httptest.NewRequest(http.MethodGet, "/api/admin/system-settings", nil))
+	if wGet.Code != http.StatusOK {
+		t.Fatalf("GetSystemSettings 期望 200，实际 %d: %s", wGet.Code, wGet.Body.String())
+	}
+	var settings map[string]string
+	if err := json.Unmarshal(wGet.Body.Bytes(), &settings); err != nil {
+		t.Fatalf("GetSystemSettings 响应非 JSON: %v", err)
+	}
+	if settings[service.SettingPKCEMethodPolicy] != service.PKCEPolicyS256Only {
+		t.Fatalf("默认 pkce_method_policy 期望 %q，实际 %q", service.PKCEPolicyS256Only, settings[service.SettingPKCEMethodPolicy])
+	}
+
+	wBad := httptest.NewRecorder()
+	badReq := httptest.NewRequest(http.MethodPut, "/api/admin/system-settings", strings.NewReader(`{"pkce_method_policy":"invalid_mode"}`))
+	badReq.Header.Set("Content-Type", "application/json")
+	adminHandler.UpdateSystemSettings(wBad, badReq)
+	if wBad.Code != http.StatusBadRequest {
+		t.Fatalf("非法 pkce_method_policy 期望返回 400，实际 %d: %s", wBad.Code, wBad.Body.String())
+	}
+
+	wAllow := httptest.NewRecorder()
+	allowReq := httptest.NewRequest(http.MethodPut, "/api/admin/system-settings", strings.NewReader(`{"pkce_method_policy":"allow_plain"}`))
+	allowReq.Header.Set("Content-Type", "application/json")
+	adminHandler.UpdateSystemSettings(wAllow, allowReq)
+	if wAllow.Code != http.StatusOK {
+		t.Fatalf("切换 allow_plain 期望返回 200，实际 %d: %s", wAllow.Code, wAllow.Body.String())
+	}
+	for _, p := range []string{"/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"} {
+		meta := checkMeta(p)
+		ms, ok := meta["code_challenge_methods_supported"].([]interface{})
+		if !ok || len(ms) != 2 || ms[0] != "S256" || ms[1] != "plain" {
+			t.Fatalf("%s 兼容 plain 模式下期望 [S256 plain]，实际 %v", p, meta["code_challenge_methods_supported"])
+		}
+	}
+
+	// 切回 s256_only 后 Discovery 立即收敛为仅 ["S256"]
+	wStrict := httptest.NewRecorder()
+	strictReq := httptest.NewRequest(http.MethodPut, "/api/admin/system-settings", strings.NewReader(`{"pkce_method_policy":"s256_only"}`))
+	strictReq.Header.Set("Content-Type", "application/json")
+	adminHandler.UpdateSystemSettings(wStrict, strictReq)
+	if wStrict.Code != http.StatusOK {
+		t.Fatalf("切回 s256_only 期望返回 200，实际 %d: %s", wStrict.Code, wStrict.Body.String())
+	}
+	strictMeta := checkMeta("/.well-known/oauth-authorization-server")
+	ms, ok := strictMeta["code_challenge_methods_supported"].([]interface{})
+	if !ok || len(ms) != 1 || ms[0] != "S256" {
+		t.Fatalf("切回 s256_only 后期望仅含 [S256]，实际 %v", strictMeta["code_challenge_methods_supported"])
 	}
 }
 
@@ -617,5 +669,65 @@ func TestPKCE_S256OnlyAndDowngradeProtection(t *testing.T) {
 	legacyCode2 := locLegacy2.Query().Get("code")
 	if wLegacyOK := exchangeToken(appA.ClientID, secretA, legacyCode2, ""); wLegacyOK.Code != http.StatusOK {
 		t.Fatalf("存量机密客户端不传 PKCE 期望兼容返回 200，实际 %d: %s", wLegacyOK.Code, wLegacyOK.Body.String())
+	}
+
+	// 5. 管理员切换为 allow_plain 兼容模式：支持 plain 及省略 method，仍拒绝 MD5 与降级攻击
+	if err := db.Save(&database.SystemSetting{Key: service.SettingPKCEMethodPolicy, Value: service.PKCEPolicyAllowPlain, UpdatedAt: time.Now()}).Error; err != nil {
+		t.Fatalf("切换 pkce_method_policy=allow_plain 失败: %v", err)
+	}
+
+	// 5a. 显式 plain
+	plainVerifier := "plain-verifier-value-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-._~"
+	wPlainAuth := authorizeWith(url.Values{"code_challenge": {plainVerifier}, "code_challenge_method": {"plain"}})
+	locPlain, _ := url.Parse(wPlainAuth.Header().Get("Location"))
+	plainCode := locPlain.Query().Get("code")
+	if plainCode == "" {
+		t.Fatalf("兼容模式下显式 plain 期望签发授权码，实际 %s", wPlainAuth.Header().Get("Location"))
+	}
+	if wPlainBad := exchangeToken(appA.ClientID, secretA, plainCode, "wrong-plain-verifier-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"); wPlainBad.Code != http.StatusBadRequest {
+		t.Fatalf("兼容模式下错误 plain verifier 期望返回 400，实际 %d: %s", wPlainBad.Code, wPlainBad.Body.String())
+	}
+	if wPlainOK := exchangeToken(appA.ClientID, secretA, plainCode, plainVerifier); wPlainOK.Code != http.StatusOK {
+		t.Fatalf("兼容模式下正确 plain verifier 期望返回 200，实际 %d: %s", wPlainOK.Code, wPlainOK.Body.String())
+	}
+
+	// 5b. 省略 code_challenge_method 默认按 plain 处理
+	wOmitAuth := authorizeWith(url.Values{"code_challenge": {plainVerifier}})
+	locOmit, _ := url.Parse(wOmitAuth.Header().Get("Location"))
+	omitCode := locOmit.Query().Get("code")
+	if omitCode == "" {
+		t.Fatalf("兼容模式下省略 method 期望签发授权码，实际 %s", wOmitAuth.Header().Get("Location"))
+	}
+	if wOmitOK := exchangeToken(appA.ClientID, secretA, omitCode, plainVerifier); wOmitOK.Code != http.StatusOK {
+		t.Fatalf("兼容模式下省略 method 正确 verifier 期望返回 200，实际 %d: %s", wOmitOK.Code, wOmitOK.Body.String())
+	}
+
+	// 5c. 兼容模式下依然拒绝未知算法与 S256
+	wMD5 := authorizeWith(url.Values{"code_challenge": {validChallenge}, "code_challenge_method": {"MD5"}})
+	locMD5, _ := url.Parse(wMD5.Header().Get("Location"))
+	if locMD5.Query().Get("error") != "invalid_request" {
+		t.Fatalf("兼容模式下 MD5 应返回 invalid_request，实际 %s", wMD5.Header().Get("Location"))
+	}
+	wS256Compat := authorizeWith(url.Values{"code_challenge": {validChallenge}, "code_challenge_method": {"S256"}})
+	locS256Compat, _ := url.Parse(wS256Compat.Header().Get("Location"))
+	if wOK := exchangeToken(appA.ClientID, secretA, locS256Compat.Query().Get("code"), validVerifier); wOK.Code != http.StatusOK {
+		t.Fatalf("兼容模式下 S256 仍应返回 200，实际 %d: %s", wOK.Code, wOK.Body.String())
+	}
+
+	// 5d. 兼容模式下仍保留 PKCE 降级防护
+	wLegacyCompat := authorizeWith(url.Values{})
+	locLegacyCompat, _ := url.Parse(wLegacyCompat.Header().Get("Location"))
+	if wDowngrade := exchangeToken(appA.ClientID, secretA, locLegacyCompat.Query().Get("code"), plainVerifier); wDowngrade.Code != http.StatusBadRequest {
+		t.Fatalf("兼容模式下未启用 PKCE 却提交 code_verifier 应返回 400，实际 %d: %s", wDowngrade.Code, wDowngrade.Body.String())
+	}
+
+	// 6. 切回 s256_only 后立即再次拒绝 plain
+	if err := db.Save(&database.SystemSetting{Key: service.SettingPKCEMethodPolicy, Value: service.PKCEPolicyS256Only, UpdatedAt: time.Now()}).Error; err != nil {
+		t.Fatalf("切回 pkce_method_policy=s256_only 失败: %v", err)
+	}
+	wPlainBlocked := authorizeWith(url.Values{"code_challenge": {plainVerifier}, "code_challenge_method": {"plain"}})
+	locPlainBlocked, _ := url.Parse(wPlainBlocked.Header().Get("Location"))
+	if locPlainBlocked.Query().Get("error") != "invalid_request" {
+		t.Fatalf("切回 s256_only 后 plain 应再次被拒，实际 %s", wPlainBlocked.Header().Get("Location"))
 	}
 }

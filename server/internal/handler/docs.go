@@ -48,7 +48,7 @@ func (h *DocsHandler) HandleAIDocs(w http.ResponseWriter, r *http.Request) {
 本系统基于 OAuth 2.0 和 OpenID Connect (OIDC) 规范构建，采用 **通用全能应用 (Universal Client)** 架构。
 每个注册的应用均原生具备全端接入能力，**无需区分终端类型（Web / 移动 App / 微信小程序），同一对 Client ID 和 Client Secret 即可全场景通用**：
 - **Web 服务与后端服务**：支持标准授权码模式 (Authorization Code Grant)，配合 Client Secret 安全换取令牌。
-- **移动端 App 与单页 SPA**：支持基于 PKCE (RFC 7636，仅支持 S256，已禁用 plain) 的增强授权码模式，移动端无需存储 Client Secret 即可安全完成鉴权。
+- **移动端 App 与单页 SPA**：支持基于 PKCE (RFC 7636，默认仅允许 S256 推荐模式，管理员可在「系统设置 → 会话与安全」中按需切换兼容 plain，Discovery 元数据同步动态变更) 的增强授权码模式，移动端无需存储 Client Secret 即可安全完成鉴权。
 - **微信小程序 / 原生 App**：支持小程序端直连的免后端登录 (POST /api/miniapp/login，服务端代为执行 jscode2session)，以及微信手机号快捷绑定 (POST /api/miniapp/phone-bind)；同时保留基于 UnionID 的业务后端换票机制 (POST /api/auth/miniapp/exchange)。
 - **AI Agent / CLI / IoT 设备**：支持设备授权模式 (Device Authorization Grant, RFC 8628)，无浏览器环境通过用户码在浏览器确认后换取令牌；机密客户端可用 Client Credentials 模式获取纯机器令牌。另提供 **Agent 委托授权**机制——Agent 代表用户执行敏感操作前，经短信/邮件确认码实时人审，签发窄范围、短时效、带 act 声明的委托令牌。
 - **第三方社交打通**：支持微信公众号、企业微信、飞书、GitHub、Google、Apple 等多平台账户统一绑定。

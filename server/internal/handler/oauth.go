@@ -211,20 +211,43 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// PKCE (RFC 7636 / OAuth 2.1) 参数校验：仅支持 S256，已下线不安全的 plain 方法；
-	// 存量未传 PKCE 的业务端仍兼容放行，但一旦携带 PKCE 参数则必须成对且为合法 S256。
+	// PKCE (RFC 7636 / OAuth 2.1) 参数校验：默认仅支持 S256，管理员可在系统设置中开启兼容 plain；
+	// 存量未传 PKCE 的业务端仍兼容放行。
 	if codeChallenge != "" || codeChallengeMethod != "" {
 		if codeChallenge == "" {
 			redirectWithError(w, r, redirectURI, state, "invalid_request", "传入 code_challenge_method 时必须同时提供 code_challenge")
 			return
 		}
-		if codeChallengeMethod != "S256" {
-			redirectWithError(w, r, redirectURI, state, "invalid_request", "PKCE 仅支持 code_challenge_method=S256")
-			return
-		}
-		if !service.IsValidPKCEChallenge(codeChallenge) {
-			redirectWithError(w, r, redirectURI, state, "invalid_request", "code_challenge 格式无效")
-			return
+		allowPlain := h.oauthService.IsPKCEPlainAllowed()
+		if !allowPlain {
+			if codeChallengeMethod != "S256" {
+				redirectWithError(w, r, redirectURI, state, "invalid_request", "PKCE 仅支持 code_challenge_method=S256")
+				return
+			}
+			if !service.IsValidPKCEChallenge(codeChallenge) {
+				redirectWithError(w, r, redirectURI, state, "invalid_request", "code_challenge 格式无效")
+				return
+			}
+		} else {
+			if codeChallengeMethod == "" {
+				// 按 RFC 7636 §4.3，兼容模式下省略 code_challenge_method 默认视为 plain
+				codeChallengeMethod = "plain"
+			}
+			switch codeChallengeMethod {
+			case "S256":
+				if !service.IsValidPKCEChallenge(codeChallenge) {
+					redirectWithError(w, r, redirectURI, state, "invalid_request", "code_challenge 格式无效")
+					return
+				}
+			case "plain":
+				if !service.IsValidPKCEVerifier(codeChallenge) {
+					redirectWithError(w, r, redirectURI, state, "invalid_request", "code_challenge 格式无效")
+					return
+				}
+			default:
+				redirectWithError(w, r, redirectURI, state, "invalid_request", "不支持的 code_challenge_method，仅支持 S256 或 plain")
+				return
+			}
 		}
 	}
 
@@ -1266,6 +1289,11 @@ func (h *OAuthHandler) OIDCDiscovery(w http.ResponseWriter, r *http.Request) {
 		issuer = "http://localhost:" + h.cfg.ServerPort
 	}
 
+	pkceMethods := []string{"S256"}
+	if h.oauthService.IsPKCEPlainAllowed() {
+		pkceMethods = []string{"S256", "plain"}
+	}
+
 	discovery := map[string]interface{}{
 		"issuer":                                     issuer,
 		"authorization_endpoint":                     issuer + "/api/oauth/authorize",
@@ -1287,7 +1315,7 @@ func (h *OAuthHandler) OIDCDiscovery(w http.ResponseWriter, r *http.Request) {
 		"token_endpoint_auth_methods_supported":      []string{"client_secret_post", "client_secret_basic", "none"},
 		"revocation_endpoint_auth_methods_supported": []string{"client_secret_post", "client_secret_basic"},
 		"introspection_endpoint_auth_methods_supported": []string{"client_secret_post", "client_secret_basic"},
-		"code_challenge_methods_supported":           []string{"S256"},
+		"code_challenge_methods_supported":           pkceMethods,
 	}
 
 	// 动态客户端注册（RFC 7591）默认关闭，仅在管理员显式开启后广播端点。

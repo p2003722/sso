@@ -20,6 +20,18 @@ import (
 	"gorm.io/gorm"
 )
 
+const (
+	SettingPKCEMethodPolicy = "pkce_method_policy"
+	PKCEPolicyS256Only      = "s256_only"
+	PKCEPolicyAllowPlain    = "allow_plain"
+)
+
+// IsPKCEPlainAllowed 读取系统设置 pkce_method_policy，判断是否兼容 PKCE plain 方法。
+// 默认值为 s256_only（仅允许 S256）。
+func (s *OAuthService) IsPKCEPlainAllowed() bool {
+	return database.GetSetting(s.db, SettingPKCEMethodPolicy, PKCEPolicyS256Only) == PKCEPolicyAllowPlain
+}
+
 // OAuthService handles OAuth 2.0 server operations (authorization codes, tokens, apps).
 type OAuthService struct {
 	db *gorm.DB
@@ -386,7 +398,7 @@ func (s *OAuthService) ExchangeAuthorizationCode(code, expectedAppID, redirectUR
 		if codeVerifier == "" {
 			return nil, errors.New("需要 code_verifier 参数")
 		}
-		if !verifyCodeChallenge(ac.CodeChallenge, ac.CodeChallengeMethod, codeVerifier) {
+		if !verifyCodeChallenge(ac.CodeChallenge, ac.CodeChallengeMethod, codeVerifier, s.IsPKCEPlainAllowed()) {
 			return nil, errors.New("无效的 code_verifier")
 		}
 	} else if codeVerifier != "" {
@@ -592,8 +604,8 @@ func IsValidPKCEChallenge(challenge string) bool {
 	return true
 }
 
-// isValidPKCEVerifier 校验 PKCE code_verifier 是否符合 RFC 7636 §4.1 规范（43~128 字符，[A-Za-z0-9-._~]）。
-func isValidPKCEVerifier(verifier string) bool {
+// IsValidPKCEVerifier 校验 PKCE code_verifier 是否符合 RFC 7636 §4.1 规范（43~128 字符，[A-Za-z0-9-._~]）。
+func IsValidPKCEVerifier(verifier string) bool {
 	if len(verifier) < 43 || len(verifier) > 128 {
 		return false
 	}
@@ -606,15 +618,23 @@ func isValidPKCEVerifier(verifier string) bool {
 	return true
 }
 
-func verifyCodeChallenge(challenge, method, verifier string) bool {
+func verifyCodeChallenge(challenge, method, verifier string, allowPlain bool) bool {
 	switch method {
 	case "S256":
-		if !IsValidPKCEChallenge(challenge) || !isValidPKCEVerifier(verifier) {
+		if !IsValidPKCEChallenge(challenge) || !IsValidPKCEVerifier(verifier) {
 			return false
 		}
 		h := sha256.Sum256([]byte(verifier))
 		computed := base64.RawURLEncoding.EncodeToString(h[:])
 		return subtle.ConstantTimeCompare([]byte(computed), []byte(challenge)) == 1
+	case "plain", "":
+		if !allowPlain {
+			return false
+		}
+		if !IsValidPKCEVerifier(challenge) || !IsValidPKCEVerifier(verifier) {
+			return false
+		}
+		return subtle.ConstantTimeCompare([]byte(verifier), []byte(challenge)) == 1
 	default:
 		return false
 	}
