@@ -42,7 +42,7 @@ export default function Tooltip({
           align={align}
           sideOffset={6}
           className={cn(
-            'anim-popover z-50 select-none rounded-[var(--rad-xs)] border border-[var(--border-default)] bg-[var(--ink-1)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--bg-canvas)] shadow-[var(--shadow-overlay)]',
+            'anim-popover z-50 select-none rounded-[var(--rad-xs)] border border-white/10 bg-[var(--ink-btn)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--on-ink-btn)] shadow-[var(--shadow-overlay)]',
             className,
           )}
         >

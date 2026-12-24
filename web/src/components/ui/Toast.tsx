@@ -46,32 +46,39 @@ export default function Toast({
 
   if (!mounted || !message) return null;
 
-  const dotClass =
+  const iconName =
     type === 'success'
-      ? 'bg-[var(--ok)]'
+      ? 'lucide:check-circle-2'
       : type === 'error'
-        ? 'bg-[var(--err)]'
-        : 'bg-[var(--accent)]';
+        ? 'lucide:alert-circle'
+        : 'lucide:info';
+
+  const iconColorClass =
+    type === 'success'
+      ? 'text-[#48f08b]'
+      : type === 'error'
+        ? 'text-[#f28b82]'
+        : 'text-[#8ab4f8]';
 
   return createPortal(
     <div
       data-toast-layer="true"
-      className="pointer-events-none fixed left-1/2 top-16 z-[1100] flex max-w-[calc(100vw-32px)] -translate-x-1/2 flex-col items-center gap-2"
+      className="pointer-events-none fixed bottom-5 right-5 z-[1100] flex max-w-[calc(100vw-40px)] flex-col items-end gap-2"
     >
       <div
         role={type === 'error' ? 'alert' : 'status'}
         aria-live={type === 'error' ? 'assertive' : 'polite'}
         className={cn(
-          'anim-popover pointer-events-auto flex items-center gap-2.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] py-2.5 pl-4 pr-2.5 text-[13px] font-medium text-[var(--ink-1)] shadow-[var(--shadow-overlay)]',
+          'anim-modal pointer-events-auto flex items-center gap-2.5 rounded-[var(--rad-md)] border border-white/10 bg-[var(--ink-btn)] py-3 pl-4 pr-2.5 text-[13px] font-medium text-[var(--on-ink-btn)] shadow-[var(--shadow-overlay)]',
         )}
       >
-        <span aria-hidden="true" className={cn('h-2 w-2 shrink-0 rounded-full', dotClass)} />
+        <Icon icon={iconName} width={16} height={16} aria-hidden="true" className={cn('shrink-0', iconColorClass)} />
         <span className="leading-snug">{message}</span>
         <button
           type="button"
           aria-label="关闭提示"
           onClick={() => onCloseRef.current()}
-          className="ml-1 inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-[var(--ink-3)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
+          className="ml-1 inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-[var(--on-ink-btn)]/70 transition-colors hover:bg-white/15 hover:text-[var(--on-ink-btn)]"
         >
           <Icon icon="lucide:x" width={12} height={12} aria-hidden="true" />
         </button>

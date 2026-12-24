@@ -117,13 +117,13 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="anim-overlay fixed inset-0 z-[1000] bg-[var(--scrim)]" />
+        <Dialog.Overlay className="anim-overlay fixed inset-0 z-[1000] bg-[var(--scrim)] backdrop-blur-[2px]" />
         <Dialog.Content
           onOpenAutoFocus={(e) => {
             e.preventDefault();
             inputRef.current?.focus();
           }}
-          className="anim-popover fixed left-1/2 top-[14vh] z-[1001] w-[92vw] max-w-[540px] -translate-x-1/2 overflow-hidden rounded-[var(--rad-lg)] border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-[var(--shadow-overlay),inset_0_1px_0_var(--glass-line)] outline-none"
+          className="anim-popover fixed left-1/2 top-[14vh] z-[1001] w-[92vw] max-w-[540px] -translate-x-1/2 overflow-hidden rounded-[var(--rad-lg)] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] shadow-[var(--shadow-overlay)] outline-none"
         >
           <Dialog.Title className="sr-only">全局命令面板</Dialog.Title>
           <Dialog.Description className="sr-only">

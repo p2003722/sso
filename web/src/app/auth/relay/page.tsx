@@ -253,8 +253,8 @@ function RelayConfirmContent() {
 
   if (loading || autoRedirecting) {
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)] px-4 py-8">
-        <Card variant="elevated" padding="lg" className="w-full max-w-[440px] text-center">
+      <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--labs-paper)] px-4 py-8">
+        <Card variant="elevated" padding="lg" className="w-full max-w-[440px] rounded-[var(--rad-xl)] text-center">
           <div className="flex flex-col items-center gap-4 py-8">
             <Spinner size="lg" />
             <p className="text-[14px] text-[var(--ink-2)]">
@@ -268,8 +268,8 @@ function RelayConfirmContent() {
 
   if (!detail) {
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)] px-4 py-8">
-        <Card variant="elevated" padding="lg" className="anim-page-in w-full max-w-[440px] text-center">
+      <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--labs-paper)] px-4 py-8">
+        <Card variant="elevated" padding="lg" className="anim-page-in w-full max-w-[440px] rounded-[var(--rad-xl)] text-center">
           <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[var(--err-soft)] text-[var(--err)]">
             <Icon icon="lucide:link-2-off" width={24} height={24} />
           </div>
@@ -302,8 +302,8 @@ function RelayConfirmContent() {
     const isOk = detail.status === 'approved' || detail.status === 'consumed';
     const isDenied = detail.status === 'denied';
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)] px-4 py-8">
-        <Card variant="elevated" padding="lg" className="anim-page-in w-full max-w-[440px] text-center">
+      <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--labs-paper)] px-4 py-8">
+        <Card variant="elevated" padding="lg" className="anim-page-in w-full max-w-[440px] rounded-[var(--rad-xl)] text-center">
           <div
             className={
               isOk
@@ -342,8 +342,8 @@ function RelayConfirmContent() {
   }
 
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)] px-4 py-8">
-      <Card variant="elevated" padding="lg" className="anim-page-in w-full max-w-[440px]">
+    <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--labs-paper)] px-4 py-8">
+      <Card variant="elevated" padding="lg" className="anim-page-in w-full max-w-[440px] rounded-[var(--rad-xl)]">
         <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-[var(--rad-md)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)]">
           {providerMeta.icon}
         </div>
@@ -600,7 +600,7 @@ export default function AuthRelayPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)] px-4">
+        <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--labs-paper)] px-4">
           <Spinner size="lg" />
         </div>
       }

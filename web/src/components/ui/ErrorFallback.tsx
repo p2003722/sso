@@ -23,7 +23,11 @@ export default function ErrorFallback({
 
   return (
     <div className="flex min-h-[55vh] items-center justify-center px-4 py-10">
-      <Card variant="default" padding="lg" className="w-full max-w-[440px] text-center">
+      <Card
+        variant="default"
+        padding="lg"
+        className="w-full max-w-[440px] rounded-[var(--rad-xl)] text-center"
+      >
         <div
           aria-hidden="true"
           className="mx-auto mb-5 flex h-12 w-12 items-center justify-center rounded-[var(--rad-lg-inner)] bg-[var(--err-soft)] text-[var(--err)]"

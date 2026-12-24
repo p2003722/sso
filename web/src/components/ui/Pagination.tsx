@@ -87,7 +87,7 @@ export default function Pagination({
           aria-label="上一页"
           disabled={page <= 1 || loading}
           onClick={() => onPageChange(page - 1)}
-          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[var(--rad-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--ink-2)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)] disabled:pointer-events-none disabled:opacity-45"
+          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[var(--rad-pill)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-2)] transition-colors hover:border-[var(--border-default)] hover:bg-[var(--bg-sunken)] hover:text-[var(--ink-1)] disabled:pointer-events-none disabled:opacity-45"
         >
           <Icon icon="lucide:chevron-left" width={15} height={15} />
         </button>
@@ -108,10 +108,10 @@ export default function Pagination({
                 disabled={loading}
                 onClick={() => onPageChange(Number(p))}
                 className={cn(
-                  'inline-flex h-8 min-w-8 cursor-pointer items-center justify-center rounded-[var(--rad-sm)] border px-2 text-[13px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-50',
+                  'inline-flex h-8 min-w-8 cursor-pointer items-center justify-center rounded-[var(--rad-pill)] border px-2 text-[13px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-50',
                   p === page
-                    ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
-                    : 'border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--ink-2)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]',
+                    ? 'border-transparent bg-[var(--ink-btn)] font-medium text-[var(--on-ink-btn)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-2)] hover:border-[var(--border-default)] hover:bg-[var(--bg-sunken)] hover:text-[var(--ink-1)]',
                 )}
               >
                 {p}
@@ -124,7 +124,7 @@ export default function Pagination({
           aria-label="下一页"
           disabled={page >= totalPages || loading}
           onClick={() => onPageChange(page + 1)}
-          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[var(--rad-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--ink-2)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)] disabled:pointer-events-none disabled:opacity-45"
+          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[var(--rad-pill)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-2)] transition-colors hover:border-[var(--border-default)] hover:bg-[var(--bg-sunken)] hover:text-[var(--ink-1)] disabled:pointer-events-none disabled:opacity-45"
         >
           <Icon icon="lucide:chevron-right" width={15} height={15} />
         </button>

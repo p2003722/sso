@@ -60,7 +60,7 @@ function CallbackHandler() {
 
 export default function AuthCallbackPage() {
   return (
-    <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[var(--bg-canvas)] px-4">
+    <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[var(--labs-paper)] px-4">
       <Suspense fallback={<Spinner size="lg" />}>
         <CallbackHandler />
       </Suspense>

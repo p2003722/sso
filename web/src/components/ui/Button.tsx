@@ -26,8 +26,8 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 /**
  * 统一按钮家族（支持 Radix Trigger asChild 透传 ref 与事件）：
- * - 所有常规按钮默认采用圆角矩形（shape="rounded"），配对 --accent 与 --accent-ink；
- *   需要全圆胶囊时请同组按钮显式成对传递 shape="pill"
+ * - 默认采用全圆胶囊（shape="pill"），primary 为墨黑反色胶囊（无 inset 阴影）
+ * - secondary 为 1px 发丝边框无阴影白卡；primary-outline 为蓝色描边
  * - danger-outline 使用 --err 语义描边（破坏性操作推荐）
  * - 按压触感 :active scale(0.98)
  */
@@ -59,17 +59,17 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   const resolvedShape =
     resolvedVariant === 'social'
       ? 'pill'
-      : shape ?? 'rounded';
+      : shape ?? 'pill';
 
   const variantClasses: Record<ButtonVariant, string> = {
     primary:
-      'border border-transparent bg-[var(--accent)] text-[var(--accent-ink)] shadow-[inset_0_-1px_0_rgba(0,0,0,0.12)] hover:bg-[var(--accent-hover)] active:bg-[var(--accent-active)]',
+      'border border-transparent bg-[var(--ink-btn)] text-[var(--on-ink-btn)] hover:opacity-85 active:opacity-80',
     secondary:
-      'border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--ink-1)] shadow-[var(--shadow-control)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-sunken)]',
+      'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-1)] hover:border-[var(--border-default)] hover:bg-[var(--bg-sunken)]',
     ghost:
       'border border-transparent bg-transparent text-[var(--ink-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]',
     danger:
-      'border border-transparent bg-[var(--err)] text-[var(--err-ink)] shadow-[inset_0_-1px_0_rgba(0,0,0,0.12)] hover:opacity-90',
+      'border border-transparent bg-[var(--err)] text-[var(--err-ink)] hover:opacity-90',
     'primary-outline':
       'border border-[var(--accent-border)] bg-transparent text-[var(--accent)] hover:bg-[var(--accent-soft)]',
     'danger-outline':
@@ -77,13 +77,13 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
     'secondary-outline':
       'border border-[var(--border-default)] bg-transparent text-[var(--ink-2)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] hover:text-[var(--ink-1)]',
     social:
-      'h-10 w-10 min-w-10 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] p-0 text-[var(--ink-1)] shadow-[var(--shadow-control)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-sunken)]',
+      'h-10 w-10 min-w-10 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0 text-[var(--ink-1)] hover:border-[var(--border-default)] hover:bg-[var(--bg-sunken)]',
   };
 
   const sizeClasses: Record<'sm' | 'md' | 'lg', string> = {
-    sm: 'h-8 px-3 text-[12px] gap-1.5',
-    md: 'h-10 px-4 text-[14px] gap-2',
-    lg: 'h-11 px-5 text-[15px] gap-2',
+    sm: 'h-8 px-3.5 text-[12px] gap-1.5',
+    md: 'h-10 px-4.5 text-[14px] gap-2',
+    lg: 'h-11 px-6 text-[15px] gap-2',
   };
 
   const allowShrink = fullWidth || Boolean(className && /\bflex-1\b/.test(className));

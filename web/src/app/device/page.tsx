@@ -111,15 +111,15 @@ function DeviceContent() {
 
   if (authLoading || !user) {
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)]">
+      <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--labs-paper)]">
         <Spinner />
       </div>
     );
   }
 
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)] px-4 py-8">
-      <Card variant="elevated" padding="lg" className="anim-page-in w-full max-w-[440px]">
+    <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--labs-paper)] px-4 py-8">
+      <Card variant="elevated" padding="lg" className="anim-page-in w-full max-w-[440px] rounded-[var(--rad-xl)]">
         <div className="mb-6 text-center">
           <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-[var(--rad-lg-inner)] bg-[var(--accent-soft)] text-[var(--accent)]">
             <Icon icon="lucide:monitor" width={26} height={26} />
@@ -236,7 +236,7 @@ export default function DevicePage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)]">
+        <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--labs-paper)]">
           <Spinner />
         </div>
       }

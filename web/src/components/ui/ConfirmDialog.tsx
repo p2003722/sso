@@ -33,9 +33,9 @@ export default function ConfirmDialog({
   return (
     <AlertDialog.Root open={open} onOpenChange={(isOpen) => { if (!isOpen && !loading) onClose(); }}>
       <AlertDialog.Portal>
-        <AlertDialog.Overlay className="anim-overlay fixed inset-0 z-[1010] bg-[var(--scrim)]" />
+        <AlertDialog.Overlay className="anim-overlay fixed inset-0 z-[1010] bg-[var(--scrim)] backdrop-blur-[2px]" />
         <AlertDialog.Content
-          className="anim-modal fixed left-1/2 top-1/2 z-[1011] w-[92vw] max-w-[440px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[var(--rad-lg)] border border-[var(--border-default)] bg-[var(--bg-elevated)] p-6 shadow-[var(--shadow-overlay),inset_0_1px_0_var(--glass-line)] outline-none"
+          className="anim-modal fixed left-1/2 top-1/2 z-[1011] w-[92vw] max-w-[440px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[var(--rad-lg)] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-6 shadow-[var(--shadow-overlay)] outline-none"
         >
           <div className="flex items-start gap-3.5">
             <div

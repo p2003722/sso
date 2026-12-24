@@ -14,7 +14,7 @@ export default function AuthLayout({
         <div className="flex w-full max-w-[420px] items-center justify-between">
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 rounded-[var(--rad-sm)] px-2.5 py-1.5 text-[13px] font-medium text-[var(--ink-2)] transition-colors duration-150 hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
+            className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium text-[var(--ink-2)] transition-colors duration-150 hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
           >
             <Icon icon="lucide:chevron-left" width={15} height={15} />
             <span>返回首页</span>

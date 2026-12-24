@@ -38,9 +38,9 @@ const Card = forwardRef<HTMLDivElement, CardProps>(function Card(
     default:
       'border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-ambient)]',
     elevated:
-      'border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-[var(--shadow-overlay)]',
+      'border border-[var(--border-hairline)] bg-[var(--bg-elevated)] shadow-[var(--shadow-overlay)]',
     dark:
-      'border border-[var(--border-hairline)] bg-[var(--ink-1)] text-[var(--bg-canvas)] shadow-[var(--shadow-ambient)]',
+      'border border-white/10 bg-[var(--ink-btn)] text-[var(--on-ink-btn)] shadow-[var(--shadow-ambient)]',
     interactive:
       'border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-ambient)]',
   };
@@ -66,7 +66,7 @@ const Card = forwardRef<HTMLDivElement, CardProps>(function Card(
         'relative rounded-[var(--rad-lg)] transition-[border-color,background-color] duration-150 ease-[var(--ease-out)]',
         variantClasses[variant],
         paddingClasses[resolvedPadding],
-        isInteractive && 'cursor-pointer hover:border-[var(--border-strong)]',
+        isInteractive && 'cursor-pointer hover:border-[var(--border-default)]',
         className,
       )}
       {...props}

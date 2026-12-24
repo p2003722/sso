@@ -27,8 +27,10 @@ const subscribeTheme = (callback: () => void) => {
 const getServerThemeMode = (): ThemeMode => 'system';
 
 interface ThemeToggleProps {
-  placement?: 'top' | 'bottom';
+  placement?: 'top' | 'bottom' | 'bottom-end' | 'top-end';
+  compact?: boolean;
   className?: string;
+  buttonClassName?: string;
   style?: CSSProperties;
 }
 
@@ -40,9 +42,15 @@ const THEME_OPTIONS: { value: ThemeMode; label: string; icon: string }[] = [
 
 /**
  * 主题切换器（基于 Radix DropdownMenu Primitives）：
- * - 低存在感触发器：默认透明无框，hover 才浮底框
+ * - 全圆角低存在感触发器，支持 compact 紧凑模式与 buttonClassName 覆盖（供 LabsTopbar 反白使用）
  */
-export default function ThemeToggle({ className, style }: ThemeToggleProps) {
+export default function ThemeToggle({
+  placement = 'bottom-end',
+  compact = false,
+  className,
+  buttonClassName,
+  style,
+}: ThemeToggleProps) {
   const themeMode = useSyncExternalStore(subscribeTheme, getThemeMode, getServerThemeMode);
   const [open, setOpen] = useState(false);
 
@@ -70,6 +78,8 @@ export default function ThemeToggle({ className, style }: ThemeToggleProps) {
         ? 'lucide:moon'
         : 'lucide:laptop';
 
+  const resolvedSide = placement === 'top' || placement === 'top-end' ? 'top' : 'bottom';
+
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
@@ -79,16 +89,22 @@ export default function ThemeToggle({ className, style }: ThemeToggleProps) {
           title="切换外观主题"
           style={style}
           className={cn(
-            'inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[var(--rad-sm)] border border-transparent bg-transparent text-[var(--ink-2)] transition-[background-color,color,border-color] duration-150 hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]',
-            open && 'bg-[var(--bg-hover)] text-[var(--ink-1)]',
+            'inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full border border-transparent bg-transparent transition-colors duration-150',
+            compact ? 'h-7 w-7' : 'h-9 w-9',
+            buttonClassName
+              ? buttonClassName
+              : cn(
+                  'text-[var(--ink-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]',
+                  open && 'bg-[var(--bg-hover)] text-[var(--ink-1)]',
+                ),
             className,
           )}
         >
-          <Icon icon={triggerIcon} width={17} height={17} />
+          <Icon icon={triggerIcon} width={compact ? 14 : 17} height={compact ? 14 : 17} />
         </button>
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent align="end" sideOffset={8} className="min-w-[144px]">
+      <DropdownMenuContent side={resolvedSide} align="end" sideOffset={8} className="min-w-[144px]">
         {THEME_OPTIONS.map((option) => {
           const isSelected = option.value === themeMode;
           return (

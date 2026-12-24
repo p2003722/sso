@@ -47,7 +47,7 @@ export default function Modal({
   return (
     <Dialog.Root open={open} onOpenChange={(isOpen) => { if (!isOpen) onClose(); }}>
       <Dialog.Portal>
-        <Dialog.Overlay className="anim-overlay fixed inset-0 z-[1000] bg-[var(--scrim)]" />
+        <Dialog.Overlay className="anim-overlay fixed inset-0 z-[1000] bg-[var(--scrim)] backdrop-blur-[2px]" />
         <Dialog.Content
           ref={contentRef}
           onPointerDownOutside={(e) => {
@@ -70,7 +70,7 @@ export default function Modal({
             }
           }}
           className={cn(
-            'anim-modal fixed z-[1001] flex max-h-[88dvh] w-full flex-col overflow-hidden border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-[var(--shadow-overlay),inset_0_1px_0_var(--glass-line)] outline-none',
+            'anim-modal fixed z-[1001] flex max-h-[88dvh] w-full flex-col overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-elevated)] shadow-[var(--shadow-overlay)] outline-none',
             'bottom-0 left-0 right-0 rounded-t-[var(--rad-lg)] sm:bottom-auto sm:left-1/2 sm:right-auto sm:top-1/2 sm:w-[92vw] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[var(--rad-lg)]',
             SIZE_CLASSES[size],
           )}

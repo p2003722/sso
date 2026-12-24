@@ -207,8 +207,8 @@ function ConsentContent() {
   const appName = consent?.app_name || '应用';
 
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)] px-4 py-8">
-      <Card variant="elevated" padding="lg" className="anim-page-in w-full max-w-[440px]">
+    <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--labs-paper)] px-4 py-8">
+      <Card variant="elevated" padding="lg" className="anim-page-in w-full max-w-[440px] rounded-[var(--rad-xl)]">
         <div className="mb-5 flex justify-center">
           <AppLogo src={consent?.app_icon_url} name={appName} size="xl" />
         </div>
@@ -277,7 +277,7 @@ function ConsentContent() {
                 <a
                   href={handoffUrl}
                   rel="noopener noreferrer"
-                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-[var(--rad-pill)] border border-transparent bg-[var(--accent)] px-4 text-[14px] font-medium leading-none text-[var(--accent-ink)] shadow-[inset_0_-1px_0_rgba(0,0,0,0.12)] transition-[background-color,transform] duration-150 ease-[var(--ease-out)] hover:bg-[var(--accent-hover)] active:scale-[0.98] active:bg-[var(--accent-active)]"
+                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-[var(--rad-pill)] border border-transparent bg-[var(--ink-btn)] px-4 text-[14px] font-medium leading-none text-[var(--on-ink-btn)] transition-[opacity,transform] duration-150 ease-[var(--ease-out)] hover:opacity-85 active:scale-[0.98] active:opacity-80"
                 >
                   <Icon icon="lucide:external-link" width={15} height={15} />
                   <span>立即返回 {appName}</span>
@@ -377,7 +377,7 @@ export default function ConsentPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)] px-4">
+        <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--labs-paper)] px-4">
           <Spinner size="lg" />
         </div>
       }

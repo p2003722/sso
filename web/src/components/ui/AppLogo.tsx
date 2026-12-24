@@ -23,7 +23,7 @@ const SIZE_CLASSES: Record<AppLogoSize, string> = {
 
 /**
  * 统一应用图标组件：有图展示裁剪图并在加载失败时自动回落，
- * 无图统一使用浅绿柔边 + 主题绿首字母，保持全站视觉一致。
+ * 无图统一使用浅蓝柔边 + 主题蓝首字母，保持全站视觉一致。
  */
 export default function AppLogo({
   src,

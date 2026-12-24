@@ -63,14 +63,14 @@ export default function SegmentedControl<T extends string = string>({
     >
       <TabsPrimitive.List
         ref={listRef}
-        className="no-scrollbar flex w-full items-center gap-0.5 overflow-x-auto overflow-y-hidden rounded-[var(--rad-pill)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-[3px]"
+        className="no-scrollbar flex w-full items-center gap-0.5 overflow-x-auto overflow-y-hidden rounded-[var(--rad-pill)] bg-[var(--bg-sunken)] p-[3px]"
       >
         {options.map((opt) => (
           <TabsPrimitive.Trigger
             key={opt.key}
             value={opt.key}
             className={cn(
-              'inline-flex flex-1 shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--rad-pill)] font-medium text-[var(--ink-2)] outline-none transition-[background-color,color,box-shadow] duration-150 ease-[var(--ease-out)] hover:text-[var(--ink-1)] focus-visible:outline-offset-[-2px] data-[state=active]:bg-[var(--bg-surface)] data-[state=active]:font-semibold data-[state=active]:text-[var(--ink-1)] data-[state=active]:shadow-[var(--shadow-control)]',
+              'inline-flex flex-1 shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--rad-pill)] font-medium text-[var(--ink-2)] outline-none transition-[background-color,color,box-shadow] duration-150 ease-[var(--ease-out)] hover:text-[var(--ink-1)] focus-visible:outline-offset-[-2px] data-[state=active]:bg-[var(--bg-surface)] data-[state=active]:font-medium data-[state=active]:text-[var(--ink-1)] data-[state=active]:shadow-[var(--shadow-control)]',
               sizeClasses[size],
             )}
           >

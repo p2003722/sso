@@ -1,67 +1,83 @@
-# SSO 统一认证中心 — Web 设计规范（场景 D：官网与控制台并存）
+# SSO 统一认证中心 — Web 设计规范（Labs 门户 × AI Studio 工作台）
 
-> **唯一事实源**：`src/app/globals.css`（Tailwind CSS v4 + `@theme inline` + `:root` / `.dark` 六维共享 Token）。  
+> **唯一事实源**：`src/app/globals.css`（Tailwind CSS v4 + `@theme inline` + `:root` / `.dark` / `[data-theme="dark"]`）。  
 > 如本文档与代码实现存在差异，以 `globals.css` 为准并同步更新本文档。
 
 ---
 
-## 1. 设计总纲与流派定位
+## 1. 设计总纲与双层美学
 
-本系统采用 **场景 D：大厂官网与产品控制台并存（Product + Console）** 设计范式，融合 **Linear / Vercel / Stripe** 级别的冷中性精密克制视觉：
+本系统采用 **Labs 门户 × AI Studio 工作台** 双层统一设计语言，在门户叙事感与控制台精密感之间形成清晰分工：
 
-1. **官网展示与控制台同源共有**：落地页（`/`）的交互式控制台预览与接入演示直接复用真实控制台视觉语法，避免"首页一套炫技皮、控制台另一套表单皮"的割裂感。
-2. **单色强调与状态收敛**：低饱和翡翠绿（`--accent`：浅 `#138a63` / 深 `#34b888`）为全站唯一品牌 Accent；状态色严格收敛为 **成功 `--ok` / 警告 `--warn` / 危险 `--err` / 中性 `--ink-3`**，并通过「颜色 + 异形状态点 + 文本」三重编码承载语义。
-3. **中性冷调基底（Zinc / Slate）**：浅色基底 `#fafafa` 与深色基底 `#09090b` 完全不掺杂品牌绿偏色；层次依靠 1px 发丝边框、表面亮度梯度与低饱和漫反射阴影构成，杜绝大面积重色块或高透明毛玻璃堆砌。
-4. **静止态动画数为 0**：交互响应依靠 150ms–220ms 快速阻尼过渡与容器进场（`.anim-page-in` 240ms），页面静止 800ms 后运行时动画数为 0；禁绝持续呼吸光晕、`CountUp` 递增动画与装饰性循环浮空。
+1. **Labs 门户层（`/` 与认证暗夜舞台）**：
+   - 门户画布默认采用暖米白展纸（`--labs-paper: #f3efea` / 深色 `#141517`），首屏与认证侧面板采用深蓝径向暗夜舞台（`--labs-stage` + `.labs-stage-dots` 点阵叠层）。
+   - 门户支持 5 套整页动态画布主题（`all` 暖米白 / `create` 浅玫紫 / `develop` 深炭黑薄荷 / `explore` 暖琥珀 / `billing` 晴蓝白），切换分类胶囊时整页底色与顶栏磨砂色平滑过渡。
+   - 动效仅限门户舞台（1.24s 抛物线擦拭轮播、整屏吸附宣言、横向画廊映射与液态逐字波浪胶囊），并完整遵循 `prefers-reduced-motion: reduce` 降级。
+2. **AI Studio 工作台层（`(dashboard)/*`、表单与授权流）**：
+   - 工作台采用纯净中性画布（浅色 `#ffffff` / 侧栏 `#f9fafb`，深色 `#131314` / 侧栏 `#191a1c`）。
+   - 主按钮统一为 **墨黑反色全圆胶囊**（`--ink-btn` / `--on-ink-btn`），去掉旧式内凹阴影；次级按钮为 1px 发丝边框无阴影白卡。
+   - **Google 蓝**（`--accent`：浅 `#1a73e8` / 深 `#8ab4f8`）收敛用于链接、焦点 3px 光环（`--accent-soft`）与选中提示；状态语义色严格收敛为 `--ok` / `--warn` / `--err` / `--ink-3`。
 
 ---
 
-## 2. 六维共享 Token 速查
+## 2. 核心 Token 速查
 
-| 维度 | 核心 Token 与规范 | 应用场景 |
+| 类别 | Token 与浅 / 深值 | 用途 |
 |---|---|---|
-| **① 对称圆角与光学嵌套** | `--rad-xs: 6px` · `--rad-sm: 10px` · `--rad-md: 16px` · `--rad-lg: 22px` · `--rad-pill: 999px`<br/>光学内圆角：`--rad-md-inner: 10px` · `--rad-lg-inner: 10px` | 输入框/表格槽用 `rad-sm`；卡片/浮层用 `rad-md`/`rad-lg`；嵌套子项保持内圈圆角小于外圈圆角 |
-| **② 多层漫反射阴影** | `--shadow-ambient` · `--shadow-overlay` · `--shadow-control` + `--glass-line` 1px 顶内高光 | 常规卡片仅靠发丝线与微弱 `shadow-ambient`；弹窗/下拉菜单/Toast 使用 `shadow-overlay` 与 `glass-line` |
-| **③ 数字排版家族（L1–L3）** | `L1: clamp(48px,6vw,72px) / 700` · `L2: 28px / 650` · `L3: 14px / 600`，统一叠加 `.tnum`（`tabular-nums`）+ `whitespace-nowrap` | 统计大数、分页页码、倒计时、时间戳、配额数值对齐不抖动 |
-| **④ 标题家族（中文可读规则）** | `--title-s: clamp(22px,2.2vw,28px)` · `font-weight: 600` · `line-height >= 1.25` · `letter-spacing >= -0.01em` | 全站控制台 `PageHeadPortal` 大标题与落地页章节头统一中文阅读流呼吸感 |
-| **⑤ 眉标（Eyebrow）** | `--eyebrow-s: 12px` · `font-weight: 500` · `--eyebrow-track: 0.02em` | 落地页分区导语、控制台分组小标题 |
-| **⑥ 按钮与控件高度家族** | `--btn-h: 40px` · `--btn-h-sm: 32px` · `--btn-h-lg: 44px` · 主 CTA 默认全圆胶囊（`--rad-pill`） | 主 CTA 用胶囊形与 `--accent` 成对 `--accent-ink`；破坏性操作优先使用 `danger-outline` |
+| **工作台表面** | `--bg-canvas` `#ffffff` / `#131314`<br/>`--bg-rail` `#f9fafb` / `#191a1c`<br/>`--bg-sunken` `#f1f3f4` / `#212224`<br/>`--bg-active` `#e8eaed` / `#2c2d30` | 主工作区、侧栏、槽底与激活导航胶囊 |
+| **边框与文字** | `--border-hairline` `#e5e7eb` / `#2d2e30`<br/>`--border-default` `#dadce0` / `#3c4043`<br/>`--ink-1` `#1f1f1f` / `#e8eaed`<br/>`--ink-2` `#5f6368` / `#9aa0a6`<br/>`--ink-3` `#80868b` / `#80868b` | 1px 发丝分隔、正文层级与辅助说明 |
+| **墨黑主按钮与强调色** | `--ink-btn` `#1f1f1f` / `#f1f3f4`<br/>`--on-ink-btn` `#ffffff` / `#131314`<br/>`--accent` `#1a73e8` / `#8ab4f8`<br/>`--accent-soft` `#e8f0fe` / `#1c345c` | 主 CTA 胶囊、开关选中态、Snackbar 底色、链接与焦点光环 |
+| **语义状态色** | `--ok` `#137333` / `#81c995`<br/>`--warn` `#b06000` / `#fdd663`<br/>`--err` `#c5221f` / `#f28b82` | 状态徽章、校验错误与确认弹窗图标 |
+| **Labs 画布与高光** | `--labs-paper` `#f3efea` / `#141517`<br/>`--pop-mint` `#48f08b` · `--pop-blue` `#5e9bff`<br/>`--pop-amber` `#fcc934` · `--pop-pink` `#ffbdf9` | 门户展纸、授权/异常页底色、宣言高亮词与静态倾斜贴纸 |
+| **圆角阶梯** | `--rad-xs: 8px` · `--rad-sm: 12px` · `--rad-md: 16px`<br/>`--rad-lg: 24px` · `--rad-xl: 28px` · `--rad-pill: 9999px` | 输入框/下拉用 `rad-sm`；浮层/菜单用 `rad-md`；弹窗用 `rad-lg`；大卡片/代码卡用 `rad-xl`；按钮/导航/页签用 `rad-pill` |
+| **排字与中文防回退** | `--font-sans-cn` = `GeistSans` + 中文字体栈<br/>`--font-mono-cn` = `GeistMono` + 等宽与中文字体栈（防宋体回退） | 全站中英文混排、代码片段与等宽数字 `.tnum` |
 
-### 字体家族与防自引规则
+### 排版与可读性红线
 
-- 字体使用 `geist` 本地打包：`GeistSans.variable` 与 `GeistMono.variable`，通过 `--app-font-sans` 与 `--app-font-mono` 在 `:root` 中衔接 `@theme inline`（严禁引入 `Inter`）。
-- `@custom-variant dark` 严格同步 `.dark` 类、`data-theme="dark"` 与 `color-scheme`。
+- 中文大标题严格保持 `letter-spacing >= -0.01em` 与 `line-height >= 1.12`（默认 `1.15–1.25`）。
+- 数值、时间戳、设备码与分页页码统一叠加 `.tnum`（`tabular-nums`）。
+- 全站保持原有第三方社交图标专色变量 `--brand-*`、`--crop-well` 与 `--icon-invert-filter` 不变。
 
 ---
 
 ## 3. UI 组件与 Primitives 规范
 
-所有核心交互组件均基于 **Radix UI Primitives + Tailwind CSS v4** 构建，全站严禁使用浏览器原生 `alert()` / `confirm()` / `prompt()`：
-
-- **弹窗与确认**：`Modal`（基于 `@radix-ui/react-dialog`，含无障碍 `Title`/`Description` 兜底与窄屏底部抽屉）、`ConfirmDialog`（基于 `@radix-ui/react-alert-dialog`）。
-- **选择与菜单**：`Select`（`@radix-ui/react-select`）、`DropdownMenu`（`@radix-ui/react-dropdown-menu`）、`Tooltip`（`@radix-ui/react-tooltip`）。
-- **开关与分段页签**：`Switch`（`@radix-ui/react-switch`）、`SegmentedControl`（`@radix-ui/react-tabs`，仅横向滚动自身 `scrollLeft`）。
-- **通知与列表**：`Toast`（`@radix-ui/react-toast` + `createPortal` 挂载至 `document.body`）、`Pagination`（全站统一分页栏）、`Table`（仅水平 `divide-y` 分隔，禁止斑马纹）。
-- **图标与 Markdown**：功能图标统一使用 `@iconify/react`（`lucide:*`）；第三方品牌图标使用 `simple-icons:*` + `var(--brand-*)`；`Markdown` 组件通过 `markdown-it` 规则注入 `.md-*` 精确类名，实现全站 CSS 零裸标签后代选择器。
-
----
-
-## 4. 布局与响应式壳层
-
-1. **产品即演示首页（`/`）**：顶部 56px 粘性顶栏（包含低调 `ThemeToggle`）、Hero 主视图、内嵌可点击交互的 `IdentityConsolePreview` 产品控制台切片、`DeveloperIntegrationSection`（Radix Tabs 切换 OIDC / JWT / 微信小程序集成指南）。
-2. **认证与外部授权流（`/login`、`/register`、`/2fa`、`/consent`、`/device` 等）**：桌面端左侧恒定深邃品牌面板（`--brand-panel-bg`），右侧表单与高对比交互卡片，移动端自动单列化。
-3. **三段式控制台壳层（`(dashboard)/*`）**：
-   - 顶栏 `TopBar`（56px 粘性，含菜单切换、`⌘K` 命令面板检索、主题切换与头像菜单）；
-   - 左侧导航轨 `Rail`（`>900px` 为 228px 可折叠轨，`761–900px` 自动收折为图标脊，`<=760px` 收折为顶栏下方横滑粘性导航条 `MobileNavStrip`）；
-   - 中栏主内容流 + 右侧粘性模块槽 `ModulesSlot`（由 `:has(.modules-sticky:not(:empty))` 控制，页面无模块注册时自动收起右轨、不占白空）。
+- **`BrandMark`**（`src/components/ui/BrandMark.tsx`）：墨黑圆角徽记（`bg-[var(--ink-btn)] text-[var(--on-ink-btn)]`），支持 `inverted` 用于暗夜舞台反白。
+- **`Button`**：默认 `shape="pill"`，`primary` 为墨黑反色胶囊，`secondary` 为 1px hairline 无阴影，`primary-outline` 为蓝色描边，`danger-outline` 推荐用于破坏性确认。
+- **`Input` / `Textarea` / `Select`**：`rad-sm` 圆角与蓝色 3px focus ring（`focus:border-[var(--accent)] focus:shadow-[0_0_0_3px_var(--accent-soft)]`）。
+- **`Switch`**：选中态为墨黑轨道 + 反色圆形拇指，未选中为 `--border-default`。
+- **`SegmentedControl`**：全圆胶囊凹槽 + 全圆胶囊白色选中块（带 `--shadow-control`）。
+- **`Modal` / `ConfirmDialog`**：`rad-lg`（24px）与 `border-[var(--border-hairline)]`，移动端平滑降级为底部抽屉。
+- **`Toast`**：深炭黑 Snackbar 风格（`bg-[var(--ink-btn)] text-[var(--on-ink-btn)]`），保留独立 Portal 与稳定定时器（`data-toast-layer` 防误关弹窗）。
+- **`ThemeToggle`**：全圆角触发按钮，支持 `compact`、`placement`（`'top' | 'bottom' | 'bottom-end' | 'top-end'`）与 `buttonClassName`。
+- **`CodeBlock`**：支持默认浅色与 `tone="dark"` 深炭黑代码卡（`rounded-[var(--rad-xl)]`）。
+- **`Labs/*` 共享组件包**：`LiquidPill`、`LabsTopbar`、`LabsHero`（含 `PlayableHeroCard`）、`LabsManifesto`、`LabsShowcase`、`LabsFooter`，配套原生零依赖 `src/lib/usePinScroll.ts`。
 
 ---
 
-## 5. 代码与静态门禁红线
+## 4. 页面架构与外壳
 
-1. 全站无 `Inter` 字体引用、无 `: any` / `as any` 类型逃逸、无 `window.alert/confirm/prompt`、无 `h-screen`（统一使用 `100dvh` / `min-h-[100dvh]`）。
-2. 严禁出现"卡片套卡片"、斑马纹表格与未在 `globals.css` 定义的 CSS 变量。
-3. 静态检查命令清单（在 `web/` 目录运行）：
+1. **门户首页（`/`）**：
+   - 未登录展示完整 Labs 门户：`LabsTopbar`（暗夜透明白字 → 磨砂玻璃）→ `LabsHero` 四幕（集中式认证/墨蓝、OIDC 与 OAuth 2.0/墨绿、Passkey 与风控/暗紫、单点登出与审计/暗金）+ 四角 `PlayableHeroCard` → `LabsManifesto` → `LabsShowcase`（4 分类切主题 + 9 张纯 div 小舞台能力卡）→ `#labs-dx` 开发者接入区（真实 OIDC / CLI 设备码 / 小程序 SDK 示例）→ 收尾 CTA 与静态倾斜贴纸 → `LabsFooter`。
+   - 已登录保持自动跳转 `/profile` 逻辑不变。
+2. **认证页与外部授权/异常页**：
+   - `(auth)/layout.tsx` 右侧 `BrandPanel` 升级为暗夜舞台面板（`var(--labs-stage)` + `.labs-stage-dots` + `SSO · IDENTITY HUB` 眉标 + 3 张 `labs-float-bob` 悬浮玻璃卡）。
+   - `/consent`、`/device`、`/auth/relay`、`/auth/callback`、`not-found` 统一使用 `--labs-paper` 暖米白基底、`rad-xl` 卡片与墨黑胶囊按钮。
+3. **控制台工作台（`(dashboard)/*`）**：
+   - 由 `WorkspaceShell` 接管：桌面端左侧 `w-64` 浅灰侧栏 + 全圆角导航胶囊 + 分组小标题 + 底部快捷链接与用户卡（含 `compact ThemeToggle` 与退出）+ 右侧 `h-14` 粘性标题栏（含 `CommandPalette` 搜索框 + `⌘K`）+ `max-w-6xl` 主内容区。
+   - 移动端为 `h-14` 粘性顶栏 + 左侧 Radix Dialog 滑出抽屉。
+   - 完整保留 `SECTIONS` 分组、活跃会话/用户计数胶囊、`HeadSlot`、`ModulesSlot`、`sso_rail` localStorage 与 `sso:rail-toggle` 事件。
+
+---
+
+## 5. 代码与工程红线
+
+1. 禁止 emoji（统一使用 `@iconify/react` 或 `BrandMark` 矢量图标）。
+2. 禁止 `animate-pulse`、`animate-ping`、`dot-pulse` 与 `zinc-*` 硬编码。
+3. 禁止 `alert` / `confirm` / `prompt`、禁止 `: any` / `as any`、禁止 `h-screen`（统一 `100dvh`）。
+4. 禁止在 `useEffect` 内同步调用 `setState`（遵循 `react-hooks/set-state-in-effect`）。
+5. 构建与校验命令（PowerShell 5.1，在 `web/` 目录执行，严禁直接跑 `npm run build`）：
    - `node .\node_modules\typescript\bin\tsc --noEmit`
+   - `npm.cmd run lint`
    - `node .\node_modules\vitest\vitest.mjs run`
    - `$env:SSO_BACKEND_ORIGIN='http://127.0.0.1:8080'; node .\node_modules\next\dist\bin\next build`

@@ -1,6 +1,6 @@
 'use client';
 
-import { forwardRef, useId, useState, type InputHTMLAttributes } from 'react';
+import { forwardRef, useId, useState, type InputHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { Icon } from '@iconify/react';
 import { cn } from '@/lib/utils';
 
@@ -70,12 +70,12 @@ const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
           aria-describedby={describedBy}
           aria-invalid={ariaInvalid ?? (error ? true : undefined)}
           className={cn(
-            'h-10 w-full rounded-[var(--rad-sm)] border bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[14px] text-[var(--ink-1)] outline-none transition-[border-color,background-color] duration-150 ease-[var(--ease-out)] placeholder:text-[var(--ink-3)] hover:not(:disabled):border-[var(--border-strong)] focus-visible:border-[var(--accent)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] focus-visible:outline-offset-1 disabled:cursor-not-allowed disabled:bg-[var(--bg-sunken)] disabled:text-[var(--ink-3)]',
+            'h-10 w-full rounded-[var(--rad-sm)] border bg-[var(--bg-surface)] px-3.5 text-[16px] sm:text-[14px] text-[var(--ink-1)] outline-none transition-[border-color,box-shadow,background-color] duration-150 ease-[var(--ease-out)] placeholder:text-[var(--ink-3)] hover:not(:disabled):border-[var(--border-strong)] focus:outline-none disabled:cursor-not-allowed disabled:bg-[var(--bg-sunken)] disabled:text-[var(--ink-3)]',
             icon && 'pl-9',
             isPasswordField && 'pr-10',
             error
-              ? 'border-[var(--err)] focus-visible:border-[var(--err)] focus-visible:outline-[var(--err)]'
-              : 'border-[var(--border-default)] user-invalid:border-[var(--err)]',
+              ? 'border-[var(--err)] focus:border-[var(--err)] focus:shadow-[0_0_0_3px_var(--err-soft)]'
+              : 'border-[var(--border-default)] focus:border-[var(--accent)] focus:shadow-[0_0_0_3px_var(--accent-soft)] user-invalid:border-[var(--err)]',
             className,
           )}
           {...props}
@@ -111,5 +111,20 @@ const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
     </div>
   );
 });
+
+export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(
+  function Textarea({ className, ...props }, ref) {
+    return (
+      <textarea
+        ref={ref}
+        className={cn(
+          'w-full rounded-[var(--rad-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-[14px] sm:text-[13px] leading-relaxed text-[var(--ink-1)] placeholder:text-[var(--ink-3)] transition-[border-color,box-shadow] duration-150 focus:border-[var(--accent)] focus:shadow-[0_0_0_3px_var(--accent-soft)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50',
+          className,
+        )}
+        {...props}
+      />
+    );
+  },
+);
 
 export default Input;

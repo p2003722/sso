@@ -38,7 +38,7 @@ export default function Table<T extends Record<string, unknown>>({
     >
       <table className="tnum w-full min-w-[600px] border-collapse text-left text-[13px]">
         <thead>
-          <tr className="border-b border-[var(--border-default)] bg-[var(--bg-sunken)]">
+          <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-rail)]">
             {columns.map((col) => (
               <th
                 key={col.key}

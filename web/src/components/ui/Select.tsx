@@ -23,8 +23,8 @@ interface SelectProps {
 
 /**
  * 下拉选择器（Radix Select Primitives）：
- * - Trigger --rad-sm (10px)
- * - 浮层 --rad-md (16px) + 内项光学内圆角 --rad-md-inner (10px)
+ * - Trigger --rad-sm (12px) + 蓝色 3px 焦点光环
+ * - 浮层 --rad-md (16px) + 内项 --rad-md-inner (10px)
  */
 export default function Select({
   options,
@@ -48,9 +48,9 @@ export default function Select({
       <SelectPrimitive.Trigger
         style={style}
         className={cn(
-          'inline-flex h-10 w-full cursor-pointer select-none items-center justify-between gap-2 rounded-[var(--rad-sm)] border bg-[var(--bg-surface)] px-3 text-left text-[14px] text-[var(--ink-1)] outline-none transition-[border-color,background-color] duration-150 ease-[var(--ease-out)] hover:not(:disabled):border-[var(--border-strong)] disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-[var(--bg-sunken)] disabled:text-[var(--ink-3)] disabled:opacity-60',
+          'inline-flex h-10 w-full cursor-pointer select-none items-center justify-between gap-2 rounded-[var(--rad-sm)] border bg-[var(--bg-surface)] px-3.5 text-left text-[13px] text-[var(--ink-1)] outline-none transition-[border-color,box-shadow,background-color] duration-150 ease-[var(--ease-out)] hover:not(:disabled):border-[var(--border-strong)] focus:border-[var(--accent)] focus:shadow-[0_0_0_3px_var(--accent-soft)] disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-[var(--bg-sunken)] disabled:text-[var(--ink-3)] disabled:opacity-60',
           isOpen
-            ? 'border-[var(--accent)] outline-2 outline-[var(--accent)] outline-offset-1'
+            ? 'border-[var(--accent)] shadow-[0_0_0_3px_var(--accent-soft)]'
             : 'border-[var(--border-default)]',
           className,
         )}
@@ -80,7 +80,7 @@ export default function Select({
           style={{
             minWidth: 'var(--radix-select-trigger-width)',
           }}
-          className="anim-popover z-[9999] max-h-[320px] max-w-[440px] overflow-hidden rounded-[var(--rad-md)] border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-overlay)]"
+          className="anim-popover z-[9999] max-h-[320px] max-w-[440px] overflow-hidden rounded-[var(--rad-md)] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-overlay)]"
         >
           <SelectPrimitive.Viewport className="flex flex-col gap-0.5">
             {options.map((option) => (
