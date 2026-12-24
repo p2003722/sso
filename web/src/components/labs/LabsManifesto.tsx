@@ -49,11 +49,12 @@ export const LabsManifesto: React.FC<LabsManifestoProps> = ({
         const segStart = startOffset + (i / total) * windowSpan;
         const segEnd = segStart + 0.14;
         const eased = smoothstep(segStart, segEnd, p);
-        el.style.opacity = (0.24 + eased * 0.76).toFixed(3);
-        el.style.transform = `translate3d(0, ${((1 - eased) * 8 * k).toFixed(2)}px, 0)`;
         if (el.dataset.hl === '1') {
-          el.style.setProperty('--hl-scale', eased.toFixed(3));
+          el.style.opacity = (0.6 + eased * 0.4).toFixed(3);
+        } else {
+          el.style.opacity = (0.34 + eased * 0.66).toFixed(3);
         }
+        el.style.transform = `translate3d(0, ${((1 - eased) * 8 * k).toFixed(2)}px, 0)`;
       }
 
       const s0 = shapeRefs.current[0];
@@ -156,22 +157,18 @@ export const LabsManifesto: React.FC<LabsManifestoProps> = ({
                       wordRefs.current[idx] = el;
                     }}
                     data-hl="1"
-                    style={
-                      {
-                        '--hl-scale': '1',
-                        opacity: 0.24,
-                        color: seg.ink || '#111827',
-                      } as React.CSSProperties
-                    }
+                    style={{
+                      opacity: 0.6,
+                      color: seg.ink || '#111827',
+                    }}
                     className="relative mx-1 inline-block rounded-2xl px-2.5 py-0.5 will-change-transform"
                   >
                     <span
                       aria-hidden="true"
                       style={{
                         backgroundColor: seg.highlight,
-                        transform: 'scaleX(var(--hl-scale, 1))',
                       }}
-                      className="absolute inset-0 -z-10 origin-left rounded-2xl"
+                      className="absolute inset-0 -z-10 rounded-2xl"
                     />
                     {seg.text}
                   </span>
@@ -183,7 +180,7 @@ export const LabsManifesto: React.FC<LabsManifestoProps> = ({
                   ref={(el) => {
                     wordRefs.current[idx] = el;
                   }}
-                  style={{ opacity: 0.24 }}
+                  style={{ opacity: 0.34 }}
                   className="inline-block will-change-transform"
                 >
                   {seg.text}

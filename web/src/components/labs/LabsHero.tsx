@@ -73,6 +73,7 @@ export const PlayableHeroCard: React.FC<PlayableHeroCardProps> = ({
     startY: number;
     moved: boolean;
   } | null>(null);
+  const pointerHandledRef = useRef(false);
   const [dragging, setDragging] = useState(false);
   const isLeaving = motion === 'leaving';
 
@@ -145,7 +146,13 @@ export const PlayableHeroCard: React.FC<PlayableHeroCardProps> = ({
         }, 160);
       }
     }
-    if (wasTap && onTap) onTap();
+    if (wasTap && onTap) {
+      pointerHandledRef.current = true;
+      window.setTimeout(() => {
+        pointerHandledRef.current = false;
+      }, 300);
+      onTap();
+    }
   };
 
   return (
@@ -173,6 +180,10 @@ export const PlayableHeroCard: React.FC<PlayableHeroCardProps> = ({
           role="button"
           tabIndex={isLeaving ? -1 : 0}
           aria-label={ariaLabel}
+          onClick={() => {
+            if (isLeaving || pointerHandledRef.current) return;
+            onTap?.();
+          }}
           onKeyDown={(e) => {
             if (isLeaving) return;
             if (e.key === 'Enter' || e.key === ' ') {
@@ -462,7 +473,7 @@ export const LabsHero: React.FC<LabsHeroProps> = ({
                 type="button"
                 onClick={() => goToSlide(bgIndex - 1)}
                 aria-label="上一幕"
-                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-white/8 text-white/80 backdrop-blur-md transition hover:bg-white/16 hover:text-white active:scale-[0.94]"
+                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-white/28 bg-white/12 text-white/90 backdrop-blur-md transition hover:bg-white/20 hover:text-white active:scale-[0.94]"
               >
                 <Icon icon="lucide:chevron-left" className="h-3.5 w-3.5" />
               </button>
@@ -510,7 +521,7 @@ export const LabsHero: React.FC<LabsHeroProps> = ({
                 type="button"
                 onClick={() => goToSlide(bgIndex + 1)}
                 aria-label="下一幕"
-                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-white/8 text-white/80 backdrop-blur-md transition hover:bg-white/16 hover:text-white active:scale-[0.94]"
+                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-white/28 bg-white/12 text-white/90 backdrop-blur-md transition hover:bg-white/20 hover:text-white active:scale-[0.94]"
               >
                 <Icon icon="lucide:chevron-right" className="h-3.5 w-3.5" />
               </button>

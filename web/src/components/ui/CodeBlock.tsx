@@ -31,7 +31,7 @@ export function CodeBlock({
   return (
     <div
       className={cn(
-        'relative overflow-hidden border',
+        'relative w-full max-w-full overflow-hidden border',
         isDark
           ? 'rounded-[var(--rad-xl)] border-white/10 bg-[#151617] text-[#f3efea]'
           : 'rounded-[var(--rad-md)] border-[var(--border-hairline)] bg-[var(--bg-sunken)] text-[var(--ink-1)]',

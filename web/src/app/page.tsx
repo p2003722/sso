@@ -94,7 +94,7 @@ const HERO_SLIDES: readonly LabsHeroSlide[] = [
 const MANIFESTO_SEGMENTS: readonly LabsManifestoSegment[] = [
   { text: '所有自托管服务只需' },
   { text: '一次统一认证', highlight: '#48f08b', ink: '#0b2214' },
-  { text: '，剩下的' },
+  { text: '就能将' },
   { text: '标准 OIDC 授权', highlight: '#5e9bff', ink: '#071836' },
   { text: '与' },
   { text: '全链路审计', highlight: '#fcc934', ink: '#291e00' },
@@ -830,7 +830,7 @@ export default function Home() {
           aria-label="开发者协议接入示例"
         >
           <div className="mx-auto grid max-w-7xl items-center gap-10 px-5 sm:px-8 lg:grid-cols-[0.88fr_1.12fr] lg:gap-14">
-            <div>
+            <div className="min-w-0">
               <span
                 className="font-mono-cn text-[11px] font-medium uppercase tracking-[0.08em]"
                 style={{ color: 'var(--labs-accent)' }}
@@ -901,7 +901,7 @@ export default function Home() {
               </ol>
             </div>
 
-            <div>
+            <div className="min-w-0">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <div
                   className="inline-flex rounded-full p-1"
