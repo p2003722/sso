@@ -50,7 +50,7 @@ export function PageHeadPortal({ children }: { children: ReactNode }) {
 export function ModulesSlot() {
   const setHost = useContext(PubCtx);
   return (
-    <aside className="hidden min-w-0 xl:has-[.modules-sticky:not(:empty)]:block">
+    <aside className="hidden min-w-0 2xl:has-[.modules-sticky:not(:empty)]:block">
       <div ref={setHost} className="modules-sticky sticky top-20 flex flex-col gap-5 empty:hidden" />
     </aside>
   );

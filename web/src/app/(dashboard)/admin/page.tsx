@@ -489,7 +489,7 @@ export default function AdminDashboardPage() {
             <div>
               <div className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--ink-3)]">
                 <Icon icon="lucide:radio" width={15} height={15} className="text-[var(--ok)]" />
-                <span>当前活动会话 (Active Sessions)</span>
+                <span>当前活动会话</span>
               </div>
               <div className="tnum mt-2.5 font-mono text-[34px] font-bold leading-none tracking-[-0.03em] text-[var(--ink-1)]">
                 {stats ? stats.active_sessions : 0}

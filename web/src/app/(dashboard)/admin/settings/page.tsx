@@ -825,7 +825,7 @@ export default function AdminSettingsPage() {
             <h1 className="text-[clamp(22px,2.2vw,28px)] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
               系统策略与生态配置
             </h1>
-            <Badge variant="success">System Governance</Badge>
+            <Badge variant="success">系统治理</Badge>
           </div>
           <p className="mt-1 text-[14px] text-[var(--ink-2)]">
             管理第三方 OAuth 凭证、安全防御策略、通信通道与离线 IP 地理数据库

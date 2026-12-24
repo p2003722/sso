@@ -12,6 +12,7 @@ interface Cmd {
   id: string;
   label: string;
   hint?: string;
+  keywords?: string;
   icon: string;
   run: () => void;
 }
@@ -35,11 +36,46 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
   const cmds = useMemo<Cmd[]>(() => {
     const go = (path: string) => () => router.push(path);
     const list: Cmd[] = [
-      { id: 'profile', label: '前往：个人信息', hint: '个人', icon: 'lucide:user', run: go('/profile') },
-      { id: 'apps-auth', label: '前往：应用授权', hint: '个人', icon: 'lucide:link', run: go('/authorized-apps') },
-      { id: 'agent-delegations', label: '前往：Agent 授权', hint: '个人', icon: 'lucide:bot', run: go('/agent-delegations') },
-      { id: 'sessions', label: '前往：会话管理', hint: '个人', icon: 'lucide:monitor', run: go('/sessions') },
-      { id: 'logs', label: '前往：安全日志', hint: '个人', icon: 'lucide:file-text', run: go('/logs') },
+      {
+        id: 'profile',
+        label: '前往：个人信息',
+        hint: '个人',
+        keywords: '密码 修改密码 头像 昵称 邮箱 手机 通行密钥 passkey 2fa totp 双重验证 绑定',
+        icon: 'lucide:user',
+        run: go('/profile'),
+      },
+      {
+        id: 'apps-auth',
+        label: '前往：应用授权',
+        hint: '个人',
+        keywords: '授权 第三方 应用 oauth 解绑 撤销',
+        icon: 'lucide:link',
+        run: go('/authorized-apps'),
+      },
+      {
+        id: 'agent-delegations',
+        label: '前往：Agent 授权',
+        hint: '个人',
+        keywords: 'agent 智能体 委托 审批',
+        icon: 'lucide:bot',
+        run: go('/agent-delegations'),
+      },
+      {
+        id: 'sessions',
+        label: '前往：会话管理',
+        hint: '个人',
+        keywords: '设备 登录 终端 在线 强退 下线 注销',
+        icon: 'lucide:monitor',
+        run: go('/sessions'),
+      },
+      {
+        id: 'logs',
+        label: '前往：安全日志',
+        hint: '个人',
+        keywords: '记录 审计 ip 历史 登录记录',
+        icon: 'lucide:file-text',
+        run: go('/logs'),
+      },
       {
         id: 'theme',
         label: '切换浅色 / 深色主题',
@@ -83,7 +119,10 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
     const q = query.trim().toLowerCase();
     if (!q) return cmds;
     return cmds.filter(
-      (c) => c.label.toLowerCase().includes(q) || (c.hint || '').toLowerCase().includes(q),
+      (c) =>
+        c.label.toLowerCase().includes(q) ||
+        (c.hint || '').toLowerCase().includes(q) ||
+        (c.keywords || '').toLowerCase().includes(q),
     );
   }, [cmds, query]);
 

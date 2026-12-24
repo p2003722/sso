@@ -87,7 +87,7 @@ export default function Pagination({
           aria-label="上一页"
           disabled={page <= 1 || loading}
           onClick={() => onPageChange(page - 1)}
-          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[var(--rad-pill)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-2)] transition-colors hover:border-[var(--border-default)] hover:bg-[var(--bg-sunken)] hover:text-[var(--ink-1)] disabled:pointer-events-none disabled:opacity-45"
+          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[var(--rad-pill)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-2)] transition-colors hover:border-[var(--border-default)] hover:bg-[var(--bg-sunken)] hover:text-[var(--ink-1)] disabled:pointer-events-none disabled:bg-[var(--bg-sunken)] disabled:text-[var(--ink-3)] disabled:opacity-70"
         >
           <Icon icon="lucide:chevron-left" width={15} height={15} />
         </button>
@@ -124,7 +124,7 @@ export default function Pagination({
           aria-label="下一页"
           disabled={page >= totalPages || loading}
           onClick={() => onPageChange(page + 1)}
-          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[var(--rad-pill)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-2)] transition-colors hover:border-[var(--border-default)] hover:bg-[var(--bg-sunken)] hover:text-[var(--ink-1)] disabled:pointer-events-none disabled:opacity-45"
+          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[var(--rad-pill)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-2)] transition-colors hover:border-[var(--border-default)] hover:bg-[var(--bg-sunken)] hover:text-[var(--ink-1)] disabled:pointer-events-none disabled:bg-[var(--bg-sunken)] disabled:text-[var(--ink-3)] disabled:opacity-70"
         >
           <Icon icon="lucide:chevron-right" width={15} height={15} />
         </button>
