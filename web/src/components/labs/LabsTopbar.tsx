@@ -51,7 +51,7 @@ export const LabsTopbar: React.FC<LabsTopbarProps> = ({
         return;
       }
       const rect = heroEl.getBoundingClientRect();
-      setOverHero(rect.bottom > 56);
+      setOverHero(rect.bottom > 64);
     };
     const schedule = () => {
       if (!rafId) rafId = window.requestAnimationFrame(check);
@@ -167,21 +167,23 @@ export const LabsTopbar: React.FC<LabsTopbarProps> = ({
 
       <Dialog.Root open={menuOpen} onOpenChange={setMenuOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-[3px] md:hidden" />
+          <Dialog.Overlay
+            onClick={() => setMenuOpen(false)}
+            className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-[3px] md:hidden"
+          />
           <Dialog.Content className="anim-drawer-right fixed inset-y-0 right-0 z-50 flex w-[min(18.5rem,84vw)] flex-col border-l border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-6 text-[var(--ink-1)] shadow-[var(--shadow-overlay)] focus:outline-none md:hidden">
             <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-4">
               <Dialog.Title className="flex items-center gap-2.5 text-sm font-semibold">
                 {brand}
               </Dialog.Title>
               <Dialog.Description className="sr-only">门户移动端导航菜单</Dialog.Description>
-              <Dialog.Close asChild>
-                <button
-                  type="button"
-                  aria-label="关闭菜单"
-                  className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-sunken)] hover:text-[var(--ink-1)]"
-                >
-                  <Icon icon="lucide:x" className="h-4 w-4" />
-                </button>
+              <Dialog.Close
+                type="button"
+                onClick={() => setMenuOpen(false)}
+                aria-label="关闭菜单"
+                className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-sunken)] hover:text-[var(--ink-1)]"
+              >
+                <Icon icon="lucide:x" className="h-4 w-4" />
               </Dialog.Close>
             </div>
 

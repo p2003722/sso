@@ -9,10 +9,10 @@
 
 本系统采用 **Labs 门户 × AI Studio 工作台** 双层统一设计语言，在门户叙事感与控制台精密感之间形成清晰分工：
 
-1. **Labs 门户层（`/` 与认证暗夜舞台）**：
-   - 门户画布默认采用暖米白展纸（`--labs-paper: #f3efea` / 深色 `#141517`），首屏与认证侧面板采用深蓝径向暗夜舞台（`--labs-stage` + `.labs-stage-dots` 点阵叠层）。
-   - 门户支持 5 套整页动态画布主题（`all` 暖米白 / `create` 浅玫紫 / `develop` 深炭黑薄荷 / `explore` 暖琥珀 / `billing` 晴蓝白），切换分类胶囊时整页底色与顶栏磨砂色平滑过渡。
-   - 动效仅限门户舞台（1.24s 抛物线擦拭轮播、整屏吸附宣言、横向画廊映射与液态逐字波浪胶囊），并完整遵循 `prefers-reduced-motion: reduce` 降级。
+1. **克制、以产品为主的门户层（`/` 与认证暗夜舞台）**：
+   - 门户画布固定采用暖米白展纸（`--labs-paper: #f3efea` / 深色 `#141517`），首屏采用墨绿径向暗夜舞台（叠加 `.labs-stage-dots` 点阵），认证侧面板采用暗夜舞台（`--labs-stage`）。
+   - 无多幕轮播、无飞入卡片、无滚动钉住与整页变色、无循环动画；首屏以静态、标注「界面示例」的产品界面切片呈现真实交互语义，能力区采用静态网格。
+   - **与 PayGate 主页区分**：SSO 使用墨绿舞台、登录/授权双卡叠放切片、横向 4 步认证链路时间线、单张大卡片双列列表式能力卡及暖米白居中收尾 CTA；PayGate 使用墨蓝舞台、收银台二维码切片、三张接入场景卡、6 格独立能力卡及深色收尾横条。
 2. **AI Studio 工作台层（`(dashboard)/*`、表单与授权流）**：
    - 工作台采用纯净中性画布（浅色 `#ffffff` / 侧栏 `#f9fafb`，深色 `#131314` / 侧栏 `#191a1c`）。
    - 主按钮统一为 **墨黑反色全圆胶囊**（`--ink-btn` / `--on-ink-btn`），去掉旧式内凹阴影；次级按钮为 1px 发丝边框无阴影白卡。
@@ -46,25 +46,26 @@
 - **`Button`**：默认 `shape="pill"`，`primary` 为墨黑反色胶囊，`secondary` 为 1px hairline 无阴影，`primary-outline` 为蓝色描边，`danger-outline` 推荐用于破坏性确认。
 - **`Input` / `Textarea` / `Select`**：`rad-sm` 圆角与蓝色 3px focus ring（`focus:border-[var(--accent)] focus:shadow-[0_0_0_3px_var(--accent-soft)]`）。
 - **`Switch`**：选中态为墨黑轨道 + 反色圆形拇指，未选中为 `--border-default`。
-- **`SegmentedControl`**：全圆胶囊凹槽 + 全圆胶囊白色选中块（带 `--shadow-control`）。
+- **`SegmentedControl`**：全圆胶囊凹槽 + 全圆胶囊白色选中块（带 `--shadow-control`），支持可选 `wrap` 属性用于多页签自动换行（如系统设置页）。
 - **`Modal` / `ConfirmDialog`**：`rad-lg`（24px）与 `border-[var(--border-hairline)]`，移动端平滑降级为底部抽屉。
 - **`Toast`**：深炭黑 Snackbar 风格（`bg-[var(--ink-btn)] text-[var(--on-ink-btn)]`），保留独立 Portal 与稳定定时器（`data-toast-layer` 防误关弹窗）。
 - **`ThemeToggle`**：全圆角触发按钮，支持 `compact`、`placement`（`'top' | 'bottom' | 'bottom-end' | 'top-end'`）与 `buttonClassName`。
 - **`CodeBlock`**：支持默认浅色与 `tone="dark"` 深炭黑代码卡（`rounded-[var(--rad-xl)]`）。
-- **`Labs/*` 共享组件包**：`LiquidPill`、`LabsTopbar`、`LabsHero`（含 `PlayableHeroCard`）、`LabsManifesto`、`LabsShowcase`、`LabsFooter`，配套原生零依赖 `src/lib/usePinScroll.ts`。
+- **`LabsTopbar` 与 `usePinScroll`**：保留门户透明白字 → 磨砂玻璃顶栏组件及平滑滚动工具；废弃的多幕轮播、宣言钉住、横滑画廊、巨型字标页脚及液态胶囊组件已移除。
 
 ---
 
 ## 4. 页面架构与外壳
 
 1. **门户首页（`/`）**：
-   - 未登录展示完整 Labs 门户：`LabsTopbar`（暗夜透明白字 → 磨砂玻璃）→ `LabsHero` 四幕（集中式认证/墨蓝、OIDC 与 OAuth 2.0/墨绿、Passkey 与风控/暗紫、单点登出与审计/暗金）+ 四角 `PlayableHeroCard` → `LabsManifesto` → `LabsShowcase`（4 分类切主题 + 9 张纯 div 小舞台能力卡）→ `#labs-dx` 开发者接入区（真实 OIDC / CLI 设备码 / 小程序 SDK 示例）→ 收尾 CTA 与静态倾斜贴纸 → `LabsFooter`。
+   - 未登录展示克制的产品导向门户：`LabsTopbar`（暗夜透明白字 → 暖米白磨砂玻璃）→ 墨绿舞台左文右图首屏（登录 + 授权确认叠放静态切片，标注「界面示例」）→ `#labs-flow` 横向 4 步认证链路时间线 → `#labs-capabilities` 单卡双列 hairline 8 项核心能力列表 → `#labs-dx` 开发者接入区（真实 OIDC / CLI 设备码 / 小程序 SDK 示例）→ 暖米白底居中收尾 CTA → 紧凑单行页脚。
    - 已登录保持自动跳转 `/profile` 逻辑不变。
 2. **认证页与外部授权/异常页**：
-   - `(auth)/layout.tsx` 右侧 `BrandPanel` 升级为暗夜舞台面板（`var(--labs-stage)` + `.labs-stage-dots` + `SSO · IDENTITY HUB` 眉标 + 3 张 `labs-float-bob` 悬浮玻璃卡）。
+   - `(auth)/layout.tsx` 右侧 `BrandPanel` 使用暗夜舞台面板（`var(--labs-stage)` + `.labs-stage-dots` + `SSO · IDENTITY HUB` 眉标 + 3 张悬浮玻璃卡）。
    - `/consent`、`/device`、`/auth/relay`、`/auth/callback`、`not-found` 统一使用 `--labs-paper` 暖米白基底、`rad-xl` 卡片与墨黑胶囊按钮。
 3. **控制台工作台（`(dashboard)/*`）**：
-   - 由 `WorkspaceShell` 接管：桌面端左侧 `w-64` 浅灰侧栏 + 全圆角导航胶囊 + 分组小标题 + 底部快捷链接与用户卡（含 `compact ThemeToggle` 与退出）+ 右侧 `h-14` 粘性标题栏（含 `CommandPalette` 搜索框 + `⌘K`）+ `max-w-6xl` 主内容区。
+   - 由 `WorkspaceShell` 接管：桌面端左侧 `w-64` 浅灰侧栏 + 全圆角导航胶囊 + 分组小标题 + 底部快捷链接与用户卡（含 `compact ThemeToggle` 与退出）+ 右侧 `h-14` 粘性标题栏（含 `CommandPalette` 搜索框 + `⌘K`）。
+   - **三栏自适应（≥1280px）**：`xl` 及以上恢复显示右侧 `288px` 模块栏（`ModulesSlot`），并放宽主容器至 `max-w-[1360px]`；主栏容器标记 `@container`，内部栅格与卡片使用 `@lg:` / `@2xl:` / `@4xl:` 容器查询断点，避免 1280–1440px 下被挤压折行；宽表格在卡片内 `overflow-x-auto` 横向滚动。
    - 移动端为 `h-14` 粘性顶栏 + 左侧 Radix Dialog 滑出抽屉。
    - 完整保留 `SECTIONS` 分组、活跃会话/用户计数胶囊、`HeadSlot`、`ModulesSlot`、`sso_rail` localStorage 与 `sso:rail-toggle` 事件。
 
