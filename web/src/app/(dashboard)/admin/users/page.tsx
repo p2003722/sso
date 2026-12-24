@@ -1219,7 +1219,7 @@ export default function AdminUsersPage() {
       </PageHeadPortal>
 
       {/* User Security Health Stats Bar */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 @4xl:grid-cols-4">
         <Card padding="sm" className="flex items-center gap-3.5 px-4 py-3.5">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--rad-sm)] bg-[var(--accent-soft)] text-[var(--accent)]">
             <Icon icon="lucide:users" width={19} height={19} />

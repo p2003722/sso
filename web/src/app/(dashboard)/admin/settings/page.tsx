@@ -854,6 +854,7 @@ export default function AdminSettingsPage() {
       {/* Segmented Bar */}
       <div>
         <SegmentedControl<SettingTab>
+          wrap
           options={[
             {
               key: 'oauth',
@@ -912,7 +913,7 @@ export default function AdminSettingsPage() {
               <Spinner size="lg" />
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3.5 @2xl:grid-cols-2">
               {(() => {
                 const wechatCfg = configs.find((c) => c.provider === 'wechat') || ({
                   provider: 'wechat',
@@ -1047,7 +1048,7 @@ export default function AdminSettingsPage() {
                   <Spinner size="sm" /> 正在获取数据库状态…
                 </div>
               ) : dbStatus ? (
-                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-5 @lg:grid-cols-2">
                   {/* IPv4 Status */}
                   <div className="flex flex-col gap-1.5">
                     <div className="flex items-center gap-2">
@@ -1417,7 +1418,7 @@ export default function AdminSettingsPage() {
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-3 @2xl:grid-cols-2">
                     <PolicyChoiceCard
                       isSelected={systemSettings.auto_consent === 'true'}
                       onClick={() => setSystemSettings((prev) => ({ ...prev, auto_consent: 'true' }))}
@@ -1452,7 +1453,7 @@ export default function AdminSettingsPage() {
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-2.5 @lg:grid-cols-3">
                     <PolicyChoiceCard
                       isSelected={systemSettings.force_2fa_all !== 'true' && systemSettings.force_2fa_admin !== 'true'}
                       onClick={() => setSystemSettings((prev) => ({ ...prev, force_2fa_all: 'false', force_2fa_admin: 'false' }))}
@@ -1499,7 +1500,7 @@ export default function AdminSettingsPage() {
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-3 @2xl:grid-cols-2">
                     <PolicyChoiceCard
                       isSelected={systemSettings.allow_dynamic_registration !== 'true'}
                       onClick={() => setSystemSettings((prev) => ({ ...prev, allow_dynamic_registration: 'false' }))}
@@ -1534,7 +1535,7 @@ export default function AdminSettingsPage() {
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-3 @2xl:grid-cols-2">
                     <PolicyChoiceCard
                       isSelected={systemSettings.pkce_method_policy !== 'allow_plain'}
                       onClick={() => setSystemSettings((prev) => ({ ...prev, pkce_method_policy: 's256_only' }))}
@@ -1566,7 +1567,7 @@ export default function AdminSettingsPage() {
                   配置前端门户的可信访问地址、JWT Token 有效时长以及跨域调用白名单。
                 </p>
 
-                <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="mb-4 grid grid-cols-1 gap-4 @lg:grid-cols-2">
                   <Input
                     label="前端门户 URL (Frontend URL)"
                     placeholder="例如 http://localhost:3000 或 https://sso.example.com"
@@ -1607,7 +1608,7 @@ export default function AdminSettingsPage() {
                   <div className="mb-2 text-[13px] font-medium text-[var(--ink-1)]">
                     单次登录会话有效时长 (Session Expiry)
                   </div>
-                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                  <div className="grid grid-cols-2 gap-2.5 @lg:grid-cols-3">
                     {[
                       { val: '12h', label: '12 小时' },
                       { val: '24h', label: '24 小时 (1 天)' },
@@ -1671,7 +1672,7 @@ export default function AdminSettingsPage() {
                   针对单 IP 的接口访问频率进行流控防护，防止恶意爆破与高频刷接口。
                 </p>
 
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-4 @lg:grid-cols-3">
                   <Input
                     label="身份认证限流 (每分钟上限)"
                     placeholder="默认 20"
@@ -1742,7 +1743,7 @@ export default function AdminSettingsPage() {
 
                 {systemSettings.email_provider === 'smtp' && (
                   <div className="flex flex-col gap-4">
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
                       <Input
                         label="SMTP 服务器地址"
                         placeholder="例如 smtp.gmail.com 或 smtp.qq.com"
@@ -1759,7 +1760,7 @@ export default function AdminSettingsPage() {
                       />
                     </div>
 
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
                       <Input
                         label="SMTP 用户名"
                         placeholder="请输入 SMTP 邮箱账号"
@@ -1830,7 +1831,7 @@ export default function AdminSettingsPage() {
 
                 {systemSettings.sms_provider === 'aliyun' && (
                   <div className="flex flex-col gap-4">
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
                       <Input
                         label="AccessKey ID"
                         placeholder="请输入阿里云 AccessKey ID"
@@ -1848,7 +1849,7 @@ export default function AdminSettingsPage() {
                       />
                     </div>
 
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
                       <Input
                         label="短信签名 (Sign Name)"
                         placeholder="例如：系统安全"
@@ -1899,7 +1900,7 @@ export default function AdminSettingsPage() {
                   AppSecret 以 AES-256-GCM 加密存储，接口只回传掩码。
                 </p>
 
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
                   <Input
                     label="小程序 AppID (wechat_miniapp_app_id)"
                     placeholder="wx1234567890abcdef"

@@ -978,7 +978,7 @@ export default function ProfilePage() {
           </div>
 
           <div className="divide-y divide-[var(--border-hairline)]">
-            <div className="grid grid-cols-1 gap-2 py-4 sm:grid-cols-[160px_1fr] sm:items-start sm:gap-5">
+            <div className="grid grid-cols-1 gap-2 py-4 @lg:grid-cols-[160px_1fr] sm:items-start sm:gap-5">
               <div className="pt-2 text-[13.5px] font-medium text-[var(--ink-2)]">用户昵称</div>
               <div className="flex items-start gap-2.5">
                 <div className="min-w-0 flex-1">
@@ -1003,7 +1003,7 @@ export default function ProfilePage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-2 pt-4 sm:grid-cols-[160px_1fr] sm:items-start sm:gap-5">
+            <div className="grid grid-cols-1 gap-2 pt-4 @lg:grid-cols-[160px_1fr] sm:items-start sm:gap-5">
               <div className="pt-2 text-[13.5px] font-medium text-[var(--ink-2)]">唯一用户名</div>
               <div className="flex flex-col gap-2">
                 <div className="flex items-start gap-2.5">
@@ -1360,7 +1360,7 @@ export default function ProfilePage() {
             <h2 className="mb-4 text-[17px] font-semibold tracking-[-0.01em] text-[var(--ink-1)]">
               三方账号绑定
             </h2>
-            <div className="grid grid-cols-1 gap-px overflow-hidden rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--border-hairline)] sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-px overflow-hidden rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--border-hairline)] @lg:grid-cols-2 @4xl:grid-cols-3">
               {visibleProviders.map((provider) => {
                 const link =
                   provider.key === 'wechat'

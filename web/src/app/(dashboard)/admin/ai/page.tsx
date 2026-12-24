@@ -388,7 +388,7 @@ export default function AdminAIPage() {
                   </div>
                   <div className="mt-1.5 text-[12px] text-[var(--ink-3)]">健康评分</div>
                 </div>
-                <div className="grid min-w-[260px] flex-1 grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+                <div className="grid min-w-[260px] flex-1 grid-cols-2 gap-4 @lg:grid-cols-3 @4xl:grid-cols-6">
                   {[
                     { label: '用户总数', value: report.stats.total_users },
                     { label: '锁定账号', value: report.stats.locked_users },

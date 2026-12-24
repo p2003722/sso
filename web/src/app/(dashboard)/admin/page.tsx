@@ -482,9 +482,9 @@ export default function AdminDashboardPage() {
       </PageHeadPortal>
 
       {/* 非对称 12 列态势栅格 */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2 @4xl:grid-cols-12">
         {/* 主指标：当前活动会话 */}
-        <Card className="sm:col-span-2 lg:col-span-6">
+        <Card className="@lg:col-span-2 @4xl:col-span-6">
           <div className="flex items-start justify-between gap-4">
             <div>
               <div className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--ink-3)]">
@@ -506,7 +506,7 @@ export default function AdminDashboardPage() {
         </Card>
 
         {/* 副指标：总用户数 */}
-        <Card className="lg:col-span-3">
+        <Card className="@4xl:col-span-3">
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="text-[13px] font-medium text-[var(--ink-3)]">总用户数</div>
@@ -527,7 +527,7 @@ export default function AdminDashboardPage() {
         </Card>
 
         {/* 副指标：接入应用数 */}
-        <Card className="lg:col-span-3">
+        <Card className="@4xl:col-span-3">
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="text-[13px] font-medium text-[var(--ink-3)]">接入应用数</div>
@@ -548,7 +548,7 @@ export default function AdminDashboardPage() {
         <div className="mb-3 text-[12px] font-medium tracking-[0.02em] text-[var(--ink-3)] uppercase">
           快捷指令台
         </div>
-        <div className="grid grid-cols-1 gap-px overflow-hidden rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--border-hairline)] sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-px overflow-hidden rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--border-hairline)] @lg:grid-cols-2 @4xl:grid-cols-4">
           {[
             { href: '/admin/apps', label: '注册新客户端', icon: 'lucide:plus-circle', desc: '添加 OAuth 应用' },
             { href: '/admin/users', label: '用户账号管理', icon: 'lucide:user-cog', desc: '查询与授权用户' },

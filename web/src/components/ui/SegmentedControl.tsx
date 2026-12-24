@@ -16,6 +16,7 @@ interface SegmentedControlProps<T extends string = string> {
   onChange: (value: T) => void;
   className?: string;
   size?: 'sm' | 'md' | 'lg';
+  wrap?: boolean;
   style?: CSSProperties;
 }
 
@@ -30,11 +31,13 @@ export default function SegmentedControl<T extends string = string>({
   onChange,
   className,
   size = 'md',
+  wrap = false,
   style,
 }: SegmentedControlProps<T>) {
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (wrap) return;
     const list = listRef.current;
     if (!list) return;
     const activeEl = list.querySelector<HTMLElement>('[data-state="active"]');
@@ -46,7 +49,7 @@ export default function SegmentedControl<T extends string = string>({
     } else if (right > list.scrollLeft + list.clientWidth) {
       list.scrollTo({ left: right - list.clientWidth + 8, behavior: 'smooth' });
     }
-  }, [value]);
+  }, [value, wrap]);
 
   const sizeClasses: Record<'sm' | 'md' | 'lg', string> = {
     sm: 'px-3 py-1 text-[12px]',
@@ -63,14 +66,20 @@ export default function SegmentedControl<T extends string = string>({
     >
       <TabsPrimitive.List
         ref={listRef}
-        className="no-scrollbar flex w-full items-center gap-0.5 overflow-x-auto overflow-y-hidden rounded-[var(--rad-pill)] bg-[var(--bg-sunken)] p-[3px]"
+        className={cn(
+          'flex w-full items-center gap-0.5 bg-[var(--bg-sunken)] p-[3px]',
+          wrap
+            ? 'flex-wrap rounded-[var(--rad-lg)]'
+            : 'no-scrollbar overflow-x-auto overflow-y-hidden rounded-[var(--rad-pill)]',
+        )}
       >
         {options.map((opt) => (
           <TabsPrimitive.Trigger
             key={opt.key}
             value={opt.key}
             className={cn(
-              'inline-flex flex-1 shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--rad-pill)] font-medium text-[var(--ink-2)] outline-none transition-[background-color,color,box-shadow] duration-150 ease-[var(--ease-out)] hover:text-[var(--ink-1)] focus-visible:outline-offset-[-2px] data-[state=active]:bg-[var(--bg-surface)] data-[state=active]:font-medium data-[state=active]:text-[var(--ink-1)] data-[state=active]:shadow-[var(--shadow-control)]',
+              'inline-flex shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--rad-pill)] font-medium text-[var(--ink-2)] outline-none transition-[background-color,color,box-shadow] duration-150 ease-[var(--ease-out)] hover:text-[var(--ink-1)] focus-visible:outline-offset-[-2px] data-[state=active]:bg-[var(--bg-surface)] data-[state=active]:font-medium data-[state=active]:text-[var(--ink-1)] data-[state=active]:shadow-[var(--shadow-control)]',
+              !wrap && 'flex-1',
               sizeClasses[size],
             )}
           >

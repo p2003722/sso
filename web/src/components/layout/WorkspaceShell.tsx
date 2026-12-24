@@ -382,10 +382,10 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
           </div>
         </header>
 
-        <main className="anim-page-in mx-auto w-full max-w-6xl min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8 2xl:has-[.modules-sticky:not(:empty)]:max-w-[1440px]">
+        <main className="anim-page-in mx-auto w-full max-w-6xl min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8 xl:has-[.modules-sticky:not(:empty)]:max-w-[1360px]">
           <HeadSlot />
-          <div className="grid grid-cols-1 gap-7 2xl:has-[.modules-sticky:not(:empty)]:grid-cols-[minmax(0,1fr)_280px]">
-            <div className="min-w-0">{children}</div>
+          <div className="grid grid-cols-1 gap-6 xl:has-[.modules-sticky:not(:empty)]:grid-cols-[minmax(0,1fr)_288px]">
+            <div className="@container min-w-0">{children}</div>
             <ModulesSlot />
           </div>
         </main>
