@@ -263,6 +263,69 @@ POST /api/oauth/token            grant_type=refresh_token（refresh_token 会轮
 
 ---
 
+## 🤖 设备授权 (RFC 8628) 与 Agent 委托授权
+
+> **重要提示**：SSO 门户公共导航**不放置** `/device` 与 `/agent-delegations` 的开放入口，这两个确认页面始终可用，请由你的应用/CLI 直接把接口返回的链接展示或打开给用户。
+
+### 1. 设备授权模式（RFC 8628 — CLI / 无屏设备 / Agent）
+
+1. **发起取码**（机密客户端须携带 `Authorization: Basic` 或 form 中的 `client_secret`）：
+   ```http
+   POST https://your-sso-domain.com/api/oauth/device_authorization
+   Content-Type: application/x-www-form-urlencoded
+
+   client_id=YOUR_CLIENT_ID&scope=openid+profile
+   ```
+   响应包含 `device_code`、`user_code`、`verification_uri`（`{BASE_URL}/device`）及 `verification_uri_complete`（`{BASE_URL}/device?user_code=XXXX-XXXX`）。
+2. **引导用户确认**：应用在终端/界面打印或生成二维码，让用户打开 `verification_uri_complete` 登录 SSO 后确认。
+3. **轮询换令牌**：按 `interval` 秒（默认 5s）调用：
+   ```http
+   POST https://your-sso-domain.com/api/oauth/token
+   Content-Type: application/x-www-form-urlencoded
+
+   grant_type=urn:ietf:params:oauth:grant-type:device_code&device_code=DEVICE_CODE&client_id=YOUR_CLIENT_ID
+   ```
+   未确认前返回 `authorization_pending`，过快返回 `slow_down`（间隔 +5s），拒绝返回 `access_denied`，过期返回 `expired_token`。
+
+### 2. Agent 委托授权（人机协同实时确认）
+
+当 AI Agent 需要**代表用户执行敏感操作**时使用本流程。返回的 JWT 含 `sub`（用户）与 `act.sub`（Agent client_id）。
+
+1. **发起委托请求**（请求体为 JSON，**客户端凭证必须通过 HTTP Basic Auth 或 URL 参数传递**，不能放 JSON body 中）：
+   ```http
+   POST https://your-sso-domain.com/api/agent-auth/request
+   Authorization: Basic <base64(client_id:client_secret)>
+   Content-Type: application/json
+
+   {
+     "target_email": "user@example.com",
+     "action": "代表用户提交订单 #12345",
+     "scopes": "payment.execute"
+   }
+   ```
+   系统向用户下发 6 位确认码（短信优先、回落邮件），响应返回 `delegation_id`、`verification_uri`（`{BASE_URL}/agent-delegations`）、`expires_in`、`interval`。
+2. **引导用户批准**：让用户打开响应中的 `verification_uri`，输入 6 位确认码点击批准（连续错 5 次锁定）。
+3. **轮询领取令牌**（同样须携带 `Authorization: Basic`）：
+   ```http
+   POST https://your-sso-domain.com/api/agent-auth/poll
+   Authorization: Basic <base64(client_id:client_secret)>
+   Content-Type: application/json
+
+   { "delegation_id": "..." }
+   ```
+   批准后原子性一次性返回有效期 10 分钟的窄范围委托令牌。
+
+---
+
+## 💳 支付订单聚合（PayGate 联动）
+
+若系统已联调 PayGate 统一支付网关：
+1. PayGate 控制台「系统设置 → SSO 订单查询」开启开关并生成共享签名密钥（≥32 字符）；
+2. SSO 管理后台「系统设置 → 支付网关 (PayGate)」开启开关、填写 PayGate 根地址与同一把密钥；
+3. 下游应用创建支付订单时传入 `"buyer_sub": user.sub`（OIDC `sub` UUID），用户即可在 SSO「付款与订单」（`/orders`）汇总查看本人订单与退款进度。
+
+---
+
 ## ⚠️ 常见故障排查 (Troubleshooting)
 
 * **`invalid redirect_uri`**：

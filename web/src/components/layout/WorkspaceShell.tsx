@@ -30,8 +30,8 @@ const SECTIONS: Section[] = [
     title: '个人控制台',
     items: [
       { href: '/profile', label: '个人信息', icon: 'lucide:user' },
+      { href: '/orders', label: '付款与订单', icon: 'lucide:receipt-text' },
       { href: '/authorized-apps', label: '应用授权', icon: 'lucide:link' },
-      { href: '/agent-delegations', label: 'Agent 授权', icon: 'lucide:bot' },
       { href: '/sessions', label: '会话管理', icon: 'lucide:monitor', meta: 'sessions' },
       { href: '/logs', label: '安全日志', icon: 'lucide:file-text' },
     ],
@@ -187,7 +187,7 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
                     className={cn(
                       'flex w-full items-center gap-2.5 whitespace-nowrap rounded-full px-3 py-2 text-[13px] transition-colors',
                       isActive
-                        ? 'bg-[var(--bg-active)] font-medium text-[var(--ink-1)]'
+                        ? 'bg-[var(--bg-active)] font-medium text-[var(--nav-active-ink)]'
                         : 'font-normal text-[var(--ink-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]',
                     )}
                   >
@@ -196,7 +196,7 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
                       width={17}
                       height={17}
                       className={
-                        isActive ? 'shrink-0 text-[var(--ink-1)]' : 'shrink-0 text-[var(--ink-2)]'
+                        isActive ? 'shrink-0 text-[var(--nav-active-ink)]' : 'shrink-0 text-[var(--ink-2)]'
                       }
                     />
                     <span className="min-w-0 flex-1 truncate">{item.label}</span>
@@ -220,17 +220,9 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
         ))}
       </div>
 
-      {/* 底部快捷入口与用户信息卡 */}
+      {/* 底部快捷入口与用户信息卡（已移除 /device 开放入口） */}
       <div className="space-y-2 border-t border-[var(--border-hairline)] px-3 py-3">
         <div className="space-y-0.5">
-          <Link
-            href="/device"
-            onClick={() => inDrawer && setMobileOpen(false)}
-            className="flex w-full items-center gap-2.5 rounded-full px-3 py-1.5 text-[12.5px] text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
-          >
-            <Icon icon="lucide:terminal" width={15} height={15} className="shrink-0" />
-            <span>设备码授权</span>
-          </Link>
           <Link
             href="/"
             onClick={() => inDrawer && setMobileOpen(false)}
@@ -363,7 +355,7 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
             >
               <span className="flex min-w-0 items-center gap-2">
                 <Icon icon="lucide:search" width={15} height={15} className="shrink-0" />
-                <span className="truncate">搜索设置与功能，如：密码、设备、通行密钥…</span>
+                <span className="truncate">搜索设置与功能，如：订单、密码、通行密钥…</span>
               </span>
               <kbd className="shrink-0 rounded-[var(--rad-xs)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono-cn text-[11px] font-medium text-[var(--ink-3)]">
                 ⌘K

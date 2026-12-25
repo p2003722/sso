@@ -1,0 +1,738 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { Icon } from '@iconify/react';
+import { useAuth } from '@/hooks/useAuth';
+import Badge, { type BadgeVariant } from '@/components/ui/Badge';
+import Button from '@/components/ui/Button';
+import Card from '@/components/ui/Card';
+import EmptyState from '@/components/ui/EmptyState';
+import Modal from '@/components/ui/Modal';
+import Pagination from '@/components/ui/Pagination';
+import SegmentedControl from '@/components/ui/SegmentedControl';
+import Spinner from '@/components/ui/Spinner';
+import Toast from '@/components/ui/Toast';
+import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
+import { InfoModule, LinksModule } from '@/components/layout/modules';
+
+type OrderStatusFilter = '' | 'pending' | 'paid' | 'partially_refunded' | 'refunded' | 'closed';
+
+interface OrderStatusResp {
+  enabled: boolean;
+  configured: boolean;
+}
+
+interface UserOrder {
+  order_no: string;
+  merchant_order_no: string;
+  app_id: string;
+  app_name: string;
+  app_logo_url?: string;
+  subject: string;
+  description?: string;
+  amount: number;
+  currency: string;
+  status: string;
+  channel?: string | null;
+  scene: string;
+  transaction_id?: string;
+  refunded_amount: number;
+  expire_at: string;
+  paid_at?: string | null;
+  closed_at?: string | null;
+  created_at: string;
+  can_continue_pay: boolean;
+  cashier_url?: string;
+  merchant_order_url?: string;
+}
+
+interface UserRefund {
+  refund_no: string;
+  amount: number;
+  reason: string;
+  status: string;
+  source: string;
+  created_at: string;
+  succeeded_at?: string | null;
+}
+
+interface UserOrderListResp {
+  items: UserOrder[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+interface UserOrderDetailResp {
+  order: UserOrder;
+  refunds: UserRefund[];
+}
+
+const STATUS_META: Record<string, { label: string; variant: BadgeVariant }> = {
+  pending: { label: '待支付', variant: 'warning' },
+  paid: { label: '已支付', variant: 'success' },
+  partially_refunded: { label: '部分退款', variant: 'primary' },
+  refunded: { label: '已退款', variant: 'default' },
+  closed: { label: '已关闭', variant: 'default' },
+};
+
+const REFUND_STATUS_META: Record<string, { label: string; variant: BadgeVariant }> = {
+  processing: { label: '处理中', variant: 'warning' },
+  success: { label: '已退款', variant: 'success' },
+  closed: { label: '已关闭', variant: 'default' },
+  abnormal: { label: '退款异常', variant: 'error' },
+};
+
+const SCENE_LABELS: Record<string, string> = {
+  web: '网页扫码',
+  mp: '微信小程序',
+  h5: '手机网页 H5',
+  app: 'App 拉起小程序',
+};
+
+const CHANNEL_LABELS: Record<string, string> = {
+  wxpay_native: '微信 Native 扫码',
+  wxpay_jsapi: '微信 JSAPI 支付',
+  wechat: '微信支付',
+  mock: '本地模拟支付',
+};
+
+function formatFen(amountFen: number, currency = 'CNY'): string {
+  const value = (amountFen || 0) / 100;
+  const symbol = currency === 'CNY' ? '¥' : `${currency} `;
+  return `${symbol}${value.toFixed(2)}`;
+}
+
+function formatTime(iso?: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('zh-CN', { hour12: false });
+}
+
+function isSafeHttpUrl(raw?: string): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export default function OrdersPage() {
+  const router = useRouter();
+  const { isAdmin } = useAuth();
+
+  const [statusInfo, setStatusInfo] = useState<OrderStatusResp | null>(null);
+  const [statusLoading, setStatusLoading] = useState(true);
+
+  const [filter, setFilter] = useState<OrderStatusFilter>('');
+  const [page, setPage] = useState(1);
+  const pageSize = 10;
+
+  const [listResp, setListResp] = useState<UserOrderListResp>({
+    items: [],
+    total: 0,
+    page: 1,
+    page_size: pageSize,
+  });
+  const [loadingList, setLoadingList] = useState(false);
+  const [listError, setListError] = useState('');
+
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailData, setDetailData] = useState<UserOrderDetailResp | null>(null);
+
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+
+  const fetchOrders = useCallback(
+    async (targetPage: number, targetStatus: OrderStatusFilter) => {
+      setLoadingList(true);
+      setListError('');
+      try {
+        const qp = new URLSearchParams({
+          page: String(targetPage),
+          page_size: String(pageSize),
+        });
+        if (targetStatus) {
+          qp.set('status', targetStatus);
+        }
+        const res = await fetch(`/api/user/orders?${qp.toString()}`, {
+          credentials: 'include',
+        });
+        if (res.status === 401) {
+          router.replace('/login?redirect=%2Forders');
+          return;
+        }
+        const data = await res.json();
+        if (!res.ok) {
+          setListError(data.error || '查询支付订单失败，请稍后重试');
+          return;
+        }
+        setListResp({
+          items: Array.isArray(data.items) ? data.items : [],
+          total: typeof data.total === 'number' ? data.total : 0,
+          page: typeof data.page === 'number' ? data.page : targetPage,
+          page_size: typeof data.page_size === 'number' ? data.page_size : pageSize,
+        });
+      } catch {
+        setListError('网络异常，无法读取订单列表');
+      } finally {
+        setLoadingList(false);
+      }
+    },
+    [router],
+  );
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/user/orders/status', { credentials: 'include' })
+      .then(async (res) => {
+        if (!active) return;
+        if (res.status === 401) {
+          router.replace('/login?redirect=%2Forders');
+          return;
+        }
+        if (!res.ok) {
+          setStatusInfo({ enabled: false, configured: false });
+          return;
+        }
+        const data = (await res.json()) as OrderStatusResp;
+        setStatusInfo(data);
+        if (data.enabled && data.configured) {
+          void fetchOrders(1, '');
+        }
+      })
+      .catch(() => {
+        if (active) setStatusInfo({ enabled: false, configured: false });
+      })
+      .finally(() => {
+        if (active) setStatusLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [router, fetchOrders]);
+
+  const handleFilterChange = (next: OrderStatusFilter) => {
+    setFilter(next);
+    setPage(1);
+    void fetchOrders(1, next);
+  };
+
+  const handlePageChange = (nextPage: number) => {
+    setPage(nextPage);
+    void fetchOrders(nextPage, filter);
+  };
+
+  const openOrderDetail = async (orderNo: string) => {
+    setDetailOpen(true);
+    setDetailLoading(true);
+    setDetailData(null);
+    try {
+      const res = await fetch(`/api/user/orders/${encodeURIComponent(orderNo)}`, {
+        credentials: 'include',
+      });
+      if (res.status === 401) {
+        router.replace('/login?redirect=%2Forders');
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) {
+        setToast({ message: data.error || '加载订单详情失败', type: 'error' });
+        setDetailOpen(false);
+        return;
+      }
+      setDetailData(data as UserOrderDetailResp);
+    } catch {
+      setToast({ message: '网络异常，无法加载订单详情', type: 'error' });
+      setDetailOpen(false);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const handleCopy = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setToast({ message: `已复制${label}`, type: 'success' });
+    } catch {
+      setToast({ message: '当前环境不支持自动复制，请手动选择内容', type: 'error' });
+    }
+  };
+
+  const ready = Boolean(statusInfo?.enabled && statusInfo?.configured);
+
+  return (
+    <div className="anim-page-in flex flex-col gap-5">
+      {toast && (
+        <Toast
+          message={toast.message}
+          type={toast.type}
+          onClose={() => setToast(null)}
+        />
+      )}
+
+      <PageHeadPortal>
+        <div className="border-b border-[var(--border-hairline)] pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="text-[clamp(22px,2.4vw,28px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
+                付款与订单
+              </h1>
+              <p className="mt-1 text-[14px] text-[var(--ink-2)]">
+                统一查看你在各接入应用下发起的支付订单、交易单号与退款进度
+              </p>
+            </div>
+            {ready && (
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={loadingList}
+                icon={<Icon icon="lucide:refresh-cw" width={14} height={14} />}
+                onClick={() => void fetchOrders(page, filter)}
+              >
+                刷新
+              </Button>
+            )}
+          </div>
+        </div>
+      </PageHeadPortal>
+
+      <ModulesPortal>
+        <InfoModule
+          title="账单安全说明"
+          items={[
+            {
+              icon: 'lucide:shield-check',
+              hue: 'accent',
+              text: <span>仅展示归属当前账号 <strong>OIDC sub</strong> 的订单</span>,
+            },
+            {
+              icon: 'lucide:eye-off',
+              hue: 'accent',
+              text: <span>已自动脱敏付款人 OpenID、IP 与回调地址</span>,
+            },
+            {
+              icon: 'lucide:clock',
+              hue: 'warn',
+              text: <span>临近过期不足 1 分钟的待支付单不提供继续支付</span>,
+            },
+          ]}
+        />
+        <LinksModule
+          title="快捷入口"
+          links={[
+            { href: '/profile', icon: 'lucide:user-round', hue: 'accent', label: <span>返回<strong>个人信息</strong></span> },
+            { href: '/authorized-apps', icon: 'lucide:blocks', hue: 'accent', label: <span>管理<strong>应用授权</strong></span> },
+            ...(isAdmin
+              ? [{ href: '/admin/settings', icon: 'lucide:wallet', hue: 'accent' as const, label: <span>配置<strong>支付网关</strong></span> }]
+              : []),
+          ]}
+        />
+      </ModulesPortal>
+
+      {statusLoading ? (
+        <Card padding="lg" className="flex flex-col items-center justify-center py-14">
+          <Spinner size="md" />
+          <p className="mt-3 text-[13.5px] text-[var(--ink-3)]">正在检查支付网关状态…</p>
+        </Card>
+      ) : !ready ? (
+        <Card padding="lg">
+          <EmptyState
+            size="lg"
+            title="付款与订单中心暂未启用"
+            description={
+              isAdmin
+                ? '请在「系统设置 → 支付网关 (PayGate)」中开启开关、填写网关地址与共享签名密钥，并确认 PayGate 端已开启 SSO 订单查询。'
+                : '管理员尚未配置或开启统一支付网关订单查询服务，如需查询历史账单请联系对应应用。'
+            }
+            action={
+              isAdmin ? (
+                <Link href="/admin/settings">
+                  <Button
+                    variant="primary"
+                    icon={<Icon icon="lucide:wallet" width={15} height={15} />}
+                  >
+                    前往配置支付网关
+                  </Button>
+                </Link>
+              ) : undefined
+            }
+          />
+        </Card>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="max-w-full overflow-x-auto sm:w-fit">
+              <SegmentedControl<OrderStatusFilter>
+                wrap={false}
+                size="sm"
+                options={[
+                  { key: '', label: '全部' },
+                  { key: 'pending', label: '待支付' },
+                  { key: 'paid', label: '已支付' },
+                  { key: 'partially_refunded', label: '部分退款' },
+                  { key: 'refunded', label: '已退款' },
+                  { key: 'closed', label: '已关闭' },
+                ]}
+                value={filter}
+                onChange={handleFilterChange}
+              />
+            </div>
+          </div>
+
+          {listError && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-4 py-3 text-[13px] text-[var(--err)]"
+            >
+              <Icon icon="lucide:alert-circle" width={16} height={16} className="shrink-0" />
+              <span>{listError}</span>
+            </div>
+          )}
+
+          {loadingList && listResp.items.length === 0 ? (
+            <Card padding="lg" className="flex flex-col items-center justify-center py-14">
+              <Spinner size="md" />
+              <p className="mt-3 text-[13.5px] text-[var(--ink-3)]">正在加载订单记录…</p>
+            </Card>
+          ) : listResp.items.length === 0 ? (
+            <Card padding="lg">
+              <EmptyState
+                size="md"
+                title="暂无符合条件的订单"
+                description="当你在接入 PayGate 且传递 buyer_sub 的应用中下单后，订单会自动汇总到此处。"
+              />
+            </Card>
+          ) : (
+            <Card padding="none" className="overflow-hidden">
+              {/* 桌面端表格视图 */}
+              <div className="hidden overflow-x-auto @2xl:block">
+                <table className="w-full min-w-[640px] border-collapse text-left text-[13px]">
+                  <thead>
+                    <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-rail)]/65 text-[12px] font-medium text-[var(--ink-3)]">
+                      <th className="px-5 py-3">商品 / 应用</th>
+                      <th className="px-4 py-3">金额</th>
+                      <th className="px-4 py-3">状态</th>
+                      <th className="px-4 py-3">创建时间</th>
+                      <th className="px-5 py-3 text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-hairline)]">
+                    {listResp.items.map((item) => {
+                      const st = STATUS_META[item.status] || { label: item.status, variant: 'default' as BadgeVariant };
+                      return (
+                        <tr
+                          key={item.order_no}
+                          className="transition-colors hover:bg-[var(--bg-hover)]/50"
+                        >
+                          <td className="px-5 py-3.5">
+                            <div className="font-medium text-[var(--ink-1)]">{item.subject}</div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-[var(--ink-3)]">
+                              <span>{item.app_name || item.app_id}</span>
+                              <span>·</span>
+                              <span>{SCENE_LABELS[item.scene] || item.scene}</span>
+                            </div>
+                          </td>
+                          <td className="tnum px-4 py-3.5 font-medium text-[var(--ink-1)]">
+                            <div>{formatFen(item.amount, item.currency)}</div>
+                            {item.refunded_amount > 0 && (
+                              <div className="text-[11.5px] font-normal text-[var(--accent)]">
+                                已退 {formatFen(item.refunded_amount, item.currency)}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <Badge variant={st.variant}>{st.label}</Badge>
+                          </td>
+                          <td className="tnum whitespace-nowrap px-4 py-3.5 text-[12.5px] text-[var(--ink-3)]">
+                            {formatTime(item.created_at)}
+                          </td>
+                          <td className="px-5 py-3.5 text-right">
+                            <div className="inline-flex items-center gap-2">
+                              {item.can_continue_pay && isSafeHttpUrl(item.cashier_url) && (
+                                <a
+                                  href={item.cashier_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--ink-btn)] px-3 text-[12px] font-medium text-[var(--on-ink-btn)] transition hover:bg-[var(--accent-hover)]"
+                                >
+                                  继续支付
+                                </a>
+                              )}
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => void openOrderDetail(item.order_no)}
+                              >
+                                详情
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* 移动端与窄容器卡片列表视图 */}
+              <div className="divide-y divide-[var(--border-hairline)] @2xl:hidden">
+                {listResp.items.map((item) => {
+                  const st = STATUS_META[item.status] || { label: item.status, variant: 'default' as BadgeVariant };
+                  return (
+                    <div key={item.order_no} className="space-y-2.5 p-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="truncate text-[14.5px] font-medium text-[var(--ink-1)]">
+                            {item.subject}
+                          </div>
+                          <div className="mt-0.5 text-[12px] text-[var(--ink-3)]">
+                            {item.app_name || item.app_id} · {SCENE_LABELS[item.scene] || item.scene}
+                          </div>
+                        </div>
+                        <Badge variant={st.variant}>{st.label}</Badge>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="tnum text-[15px] font-medium text-[var(--ink-1)]">
+                          {formatFen(item.amount, item.currency)}
+                          {item.refunded_amount > 0 && (
+                            <span className="ml-2 text-[12px] font-normal text-[var(--accent)]">
+                              已退 {formatFen(item.refunded_amount, item.currency)}
+                            </span>
+                          )}
+                        </div>
+                        <span className="tnum text-[12px] text-[var(--ink-3)]">
+                          {formatTime(item.created_at)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        {item.can_continue_pay && isSafeHttpUrl(item.cashier_url) && (
+                          <a
+                            href={item.cashier_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--ink-btn)] px-3.5 text-[12px] font-medium text-[var(--on-ink-btn)] transition hover:bg-[var(--accent-hover)]"
+                          >
+                            继续支付
+                          </a>
+                        )}
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => void openOrderDetail(item.order_no)}
+                        >
+                          查看详情
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </Card>
+          )}
+
+          {listResp.total > 0 && (
+            <Pagination
+              page={page}
+              total={listResp.total}
+              pageSize={pageSize}
+              loading={loadingList}
+              unitLabel="笔订单"
+              onPageChange={handlePageChange}
+            />
+          )}
+        </>
+      )}
+
+      {/* 订单详情弹窗 */}
+      <Modal
+        open={detailOpen}
+        onClose={() => setDetailOpen(false)}
+        title="订单详情"
+        size="md"
+      >
+        {detailLoading || !detailData ? (
+          <div className="flex flex-col items-center justify-center py-10">
+            <Spinner size="md" />
+            <p className="mt-3 text-[13px] text-[var(--ink-3)]">正在加载详情与退款记录…</p>
+          </div>
+        ) : (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-3 rounded-[var(--rad-md)] border border-[var(--border-hairline)] bg-[var(--bg-rail)] p-4">
+              <div className="min-w-0">
+                <div className="text-[15.5px] font-medium text-[var(--ink-1)]">
+                  {detailData.order.subject}
+                </div>
+                <div className="mt-1 text-[12.5px] text-[var(--ink-3)]">
+                  {detailData.order.app_name || detailData.order.app_id}
+                  {detailData.order.description ? ` · ${detailData.order.description}` : ''}
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="tnum text-[22px] font-medium leading-tight text-[var(--ink-1)]">
+                  {formatFen(detailData.order.amount, detailData.order.currency)}
+                </div>
+                <div className="mt-1.5">
+                  <Badge
+                    variant={
+                      (STATUS_META[detailData.order.status] || { variant: 'default' as BadgeVariant }).variant
+                    }
+                  >
+                    {(STATUS_META[detailData.order.status] || { label: detailData.order.status }).label}
+                  </Badge>
+                </div>
+              </div>
+            </div>
+
+            <dl className="divide-y divide-[var(--border-hairline)] text-[13px]">
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <dt className="shrink-0 text-[var(--ink-3)]">网关订单号</dt>
+                <dd className="flex min-w-0 items-center gap-1.5">
+                  <span className="tnum truncate font-mono text-[12px] text-[var(--ink-1)]">
+                    {detailData.order.order_no}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="复制网关订单号"
+                    onClick={() => void handleCopy(detailData.order.order_no, '网关订单号')}
+                    className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-3)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
+                  >
+                    <Icon icon="lucide:copy" width={13} height={13} />
+                  </button>
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <dt className="shrink-0 text-[var(--ink-3)]">商户订单号</dt>
+                <dd className="tnum min-w-0 truncate font-mono text-[12px] text-[var(--ink-1)]">
+                  {detailData.order.merchant_order_no}
+                </dd>
+              </div>
+              {detailData.order.transaction_id && (
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <dt className="shrink-0 text-[var(--ink-3)]">渠道交易单号</dt>
+                  <dd className="tnum min-w-0 truncate font-mono text-[12px] text-[var(--ink-1)]">
+                    {detailData.order.transaction_id}
+                  </dd>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <dt className="shrink-0 text-[var(--ink-3)]">支付方式 / 场景</dt>
+                <dd className="text-[var(--ink-1)]">
+                  {(detailData.order.channel && CHANNEL_LABELS[detailData.order.channel]) || '待选择'} ·{' '}
+                  {SCENE_LABELS[detailData.order.scene] || detailData.order.scene}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <dt className="shrink-0 text-[var(--ink-3)]">创建时间</dt>
+                <dd className="tnum text-[var(--ink-1)]">{formatTime(detailData.order.created_at)}</dd>
+              </div>
+              {detailData.order.paid_at && (
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <dt className="shrink-0 text-[var(--ink-3)]">支付时间</dt>
+                  <dd className="tnum text-[var(--ink-1)]">{formatTime(detailData.order.paid_at)}</dd>
+                </div>
+              )}
+              {detailData.order.closed_at && (
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <dt className="shrink-0 text-[var(--ink-3)]">关闭时间</dt>
+                  <dd className="tnum text-[var(--ink-1)]">{formatTime(detailData.order.closed_at)}</dd>
+                </div>
+              )}
+              {detailData.order.status === 'pending' && (
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <dt className="shrink-0 text-[var(--ink-3)]">过期时间</dt>
+                  <dd className="tnum text-[var(--ink-1)]">{formatTime(detailData.order.expire_at)}</dd>
+                </div>
+              )}
+              {detailData.order.refunded_amount > 0 && (
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <dt className="shrink-0 text-[var(--ink-3)]">累计已退款</dt>
+                  <dd className="tnum font-medium text-[var(--accent)]">
+                    {formatFen(detailData.order.refunded_amount, detailData.order.currency)}
+                  </dd>
+                </div>
+              )}
+            </dl>
+
+            {/* 退款记录 */}
+            <div>
+              <h3 className="mb-2 text-[13.5px] font-medium text-[var(--ink-1)]">退款记录</h3>
+              {detailData.refunds.length === 0 ? (
+                <p className="rounded-[var(--rad-sm)] bg-[var(--bg-rail)] px-3.5 py-3 text-[12.5px] text-[var(--ink-3)]">
+                  该订单暂无退款记录
+                </p>
+              ) : (
+                <div className="divide-y divide-[var(--border-hairline)] rounded-[var(--rad-sm)] border border-[var(--border-hairline)]">
+                  {detailData.refunds.map((ref) => {
+                    const rst = REFUND_STATUS_META[ref.status] || {
+                      label: ref.status,
+                      variant: 'default' as BadgeVariant,
+                    };
+                    return (
+                      <div key={ref.refund_no} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-[12.5px]">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="tnum font-mono text-[12px] text-[var(--ink-1)]">
+                              {ref.refund_no}
+                            </span>
+                            <Badge variant={rst.variant}>{rst.label}</Badge>
+                          </div>
+                          {ref.reason && (
+                            <div className="mt-1 text-[var(--ink-3)]">原因：{ref.reason}</div>
+                          )}
+                        </div>
+                        <div className="text-right">
+                          <div className="tnum font-medium text-[var(--ink-1)]">
+                            {formatFen(ref.amount, detailData.order.currency)}
+                          </div>
+                          <div className="tnum text-[11.5px] text-[var(--ink-3)]">
+                            {formatTime(ref.succeeded_at || ref.created_at)}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[var(--border-hairline)] pt-4">
+              {isSafeHttpUrl(detailData.order.merchant_order_url) && (
+                <a
+                  href={detailData.order.merchant_order_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--border-default)] px-4 text-[13px] font-medium text-[var(--ink-1)] transition hover:bg-[var(--bg-hover)]"
+                >
+                  <span>返回商户订单</span>
+                  <Icon icon="lucide:external-link" width={13} height={13} />
+                </a>
+              )}
+              {detailData.order.can_continue_pay && isSafeHttpUrl(detailData.order.cashier_url) && (
+                <a
+                  href={detailData.order.cashier_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--ink-btn)] px-4 text-[13px] font-medium text-[var(--on-ink-btn)] transition hover:bg-[var(--accent-hover)]"
+                >
+                  <span>继续支付</span>
+                  <Icon icon="lucide:arrow-right" width={14} height={14} />
+                </a>
+              )}
+              <Button variant="secondary" size="sm" onClick={() => setDetailOpen(false)}>
+                关闭
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}

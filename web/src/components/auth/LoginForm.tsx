@@ -410,19 +410,23 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
           )}
 
           {embedded ? (
-            <h2 className="text-[22px] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
-              欢迎回来
-            </h2>
+            <div className="mb-1">
+              <h2 className="text-[19px] font-medium leading-[1.3] text-[var(--ink-1)]">
+                选择验证方式
+              </h2>
+            </div>
           ) : (
-            <h1 className="text-[28px] font-semibold leading-[1.22] tracking-[-0.01em] text-[var(--ink-1)]">
-              欢迎回来
-            </h1>
+            <>
+              <h1 className="text-[28px] font-normal leading-[1.25] text-[var(--ink-1)]">
+                登录
+              </h1>
+              <p className="mt-1.5 text-[14.5px] text-[var(--ink-2)]">
+                使用你的统一账号以继续访问服务
+              </p>
+            </>
           )}
-          <p className="mt-1.5 text-[14.5px] text-[var(--ink-2)]">
-            登录您的账号以继续使用服务
-          </p>
 
-          <div className="mt-6 mb-5 min-w-0">
+          <div className={embedded ? 'mt-3 mb-5 min-w-0' : 'mt-6 mb-5 min-w-0'}>
             <SegmentedControl<LoginTab>
               size={embedded ? 'sm' : 'md'}
               className={

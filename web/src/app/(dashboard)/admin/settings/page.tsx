@@ -309,7 +309,7 @@ const getHelpContent = (provider: string) => {
   }
 };
 
-type SettingTab = 'oauth' | 'ip2region' | 'security' | 'smtp' | 'sms' | 'miniapp' | 'verifications';
+type SettingTab = 'oauth' | 'ip2region' | 'security' | 'smtp' | 'sms' | 'miniapp' | 'paygate' | 'verifications';
 
 export default function AdminSettingsPage() {
   const router = useRouter();
@@ -546,6 +546,8 @@ export default function AdminSettingsPage() {
   // 全局小程序 AppSecret 的输入框内容：后端只回传掩码，因此输入值必须由前端独立持有，
   // 提交时留空即表示「不修改」，避免把掩码写回数据库。
   const [miniappSecretInput, setMiniappSecretInput] = useState('');
+  // PayGate 查询签名密钥的输入框内容：后端只回传掩码，独立持有避免掩码覆盖真实密钥。
+  const [paygateSecretInput, setPaygateSecretInput] = useState('');
   const [loadingSettings, setLoadingSettings] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [customExpiry, setCustomExpiry] = useState('');
@@ -591,9 +593,12 @@ export default function AdminSettingsPage() {
         body: JSON.stringify({
           ...systemSettings,
           session_expiry: expiry,
-          // 掩码值不回传：只有用户实际输入了内容才提交 AppSecret
+          // 掩码值不回传：只有用户实际输入了内容才提交密钥
           ...(activeTab === 'miniapp'
             ? { wechat_miniapp_app_secret: miniappSecretInput.trim() }
+            : {}),
+          ...(activeTab === 'paygate'
+            ? { paygate_query_secret: paygateSecretInput.trim() }
             : {}),
         }),
         credentials: 'include',
@@ -605,10 +610,12 @@ export default function AdminSettingsPage() {
         else if (activeTab === 'smtp') msg = '邮件服务设置保存成功';
         else if (activeTab === 'sms') msg = '短信服务设置保存成功';
         else if (activeTab === 'miniapp') msg = '微信小程序设置保存成功';
+        else if (activeTab === 'paygate') msg = '支付网关 (PayGate) 设置保存成功';
         showToast(msg);
         const data = await res.json();
         setSystemSettings(data);
-        setMiniappSecretInput('');
+        if (activeTab === 'miniapp') setMiniappSecretInput('');
+        if (activeTab === 'paygate') setPaygateSecretInput('');
       } else {
         const data = await res.json();
         showToast(data.error || '保存系统设置失败', 'error');
@@ -882,6 +889,11 @@ export default function AdminSettingsPage() {
               icon: <Icon icon="simple-icons:wechat" width={14} height={14} />,
             },
             {
+              key: 'paygate',
+              label: '支付网关 (PayGate)',
+              icon: <Icon icon="lucide:wallet" width={14} height={14} />,
+            },
+            {
               key: 'verifications',
               label: '域名与 App 核验',
               icon: <Icon icon="lucide:globe" width={14} height={14} />,
@@ -895,7 +907,7 @@ export default function AdminSettingsPage() {
           value={activeTab}
           onChange={(newTab) => {
             setActiveTab(newTab);
-            if (newTab === 'security' || newTab === 'smtp' || newTab === 'sms' || newTab === 'miniapp') {
+            if (newTab === 'security' || newTab === 'smtp' || newTab === 'sms' || newTab === 'miniapp' || newTab === 'paygate') {
               fetchSystemSettings();
             } else if (newTab === 'verifications') {
               fetchVerifications();
@@ -1926,6 +1938,77 @@ export default function AdminSettingsPage() {
               <div className="flex justify-end">
                 <Button variant="primary" type="submit" loading={savingSettings}>
                   保存微信小程序设置
+                </Button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'paygate' && (
+        <div>
+          {loadingSettings ? (
+            <Card>
+              <div className="flex items-center justify-center py-10">
+                <Spinner size="md" />
+              </div>
+            </Card>
+          ) : (
+            <form onSubmit={handleSaveSystemSettings} className="flex flex-col gap-5">
+              <Card>
+                <h3 className="mb-1.5 text-[16px] font-semibold text-[var(--ink-1)]">
+                  统一支付网关 (PayGate) 订单聚合
+                </h3>
+                <p className="mb-5 text-[12.5px] leading-relaxed text-[var(--ink-3)]">
+                  配置后，用户可在个人中心「付款与订单」页面统一查看自己在各接入应用下的支付订单与退款进度。
+                  SSO 后端强制使用当前会话的 <code className="font-mono">user.ID</code>（即 OIDC <code className="font-mono">sub</code>）
+                  发起 HMAC-SHA256 签名请求，查询密钥以 AES-256-GCM 加密存储并支持热更新。
+                </p>
+
+                <div className="mb-5 flex items-center justify-between gap-4 rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)]/55 px-4 py-3.5">
+                  <div>
+                    <div className="text-[13.5px] font-medium text-[var(--ink-1)]">启用付款与订单中心</div>
+                    <div className="mt-0.5 text-[12px] text-[var(--ink-3)]">
+                      需先在 PayGate 控制台「系统设置 → SSO 订单查询」中开启开关并生成共享签名密钥
+                    </div>
+                  </div>
+                  <Switch
+                    checked={systemSettings.paygate_enabled === 'true' || systemSettings.paygate_enabled === '1'}
+                    onChange={(checked) =>
+                      setSystemSettings((prev) => ({ ...prev, paygate_enabled: checked ? 'true' : 'false' }))
+                    }
+                    ariaLabel="启用付款与订单中心"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
+                  <Input
+                    label="PayGate 网关地址 (paygate_base_url)"
+                    placeholder="例如 http://127.0.0.1:8090 或 https://pay.example.com"
+                    value={systemSettings.paygate_base_url || ''}
+                    onChange={(e) => setSystemSettings((prev) => ({ ...prev, paygate_base_url: e.target.value }))}
+                    autoComplete="off"
+                    hint="SSO 后端直连 PayGate 的内网或公网根地址，不含尾部斜杠"
+                  />
+                  <Input
+                    label="SSO 共享签名密钥 (paygate_query_secret)"
+                    type="password"
+                    placeholder={systemSettings.paygate_query_secret ? '留空表示不修改；输入 clear 表示清除' : '粘贴 PayGate 生成的 64 位密钥'}
+                    value={paygateSecretInput}
+                    onChange={(e) => setPaygateSecretInput(e.target.value)}
+                    autoComplete="new-password"
+                    hint="至少 32 个字符，须与 PayGate 端「SSO 订单查询」密钥一致"
+                  />
+                </div>
+
+                <p className="mt-3 text-[12px] text-[var(--ink-3)]">
+                  当前已保存密钥：<span className="font-mono text-[var(--ink-2)]">{systemSettings.paygate_query_secret || '（未配置）'}</span>
+                </p>
+              </Card>
+
+              <div className="flex justify-end">
+                <Button variant="primary" type="submit" loading={savingSettings}>
+                  保存支付网关设置
                 </Button>
               </div>
             </form>

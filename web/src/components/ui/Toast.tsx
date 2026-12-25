@@ -69,7 +69,7 @@ export default function Toast({
         role={type === 'error' ? 'alert' : 'status'}
         aria-live={type === 'error' ? 'assertive' : 'polite'}
         className={cn(
-          'anim-modal pointer-events-auto flex items-center gap-2.5 rounded-[var(--rad-md)] border border-white/10 bg-[var(--ink-btn)] py-3 pl-4 pr-2.5 text-[13px] font-medium text-[var(--on-ink-btn)] shadow-[var(--shadow-overlay)]',
+          'anim-modal pointer-events-auto flex items-center gap-2.5 rounded-[var(--rad-md)] border border-white/10 bg-[var(--snackbar-bg)] py-3 pl-4 pr-2.5 text-[13px] font-medium text-[var(--snackbar-ink)] shadow-[var(--shadow-overlay)]',
         )}
       >
         <Icon icon={iconName} width={16} height={16} aria-hidden="true" className={cn('shrink-0', iconColorClass)} />
@@ -78,7 +78,7 @@ export default function Toast({
           type="button"
           aria-label="关闭提示"
           onClick={() => onCloseRef.current()}
-          className="ml-1 inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-[var(--on-ink-btn)]/70 transition-colors hover:bg-white/15 hover:text-[var(--on-ink-btn)]"
+          className="ml-1 inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-[var(--snackbar-ink)]/70 transition-colors hover:bg-white/15 hover:text-[var(--snackbar-ink)]"
         >
           <Icon icon="lucide:x" width={12} height={12} aria-hidden="true" />
         </button>

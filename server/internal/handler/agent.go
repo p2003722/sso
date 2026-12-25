@@ -357,10 +357,11 @@ func (h *AgentHandler) CreateDelegation(w http.ResponseWriter, r *http.Request) 
 	})
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"delegation_id": d.ID,
-		"status":        d.Status,
-		"expires_in":    int(time.Until(d.ExpiresAt).Seconds()),
-		"interval":      d.IntervalSec,
+		"delegation_id":    d.ID,
+		"status":           d.Status,
+		"verification_uri": h.frontendURL() + "/agent-delegations",
+		"expires_in":       int(time.Until(d.ExpiresAt).Seconds()),
+		"interval":         d.IntervalSec,
 	})
 }
 

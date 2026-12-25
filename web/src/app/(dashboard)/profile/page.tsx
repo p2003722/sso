@@ -785,11 +785,11 @@ export default function ProfilePage() {
             className="hidden"
           />
 
-          <h1 className="mt-4 text-[clamp(24px,2.6vw,32px)] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
+          <h1 className="mt-4 text-[clamp(24px,2.8vw,32px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
             欢迎，{displayName || username}
           </h1>
           <p className="mt-1.5 max-w-[46ch] text-[14px] text-[var(--ink-2)]">
-            管理你的信息、隐私与安全，让账号更好地为你服务
+            管理你的信息、隐私、安全与付款记录，让账号更好地为你服务
           </p>
 
           {(emailVerified && email) || (phoneVerified && phone) || twoFactorEnabled ? (
@@ -824,7 +824,7 @@ export default function ProfilePage() {
           </div>
 
           <div className="grid gap-6 @2xl:grid-cols-[220px_1fr] @2xl:items-center">
-            <div className="flex flex-col items-center justify-center gap-3 rounded-[var(--rad-md)] bg-[var(--bg-rail)] px-4 py-5 text-center">
+            <div className="flex flex-col items-center justify-center gap-3 px-4 py-4 text-center @2xl:border-r @2xl:border-[var(--border-hairline)] @2xl:pr-6">
               <Icon
                 icon={securityScore === 100 ? 'lucide:shield-check' : 'lucide:shield-alert'}
                 width={26}
@@ -859,7 +859,7 @@ export default function ProfilePage() {
                   <span className="text-[10.5px] font-medium text-[var(--ink-3)]">/100</span>
                 </div>
               </div>
-              <p className="text-[13.5px] font-medium leading-snug text-[var(--ink-1)]">
+              <p className="max-w-[14em] text-[13.5px] font-medium leading-snug text-[var(--ink-1)]">
                 {securityHeading}
               </p>
             </div>
@@ -1010,7 +1010,7 @@ export default function ProfilePage() {
           </div>
         </Card>
 
-        {/* 快捷磁贴网格 */}
+        {/* 快捷磁贴网格（对齐 Google Account 统一淡蓝图标圆底） */}
         <div className="grid gap-3 @lg:grid-cols-2 @4xl:grid-cols-3">
           {[
             {
@@ -1020,28 +1020,22 @@ export default function ProfilePage() {
               icon: 'lucide:user-round',
               title: '个人资料',
               desc: '昵称与唯一用户名',
-              soft: 'var(--accent-soft)',
-              fg: 'var(--accent)',
             },
             {
               key: 'login',
               kind: 'anchor' as const,
               href: '#sec-login',
               icon: 'lucide:key-round',
-              title: '登录方式',
+              title: '登录与安全',
               desc: '密码、邮箱与通行密钥',
-              soft: 'var(--ok-soft)',
-              fg: 'var(--ok)',
             },
             {
-              key: 'social',
-              kind: 'anchor' as const,
-              href: '#sec-social',
-              icon: 'lucide:link-2',
-              title: '三方账号',
-              desc: '微信、GitHub 等关联',
-              soft: 'var(--bg-sunken)',
-              fg: 'var(--ink-1)',
+              key: 'orders',
+              kind: 'route' as const,
+              href: '/orders',
+              icon: 'lucide:receipt-text',
+              title: '付款与订单',
+              desc: '查看订单与退款进度',
             },
             {
               key: 'sessions',
@@ -1050,8 +1044,6 @@ export default function ProfilePage() {
               icon: 'lucide:monitor-smartphone',
               title: '设备与会话',
               desc: '管理并下线活跃设备',
-              soft: 'var(--warn-soft)',
-              fg: 'var(--warn)',
             },
             {
               key: 'apps',
@@ -1060,8 +1052,6 @@ export default function ProfilePage() {
               icon: 'lucide:blocks',
               title: '应用授权',
               desc: '查看或撤销 OIDC 授权',
-              soft: 'var(--accent-soft)',
-              fg: 'var(--accent)',
             },
             {
               key: 'logs',
@@ -1070,22 +1060,17 @@ export default function ProfilePage() {
               icon: 'lucide:scroll-text',
               title: '安全日志',
               desc: '追溯登录与变更记录',
-              soft: 'var(--ok-soft)',
-              fg: 'var(--ok)',
             },
           ].map((tile) => {
             const tileCls =
-              'group flex items-start gap-3.5 rounded-[var(--rad-md)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 transition-all duration-150 hover:-translate-y-0.5 hover:border-[var(--border-default)] hover:bg-[var(--bg-hover)]';
+              'group flex items-start gap-3.5 rounded-[var(--rad-lg)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 transition-colors duration-150 hover:border-[var(--border-default)] hover:bg-[var(--bg-hover)]/65';
             const inner = (
               <>
-                <span
-                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
-                  style={{ backgroundColor: tile.soft, color: tile.fg }}
-                >
+                <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)]">
                   <Icon icon={tile.icon} width={18} height={18} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="flex items-center justify-between gap-2 text-[14px] font-semibold text-[var(--ink-1)]">
+                  <span className="flex items-center justify-between gap-2 text-[14px] font-medium text-[var(--ink-1)]">
                     <span className="truncate">{tile.title}</span>
                     <Icon
                       icon="lucide:chevron-right"

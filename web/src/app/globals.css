@@ -3,8 +3,9 @@
 @custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
 
 /* =========================================================
- * SSO 统一认证中心设计 Token（Labs 门户 × AI Studio 工作台）
- * 门户使用暖米白画布与暗夜舞台；控制台使用中性工作台与墨黑胶囊主按钮
+ * SSO 统一认证中心设计 Token（Google Material Design 3 · 账户体系）
+ * 浅色采用冷浅蓝灰画布 (#f0f4f9) + 纯白大圆角卡片 + Google 蓝 (#0b57d0) + 淡蓝激活胶囊 (#c2e7ff)
+ * 深色采用中性深灰 (#131314 / #1e1f20) + 柔蓝强调 (#a8c7fa)
  * 同时保留 SSO 既有的第三方社交图标品牌色、裁剪槽、旧动画与 Markdown 类名
  * ========================================================= */
 
@@ -12,35 +13,40 @@
   color-scheme: light;
   scrollbar-color: var(--border-strong) transparent;
 
-  /* 1. 控制台与基础表面色 */
+  /* 1. 控制台与基础表面色（M3 Surface Roles） */
   --bg-canvas: #ffffff;
-  --bg-rail: #f9fafb;
+  --bg-rail: #f0f4f9;
   --bg-surface: #ffffff;
-  --bg-sunken: #f1f3f4;
+  --bg-sunken: #e9eef6;
   --bg-elevated: #ffffff;
-  --bg-hover: #f1f3f4;
-  --bg-active: #e8eaed;
+  --bg-hover: #e8edf5;
+  --bg-active: #c2e7ff;
+  --nav-active-ink: #001d35;
+  --snackbar-bg: #303030;
+  --snackbar-ink: #ffffff;
+  --dark-card-bg: #1e1f20;
+  --dark-card-ink: #e3e3e3;
   --scrim: rgb(0 0 0 / 0.32);
 
   /* 2. 边框与玻璃边线 */
-  --border-hairline: #e5e7eb;
-  --border-default: #dadce0;
-  --border-strong: #80868b;
-  --glass-line: rgb(255 255 255 / 0.68);
+  --border-hairline: #e0e2ec;
+  --border-default: #c4c7c5;
+  --border-strong: #747775;
+  --glass-line: rgb(255 255 255 / 0.72);
 
-  /* 3. 文字与墨黑主按钮 */
+  /* 3. 文字与 Google 蓝主按钮 */
   --ink-1: #1f1f1f;
-  --ink-2: #5f6368;
-  --ink-3: #80868b;
-  --ink-btn: #1f1f1f;
+  --ink-2: #444746;
+  --ink-3: #5f6368;
+  --ink-btn: #0b57d0;
   --on-ink-btn: #ffffff;
 
-  /* 4. 链接、焦点与选中提示（Google 蓝） */
-  --accent: #1a73e8;
-  --accent-hover: #1765cc;
-  --accent-active: #185abc;
-  --accent-soft: #e8f0fe;
-  --accent-border: rgb(26 115 232 / 0.28);
+  /* 4. 链接、焦点与选中提示（Google M3 蓝） */
+  --accent: #0b57d0;
+  --accent-hover: #0842a0;
+  --accent-active: #06398c;
+  --accent-soft: #d3e3fd;
+  --accent-border: rgb(11 87 208 / 0.28);
   --accent-ink: #ffffff;
 
   /* 5. 状态语义色（收敛三色 + ink-3 未知） */
@@ -48,18 +54,18 @@
   --ok-soft: #e6f4ea;
   --warn: #b06000;
   --warn-soft: #fef7e0;
-  --err: #c5221f;
+  --err: #b3261e;
   --err-soft: #fce8e6;
   --err-ink: #ffffff;
 
-  /* 6. Labs 门户与暗夜舞台 Token */
-  --labs-paper: #f3efea;
-  --labs-paper-soft: #ebe5dc;
-  --labs-pill: #e6ded3;
-  --labs-text: #202124;
-  --labs-muted: rgb(32 33 36 / 0.68);
-  --labs-border: rgb(32 33 36 / 0.13);
-  --labs-stage: radial-gradient(68% 62% at 50% 44%, #163a68 0%, #091321 58%, #060a11 100%);
+  /* 6. 门户冷浅蓝灰画布与暗夜舞台 Token */
+  --labs-paper: #f0f4f9;
+  --labs-paper-soft: #e9eef6;
+  --labs-pill: #dde3ea;
+  --labs-text: #1f1f1f;
+  --labs-muted: #444746;
+  --labs-border: #dadce0;
+  --labs-stage: radial-gradient(68% 62% at 50% 44%, #1a3a6c 0%, #0d1b2f 58%, #070d17 100%);
 
   /* 7. 高光点缀色（仅用于宣言高亮、小舞台与贴纸） */
   --pop-mint: #48f08b;
@@ -151,46 +157,51 @@
   color-scheme: dark;
 
   --bg-canvas: #131314;
-  --bg-rail: #191a1c;
+  --bg-rail: #1b1c1d;
   --bg-surface: #1e1f20;
-  --bg-sunken: #212224;
-  --bg-elevated: #1e1f20;
-  --bg-hover: #212224;
-  --bg-active: #2c2d30;
+  --bg-sunken: #282a2c;
+  --bg-elevated: #282a2c;
+  --bg-hover: #282a2c;
+  --bg-active: #004a77;
+  --nav-active-ink: #c2e7ff;
+  --snackbar-bg: #e3e3e3;
+  --snackbar-ink: #1f1f1f;
+  --dark-card-bg: #282a2c;
+  --dark-card-ink: #e3e3e3;
   --scrim: rgb(0 0 0 / 0.62);
 
-  --border-hairline: #2d2e30;
-  --border-default: #3c4043;
+  --border-hairline: #333537;
+  --border-default: #444746;
   --border-strong: #8e918f;
   --glass-line: rgb(255 255 255 / 0.06);
 
-  --ink-1: #e8eaed;
-  --ink-2: #9aa0a6;
-  --ink-3: #80868b;
-  --ink-btn: #f1f3f4;
-  --on-ink-btn: #131314;
+  --ink-1: #e3e3e3;
+  --ink-2: #c4c7c5;
+  --ink-3: #8e918f;
+  --ink-btn: #a8c7fa;
+  --on-ink-btn: #062e6f;
 
-  --accent: #8ab4f8;
-  --accent-hover: #aecbfa;
-  --accent-active: #669df6;
-  --accent-soft: #1c345c;
-  --accent-border: rgb(138 180 248 / 0.32);
+  --accent: #a8c7fa;
+  --accent-hover: #d3e3fd;
+  --accent-active: #7cacf8;
+  --accent-soft: #004a77;
+  --accent-border: rgb(168 199 250 / 0.34);
   --accent-ink: #062e6f;
 
   --ok: #81c995;
-  --ok-soft: rgb(129 201 149 / 0.14);
+  --ok-soft: rgb(129 199 149 / 0.14);
   --warn: #fdd663;
   --warn-soft: rgb(253 214 99 / 0.14);
-  --err: #f28b82;
-  --err-soft: rgb(242 139 130 / 0.15);
-  --err-ink: #1c0707;
+  --err: #f2b8b5;
+  --err-soft: rgb(242 184 181 / 0.15);
+  --err-ink: #601410;
 
-  --labs-paper: #141517;
-  --labs-paper-soft: #26292e;
-  --labs-pill: #25272c;
-  --labs-text: #f3efea;
-  --labs-muted: rgb(243 239 234 / 0.68);
-  --labs-border: rgb(255 255 255 / 0.13);
+  --labs-paper: #131314;
+  --labs-paper-soft: #1e1f20;
+  --labs-pill: #282a2c;
+  --labs-text: #e3e3e3;
+  --labs-muted: #c4c7c5;
+  --labs-border: #3c4043;
 
   --brand-github: #fafafa;
   --brand-apple: #fafafa;
@@ -721,34 +732,34 @@
   }
 
   .labs-theme-all {
-    --labs-bg: #f3efea;
+    --labs-bg: #f0f4f9;
     --labs-surface: #ffffff;
-    --labs-surface-soft: #ebe5dc;
-    --labs-text: #202124;
-    --labs-muted: rgb(32 33 36 / 0.68);
-    --labs-border: rgb(32 33 36 / 0.13);
-    --labs-accent: #1a73e8;
-    --labs-pill-bg: #e6ded3;
-    --labs-pill-text: #202124;
-    --labs-pill-active-bg: #202124;
-    --labs-pill-active-text: #f3efea;
-    --labs-topbar-bg: rgb(243 239 234 / 0.86);
+    --labs-surface-soft: #e9eef6;
+    --labs-text: #1f1f1f;
+    --labs-muted: #444746;
+    --labs-border: #dadce0;
+    --labs-accent: #0b57d0;
+    --labs-pill-bg: #e1e8f2;
+    --labs-pill-text: #444746;
+    --labs-pill-active-bg: #c2e7ff;
+    --labs-pill-active-text: #001d35;
+    --labs-topbar-bg: rgb(255 255 255 / 0.92);
   }
 
   .dark .labs-theme-all,
   [data-theme="dark"] .labs-theme-all {
-    --labs-bg: #141517;
-    --labs-surface: #1e2024;
-    --labs-surface-soft: #26292e;
-    --labs-text: #f3efea;
-    --labs-muted: rgb(243 239 234 / 0.68);
-    --labs-border: rgb(255 255 255 / 0.13);
-    --labs-accent: #8ab4f8;
-    --labs-pill-bg: #25272c;
-    --labs-pill-text: #f3efea;
-    --labs-pill-active-bg: #f3efea;
-    --labs-pill-active-text: #141517;
-    --labs-topbar-bg: rgb(20 21 23 / 0.86);
+    --labs-bg: #131314;
+    --labs-surface: #1e1f20;
+    --labs-surface-soft: #282a2c;
+    --labs-text: #e3e3e3;
+    --labs-muted: #c4c7c5;
+    --labs-border: #3c4043;
+    --labs-accent: #a8c7fa;
+    --labs-pill-bg: #282a2c;
+    --labs-pill-text: #c4c7c5;
+    --labs-pill-active-bg: #004a77;
+    --labs-pill-active-text: #c2e7ff;
+    --labs-topbar-bg: rgb(19 19 20 / 0.9);
   }
 
   .labs-theme-create {

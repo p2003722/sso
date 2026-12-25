@@ -40,7 +40,7 @@ const Card = forwardRef<HTMLDivElement, CardProps>(function Card(
     elevated:
       'border border-[var(--border-hairline)] bg-[var(--bg-elevated)] shadow-[var(--shadow-overlay)]',
     dark:
-      'border border-white/10 bg-[var(--ink-btn)] text-[var(--on-ink-btn)] shadow-[var(--shadow-ambient)]',
+      'border border-white/10 bg-[var(--dark-card-bg)] text-[var(--dark-card-ink)] shadow-[var(--shadow-ambient)]',
     interactive:
       'border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-ambient)]',
   };

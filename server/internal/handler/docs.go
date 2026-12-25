@@ -73,11 +73,14 @@ func (h *DocsHandler) HandleAIDocs(w http.ResponseWriter, r *http.Request) {
 | **读取 / 修改资料** | GET / PUT | {BASE_URL}/api/user/profile | Bearer Token | 用户名、昵称、头像等资料的读取与修改 |
 | **上传头像** | POST | {BASE_URL}/api/user/upload-avatar | Bearer Token | multipart 上传头像图片 |
 | **刷新令牌** | POST | {BASE_URL}/api/oauth/token | refresh_token | grant_type=refresh_token，轮换刷新 |
-| **设备授权（Agent/CLI）** | POST | {BASE_URL}/api/oauth/device_authorization | client_id (+secret) | RFC 8628：获取 device_code 与 user_code，无浏览器设备接入 |
+| **设备授权（Agent/CLI）** | POST | {BASE_URL}/api/oauth/device_authorization | client_id (+secret) | RFC 8628：获取 device_code 与 user_code，无浏览器设备接入（由应用引导打开链接） |
 | **设备码轮询换令牌** | POST | {BASE_URL}/api/oauth/token | device_code | grant_type=urn:ietf:params:oauth:grant-type:device_code |
 | **机器令牌（Agent）** | POST | {BASE_URL}/api/oauth/token | client_secret | grant_type=client_credentials，纯机器对机器令牌 |
-| **Agent 委托请求** | POST | {BASE_URL}/api/agent-auth/request | client 凭证 | Agent 请求代表用户执行敏感操作，触发人审确认 |
-| **Agent 委托轮询** | POST | {BASE_URL}/api/agent-auth/poll | client 凭证 | 轮询用户确认结果并领取窄范围委托令牌 |
+| **Agent 委托请求** | POST | {BASE_URL}/api/agent-auth/request | Basic Auth / form | Agent 请求代表用户执行敏感操作，返回 verification_uri 并触发人审确认 |
+| **Agent 委托轮询** | POST | {BASE_URL}/api/agent-auth/poll | Basic Auth / form | 轮询用户确认结果并领取窄范围委托令牌 |
+| **用户支付订单状态** | GET | {BASE_URL}/api/user/orders/status | Bearer / 会话 Cookie | 判断 PayGate 付款与订单中心是否已开启（不泄露密钥或网关地址） |
+| **用户支付订单列表** | GET | {BASE_URL}/api/user/orders | Bearer / 会话 Cookie | 代理查询当前登录用户（buyer_sub=user.ID）在 PayGate 的脱敏订单 |
+| **用户支付订单详情** | GET | {BASE_URL}/api/user/orders/{orderNo} | Bearer / 会话 Cookie | 查询单笔归属本人的订单与退款进度 |
 | **小程序换票登录** | POST | {BASE_URL}/api/auth/miniapp/exchange | 仅需 client 凭据 | 兼容入口：基于微信 UnionID 换取 Token 或注册/授权链接 |
 | **域名所有权核验** | GET | {BASE_URL}/{filename}.txt | 公开 | 动态响应微信业务域名核验文件 |
 | **AI 接入说明** | GET | {BASE_URL}/api/docs/ai | 公开 | 供大模型与 AI Agent 读取的完整接入规范 |
@@ -368,7 +371,7 @@ client_id=YOUR_CLIENT_ID&scope=openid+profile
 }
 ` + "```" + `
 
-**第二步：引导用户确认** — 展示 ` + "`user_code`" + ` 与 ` + "`verification_uri`" + `（或二维码指向 ` + "`verification_uri_complete`" + `）。用户在浏览器登录 SSO 后核对设备码并点击「确认授权」。
+**第二步：引导用户确认** — 门户公共导航**不放置** ` + "`/device`" + ` 入口；请由应用/CLI 直接展示 ` + "`user_code`" + ` 并引导用户打开 ` + "`verification_uri_complete`" + `（` + "`{BASE_URL}/device?user_code=XXXX-XXXX`" + `，或将二维码指向该地址）。用户在浏览器登录 SSO 后核对设备码并点击「确认授权」。
 
 **第三步：设备轮询换令牌** — 按 ` + "`interval`" + ` 秒（默认 5s）轮询：
 ` + "```http" + `
@@ -396,9 +399,10 @@ grant_type=client_credentials&client_id=YOUR_CLIENT_ID&client_secret=YOUR_CLIENT
 
 当 Agent 需要**代表用户执行敏感操作**（如代付、改数据、发消息）时，通过本流程获取用户实时批准，签发**窄范围、短时效、绑定该 Agent** 的委托令牌。令牌 JWT 中 ` + "`sub`" + ` = 被代理用户、` + "`act.sub`" + ` = Agent 的 client_id，资源服务器据此从密码学上区分「谁在操作」与「代表谁」（RFC 8693 delegation 语义）。
 
-**第一步：Agent 发起委托请求**（client 凭证认证）
+**第一步：Agent 发起委托请求**（注意：本接口请求体为 JSON，服务端通过 ` + "`r.BasicAuth()`" + ` 或 URL query / form 读取客户端凭证，**机密客户端务必使用 HTTP ` + "`Authorization: Basic base64(client_id:client_secret)`" + ` 请求头**，切勿把 client_id/client_secret 放在 JSON body 中）
 ` + "```http" + `
 POST {BASE_URL}/api/agent-auth/request
+Authorization: Basic <base64(client_id:client_secret)>
 Content-Type: application/json
 
 {
@@ -407,15 +411,24 @@ Content-Type: application/json
   "scopes": "payment.execute"
 }
 ` + "```" + `
-` + "`target_email`" + ` 与 ` + "`target_phone`" + ` 至少填一个。系统会向目标用户下发 6 位确认码（短信优先，回落邮件）。**响应**含 ` + "`delegation_id`" + `。
+` + "`target_email`" + ` 与 ` + "`target_phone`" + ` 至少填一个。系统会向目标用户下发 6 位确认码（短信优先，回落邮件）。**响应示例**：
+` + "```json" + `
+{
+  "delegation_id": "...",
+  "status": "pending",
+  "verification_uri": "{BASE_URL}/agent-delegations",
+  "expires_in": 900,
+  "interval": 5
+}
+` + "```" + `
 
-**第二步：用户确认** — 用户收到确认码后，登录 SSO 在「Agent 授权」页（或调用 ` + "`POST /api/agent-auth/confirm`" + `）输入确认码批准；错误码 5 次锁定。
+**第二步：引导用户打开确认链接** — 门户公共导航**不开放** ` + "`/agent-delegations`" + ` 入口，请应用直接引导用户打开响应中的 ` + "`verification_uri`" + `（` + "`{BASE_URL}/agent-delegations`" + `），用户输入短信/邮件收到的 6 位确认码批准（或调用 ` + "`POST /api/agent-auth/confirm`" + `）；错误码 5 次锁定。
 
-**第三步：Agent 轮询领取委托令牌**
+**第三步：Agent 轮询领取委托令牌**（同样使用 ` + "`Authorization: Basic`" + `）
 ` + "```http" + `
 POST {BASE_URL}/api/agent-auth/poll
+Authorization: Basic <base64(client_id:client_secret)>
 Content-Type: application/json
-Authorization: Basic <client 凭证>
 
 { "delegation_id": "..." }
 ` + "```" + `
@@ -544,6 +557,16 @@ app.post('/api/miniapp/login', async (req, res) => {
   res.json(result);
 });
 ` + "```" + `
+
+---
+
+## 8. 支付订单聚合（PayGate 联动）
+
+SSO 用户中心提供「付款与订单」（` + "`/orders`" + `）页面，可跨应用汇总当前用户在 PayGate 统一支付网关下的订单与退款进度：
+1. **PayGate 端开启**：管理员进入 PayGate 控制台「系统设置 → SSO 订单查询」，开启开关并生成/轮换共享签名密钥（≥32 字符）；
+2. **SSO 端配置**：管理员进入 SSO 管理后台「系统设置 → 支付网关 (PayGate)」，开启开关、填写 PayGate 根地址与同一把共享签名密钥（热更新生效，AES-256-GCM 加密存储）；
+3. **下游应用下单传 ` + "`buyer_sub`" + `**：下游应用调用 PayGate 创建订单接口时，传入 ` + "`\"buyer_sub\": user.sub`" + `（即 OIDC UserInfo 返回的不可变用户主键 UUID，切勿传易变的 username）；
+4. **安全与隐私隔离**：SSO 后端代理调用 PayGate ` + "`GET /api/internal/sso/orders`" + ` 时强制以当前会话 ` + "`user.ID`" + ` 作为 ` + "`buyer_sub`" + `（忽略客户端任何伪造参数），并采用 7 段 HMAC-SHA256 签名；返回 DTO 自动脱敏付款人 OpenID、IP、回调地址等敏感信息。
 `
 
 	doc := strings.ReplaceAll(docTemplate, "{BASE_URL}", baseURL)

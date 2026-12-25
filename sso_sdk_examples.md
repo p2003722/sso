@@ -357,3 +357,68 @@ func (c *SSOClient) RevokeToken(token string) error {
 	return nil
 }
 ```
+
+---
+
+## 三、设备授权模式 (RFC 8628) 与 Agent 委托授权
+
+> 门户公共导航不再开放 `/device` 与 `/agent-delegations` 入口，请应用在需要时直接引导用户打开接口返回的 `verification_uri_complete` 或 `verification_uri`。
+
+### 1. RFC 8628 设备授权（CLI / 无屏终端）
+
+```bash
+# 第一步：获取设备码与用户码
+curl -X POST https://your-sso-domain.com/api/oauth/device_authorization \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "client_id=YOUR_CLIENT_ID&scope=openid+profile"
+
+# 引导用户在浏览器打开响应中的 verification_uri_complete
+# （如 https://your-sso-domain.com/device?user_code=WDJB-MJHT）
+
+# 第二步：按 interval 秒轮询换取令牌
+curl -X POST https://your-sso-domain.com/api/oauth/token \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "grant_type=urn:ietf:params:oauth:grant-type:device_code&device_code=DEVICE_CODE&client_id=YOUR_CLIENT_ID"
+```
+
+### 2. Agent 委托授权（机密客户端须使用 HTTP Basic Auth）
+
+```bash
+# 第一步：发起委托（注意：client 凭证通过 Basic Auth 请求头传递，不要写进 JSON body）
+curl -X POST https://your-sso-domain.com/api/agent-auth/request \
+  -u "YOUR_CLIENT_ID:YOUR_CLIENT_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "target_email": "user@example.com",
+    "action": "代表用户审批单据 #1024",
+    "scopes": "approval.execute"
+  }'
+
+# 响应返回 delegation_id 与 verification_uri（https://your-sso-domain.com/agent-delegations）
+# 引导用户打开 verification_uri 并输入短信/邮件收到的 6 位确认码
+
+# 第二步：轮询领取短时效委托令牌（JWT 含 act.sub 标识 Agent）
+curl -X POST https://your-sso-domain.com/api/agent-auth/poll \
+  -u "YOUR_CLIENT_ID:YOUR_CLIENT_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"delegation_id": "DELEGATION_ID"}'
+```
+
+---
+
+## 四、PayGate 支付订单聚合（`buyer_sub`）
+
+下游应用向 PayGate 创建支付订单时，传入当前 SSO 登录用户的 `sub`（即 OIDC UserInfo 返回的 `sub` 字段，不可变 UUID）作为 `buyer_sub`：
+
+```json
+{
+  "merchant_order_no": "M202612260001",
+  "amount": 1990,
+  "subject": "专业版月度会员",
+  "scene": "native",
+  "buyer_sub": "oidc_user_sub_uuid"
+}
+```
+
+并在 PayGate「系统设置 → SSO 订单查询」与 SSO「系统设置 → 支付网关 (PayGate)」配置同一把共享签名密钥后，用户即可在 SSO「付款与订单」（`/orders`）统一查看各应用支付记录、退款进度并继续支付待付款订单。
+
