@@ -30,7 +30,7 @@ const getWebAuthnSupported = () =>
   Boolean(navigator.credentials?.get);
 const getServerWebAuthnSupported = () => false;
 
-export default function LoginForm() {
+export default function LoginForm({ embedded = false }: { embedded?: boolean }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { refreshUser } = useAuth();
@@ -388,7 +388,7 @@ export default function LoginForm() {
   };
 
   return (
-    <div className="w-full">
+    <div className="w-full min-w-0">
       {isSeamlessMode && !forceShowPasswordLogin ? (
         <WeChatSeamlessGuide
           redirectUrl={getRedirectUrl()}
@@ -409,15 +409,27 @@ export default function LoginForm() {
             </div>
           )}
 
-          <h1 className="text-[28px] font-semibold leading-[1.22] tracking-[-0.01em] text-[var(--ink-1)]">
-            欢迎回来
-          </h1>
+          {embedded ? (
+            <h2 className="text-[22px] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
+              欢迎回来
+            </h2>
+          ) : (
+            <h1 className="text-[28px] font-semibold leading-[1.22] tracking-[-0.01em] text-[var(--ink-1)]">
+              欢迎回来
+            </h1>
+          )}
           <p className="mt-1.5 text-[14.5px] text-[var(--ink-2)]">
             登录您的账号以继续使用服务
           </p>
 
-          <div className="mt-6 mb-5">
+          <div className="mt-6 mb-5 min-w-0">
             <SegmentedControl<LoginTab>
+              size={embedded ? 'sm' : 'md'}
+              className={
+                embedded
+                  ? 'max-sm:[&_[role=tab]]:gap-1 max-sm:[&_[role=tab]]:px-2'
+                  : undefined
+              }
               options={tabs.map((tab) => ({
                 key: tab.key,
                 label: tab.label,
@@ -642,7 +654,7 @@ export default function LoginForm() {
             <button
               type="button"
               onClick={() => setRelayModalOpen(true)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--rad-pill)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--ink-2)] transition-colors duration-150 hover:border-[var(--border-default)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
+              className="inline-flex max-w-full cursor-pointer items-center justify-center gap-1.5 rounded-[var(--rad-pill)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-center text-[12.5px] font-medium leading-snug text-[var(--ink-2)] transition-colors duration-150 hover:border-[var(--border-default)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
             >
               <Icon icon="lucide:link-2" width={14} height={14} className="text-[var(--accent)]" />
               <span>不方便扫码？复制链接到微信或其他端登录</span>
@@ -656,12 +668,14 @@ export default function LoginForm() {
             redirectUrl={getRedirectUrl()}
           />
 
-          <div className="mt-7 text-center text-[13.5px] text-[var(--ink-2)]">
-            还没有账号？{' '}
-            <Link href="/register" className="font-medium text-[var(--accent)] hover:underline">
-              立即注册
-            </Link>
-          </div>
+          {!embedded && (
+            <div className="mt-7 text-center text-[13.5px] text-[var(--ink-2)]">
+              还没有账号？{' '}
+              <Link href="/register" className="font-medium text-[var(--accent)] hover:underline">
+                立即注册
+              </Link>
+            </div>
+          )}
         </>
       )}
     </div>

@@ -23,7 +23,7 @@ import type { SocialIdentity, Passkey } from '@/types';
 // Extracted components
 import PasswordModal from './components/PasswordModal';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
-import { ModuleCard, LinksModule } from '@/components/layout/modules';
+import { ModuleCard } from '@/components/layout/modules';
 import TwoFactorSection from './components/TwoFactorSection';
 import PasskeySection from './components/PasskeySection';
 import CancelAccountModal from './components/CancelAccountModal';
@@ -103,6 +103,23 @@ const socialMetadata: Record<string, { icon: React.ReactNode }> = {
   facebook: { icon: <Icon icon="simple-icons:facebook" width={18} style={{ color: 'var(--brand-facebook)' }} /> },
   twitter: { icon: <span className="inline-flex text-[var(--brand-x)]"><XMark size={18} /></span> },
 };
+
+/** 邮箱脱敏：保留 @ 前最多 3 位 + *** + 域名 */
+function maskEmail(val: string): string {
+  const idx = val.indexOf('@');
+  if (idx <= 0) return '已绑定';
+  const local = val.slice(0, idx);
+  const domain = val.slice(idx);
+  const prefix = local.slice(0, Math.min(3, Math.max(1, local.length - 1)));
+  return `${prefix}***${domain}`;
+}
+
+/** 手机号脱敏：仅展示后 4 位 */
+function maskPhone(val: string): string {
+  const digits = val.trim();
+  if (digits.length < 4) return '已绑定';
+  return `****${digits.slice(-4)}`;
+}
 
 export default function ProfilePage() {
   const router = useRouter();
@@ -632,15 +649,29 @@ export default function ProfilePage() {
     }
   };
 
-  const securityScore = (() => {
-    let s = 0;
-    if (hasPassword) s += 20;
-    if (email && emailVerified) s += 20;
-    if (phone && phoneVerified) s += 20;
-    if (twoFactorEnabled) s += 20;
-    if (passkeys && passkeys.length > 0) s += 20;
-    return s;
+  const securityCompletedCount = (() => {
+    let count = 0;
+    if (hasPassword) count += 1;
+    if (email && emailVerified) count += 1;
+    if (phone && phoneVerified) count += 1;
+    if (twoFactorEnabled) count += 1;
+    if (passkeys && passkeys.length > 0) count += 1;
+    return count;
   })();
+  const securityScore = securityCompletedCount * 20;
+  const securityRemainingCount = 5 - securityCompletedCount;
+  const securityHeading =
+    securityScore === 100
+      ? '你的账号受到全面保护'
+      : securityScore >= 50
+        ? `还有 ${securityRemainingCount} 项安全设置可以完善`
+        : '账号存在安全风险，建议立即完善';
+  const securityToneColor =
+    securityScore === 100
+      ? 'var(--ok)'
+      : securityScore >= 50
+        ? 'var(--accent)'
+        : 'var(--warn)';
 
   if (loading) {
     return <ProfileSkeleton />;
@@ -648,204 +679,8 @@ export default function ProfilePage() {
 
   return (
     <div className="anim-page-in flex flex-col gap-6">
-      {/* 右轨粘性模块 */}
+      {/* 右轨粘性模块：保留最近活动与账号信息 */}
       <ModulesPortal>
-        <ModuleCard
-          title="账号安全健康度"
-          action={
-            <Badge
-              variant={
-                securityScore === 100
-                  ? 'success'
-                  : securityScore >= 50
-                    ? 'warning'
-                    : 'default'
-              }
-            >
-              {securityScore === 100 ? '极佳' : securityScore >= 50 ? '良好' : '待加强'}
-            </Badge>
-          }
-        >
-          <div className="relative mx-auto my-2 flex h-[112px] w-[112px] items-center justify-center">
-            <svg width="108" height="108" viewBox="0 0 108 108" aria-hidden="true" className="-rotate-90">
-              <circle
-                cx="54"
-                cy="54"
-                r="46"
-                fill="none"
-                stroke="var(--border-hairline)"
-                strokeWidth="9"
-              />
-              <circle
-                cx="54"
-                cy="54"
-                r="46"
-                fill="none"
-                stroke={
-                  securityScore === 100
-                    ? 'var(--ok)'
-                    : securityScore >= 50
-                      ? 'var(--accent)'
-                      : 'var(--warn)'
-                }
-                strokeWidth="9"
-                strokeLinecap="round"
-                strokeDasharray="289"
-                strokeDashoffset={289 * (1 - securityScore / 100)}
-                className="transition-[stroke-dashoffset] duration-300 ease-[var(--ease-out)]"
-              />
-            </svg>
-            <div className="tnum absolute flex items-baseline gap-0.5 text-[24px] font-bold tracking-[-0.03em] text-[var(--ink-1)]">
-              <span>{securityScore}</span>
-              <span className="text-[11px] font-medium text-[var(--ink-3)]">/100</span>
-            </div>
-          </div>
-
-          <div className="mt-3 divide-y divide-[var(--border-hairline)]">
-            <button
-              type="button"
-              onClick={() => { if (!hasPassword) setShowPasswordModal(true); }}
-              disabled={hasPassword}
-              className={`flex w-full items-center gap-2.5 py-2 text-left text-[12.5px] transition-colors ${
-                hasPassword
-                  ? 'cursor-default text-[var(--ink-2)]'
-                  : 'cursor-pointer rounded-[var(--rad-xs)] px-1.5 text-[var(--ink-1)] hover:bg-[var(--bg-hover)]'
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
-                  hasPassword
-                    ? 'bg-[var(--ok-soft)] text-[var(--ok)]'
-                    : 'bg-[var(--bg-sunken)] text-[var(--ink-3)]'
-                }`}
-              >
-                <Icon icon={hasPassword ? 'lucide:check' : 'lucide:plus'} width={11} height={11} />
-              </span>
-              <span className="truncate">
-                <strong className="font-medium text-[var(--ink-1)]">账号密码</strong>
-                <span className="text-[var(--ink-3)]"> · {hasPassword ? '已设置' : '点击设置'}</span>
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (!(email && emailVerified)) {
-                  setBindModalType('email');
-                  setBindModalAction('bind');
-                  setShowBindModal(true);
-                }
-              }}
-              disabled={Boolean(email && emailVerified)}
-              className={`flex w-full items-center gap-2.5 py-2 text-left text-[12.5px] transition-colors ${
-                email && emailVerified
-                  ? 'cursor-default text-[var(--ink-2)]'
-                  : 'cursor-pointer rounded-[var(--rad-xs)] px-1.5 text-[var(--ink-1)] hover:bg-[var(--bg-hover)]'
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
-                  email && emailVerified
-                    ? 'bg-[var(--ok-soft)] text-[var(--ok)]'
-                    : 'bg-[var(--bg-sunken)] text-[var(--ink-3)]'
-                }`}
-              >
-                <Icon icon={email && emailVerified ? 'lucide:check' : 'lucide:plus'} width={11} height={11} />
-              </span>
-              <span className="truncate">
-                <strong className="font-medium text-[var(--ink-1)]">电子邮箱</strong>
-                <span className="text-[var(--ink-3)]"> · {email && emailVerified ? '已验证' : '点击绑定'}</span>
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (!(phone && phoneVerified)) {
-                  setBindModalType('phone');
-                  setBindModalAction('bind');
-                  setShowBindModal(true);
-                }
-              }}
-              disabled={Boolean(phone && phoneVerified)}
-              className={`flex w-full items-center gap-2.5 py-2 text-left text-[12.5px] transition-colors ${
-                phone && phoneVerified
-                  ? 'cursor-default text-[var(--ink-2)]'
-                  : 'cursor-pointer rounded-[var(--rad-xs)] px-1.5 text-[var(--ink-1)] hover:bg-[var(--bg-hover)]'
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
-                  phone && phoneVerified
-                    ? 'bg-[var(--ok-soft)] text-[var(--ok)]'
-                    : 'bg-[var(--bg-sunken)] text-[var(--ink-3)]'
-                }`}
-              >
-                <Icon icon={phone && phoneVerified ? 'lucide:check' : 'lucide:plus'} width={11} height={11} />
-              </span>
-              <span className="truncate">
-                <strong className="font-medium text-[var(--ink-1)]">手机绑定</strong>
-                <span className="text-[var(--ink-3)]"> · {phone && phoneVerified ? '已绑定' : '点击绑定'}</span>
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => { if (!twoFactorEnabled) handleOpen2FASetup(); }}
-              disabled={twoFactorEnabled}
-              className={`flex w-full items-center gap-2.5 py-2 text-left text-[12.5px] transition-colors ${
-                twoFactorEnabled
-                  ? 'cursor-default text-[var(--ink-2)]'
-                  : 'cursor-pointer rounded-[var(--rad-xs)] px-1.5 text-[var(--ink-1)] hover:bg-[var(--bg-hover)]'
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
-                  twoFactorEnabled
-                    ? 'bg-[var(--ok-soft)] text-[var(--ok)]'
-                    : 'bg-[var(--bg-sunken)] text-[var(--ink-3)]'
-                }`}
-              >
-                <Icon icon={twoFactorEnabled ? 'lucide:check' : 'lucide:plus'} width={11} height={11} />
-              </span>
-              <span className="truncate">
-                <strong className="font-medium text-[var(--ink-1)]">两步验证</strong>
-                <span className="text-[var(--ink-3)]"> · {twoFactorEnabled ? '已开启' : '点击开启'}</span>
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => { if (passkeys.length === 0) setShowPasskeyModal(true); }}
-              disabled={passkeys.length > 0}
-              className={`flex w-full items-center gap-2.5 pt-2 text-left text-[12.5px] transition-colors ${
-                passkeys.length > 0
-                  ? 'cursor-default text-[var(--ink-2)]'
-                  : 'cursor-pointer rounded-[var(--rad-xs)] px-1.5 text-[var(--ink-1)] hover:bg-[var(--bg-hover)]'
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
-                  passkeys.length > 0
-                    ? 'bg-[var(--ok-soft)] text-[var(--ok)]'
-                    : 'bg-[var(--bg-sunken)] text-[var(--ink-3)]'
-                }`}
-              >
-                <Icon icon={passkeys.length > 0 ? 'lucide:check' : 'lucide:plus'} width={11} height={11} />
-              </span>
-              <span className="truncate">
-                <strong className="font-medium text-[var(--ink-1)]">通行密钥</strong>
-                <span className="text-[var(--ink-3)]"> · {passkeys.length > 0 ? `${passkeys.length} 个` : '点击添加'}</span>
-              </span>
-            </button>
-          </div>
-        </ModuleCard>
-
         <ModuleCard
           title="最近活动"
           action={
@@ -886,89 +721,399 @@ export default function ProfilePage() {
           )}
         </ModuleCard>
 
-        <LinksModule
-          title="快捷操作"
-          links={[
-            { href: '/sessions', icon: 'lucide:monitor', hue: 'accent', label: <span>查看<strong>活跃会话</strong>并下线设备</span> },
-            { href: '/authorized-apps', icon: 'lucide:link', hue: 'accent', label: <span>管理<strong>已授权应用</strong></span> },
-            { href: '/logs', icon: 'lucide:scroll-text', hue: 'accent', label: <span>导出<strong>安全日志</strong></span> },
-          ]}
-        />
+        <ModuleCard title="账号信息">
+          <dl className="divide-y divide-[var(--border-hairline)] text-[12.5px]">
+            <div className="flex items-center justify-between gap-3 py-2.5 first:pt-0">
+              <dt className="shrink-0 text-[var(--ink-3)]">用户名</dt>
+              <dd className="tnum min-w-0 truncate font-medium text-[var(--ink-1)]">
+                @{username}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-3 py-2.5">
+              <dt className="shrink-0 text-[var(--ink-3)]">注册于</dt>
+              <dd className="tnum font-medium text-[var(--ink-1)]">
+                {createdAt ? new Date(createdAt).toLocaleDateString('zh-CN') : '—'}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-3 py-2.5">
+              <dt className="shrink-0 text-[var(--ink-3)]">邮箱</dt>
+              <dd className="tnum min-w-0 truncate font-medium text-[var(--ink-1)]">
+                {email ? maskEmail(email) : '未绑定'}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-3 py-2.5 last:pb-0">
+              <dt className="shrink-0 text-[var(--ink-3)]">手机</dt>
+              <dd className="tnum font-medium text-[var(--ink-1)]">
+                {phone ? maskPhone(phone) : '未绑定'}
+              </dd>
+            </div>
+          </dl>
+        </ModuleCard>
       </ModulesPortal>
 
+      {/* 居中欢迎区（对标大厂账号首页） */}
       <PageHeadPortal>
-        <div className="border-b border-[var(--border-hairline)] pb-4">
-          <h1 className="text-[clamp(22px,2.2vw,28px)] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
-            个人信息
+        <div className="flex flex-col items-center border-b border-[var(--border-hairline)] pb-6 text-center">
+          <button
+            type="button"
+            onClick={() => !uploadingAvatar && document.getElementById('avatar-upload')?.click()}
+            disabled={uploadingAvatar}
+            title="更换头像"
+            aria-label="更换头像"
+            className="group relative h-[88px] w-[88px] shrink-0 cursor-pointer overflow-hidden rounded-full border border-[var(--border-hairline)] bg-[var(--bg-sunken)] disabled:cursor-not-allowed"
+          >
+            {avatarUrl ? (
+              <img src={avatarUrl} alt={displayName || '用户头像'} className="block h-full w-full object-cover" />
+            ) : (
+              <Avatar name={displayName || username || 'U'} src={avatarUrl} size="lg" className="!h-full !w-full !text-[32px]" />
+            )}
+            {uploadingAvatar ? (
+              <div className="absolute inset-0 grid place-items-center bg-[var(--scrim)]">
+                <Spinner size="sm" className="!border-white/30 !border-t-white" />
+              </div>
+            ) : (
+              <div className="absolute inset-0 grid place-items-center bg-[var(--scrim)] opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                <Icon icon="lucide:camera" width={20} height={20} className="text-white" />
+              </div>
+            )}
+          </button>
+          <input
+            type="file"
+            id="avatar-upload"
+            accept="image/*"
+            onChange={handleAvatarFileChange}
+            className="hidden"
+          />
+
+          <h1 className="mt-4 text-[clamp(24px,2.6vw,32px)] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
+            欢迎，{displayName || username}
           </h1>
-          <p className="mt-1 text-[14px] text-[var(--ink-2)]">
-            管理您的资料、登录方式与账号安全
+          <p className="mt-1.5 max-w-[46ch] text-[14px] text-[var(--ink-2)]">
+            管理你的信息、隐私与安全，让账号更好地为你服务
           </p>
+
+          {(emailVerified && email) || (phoneVerified && phone) || twoFactorEnabled ? (
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+              {email && emailVerified && <Badge variant="success">邮箱已验证</Badge>}
+              {phone && phoneVerified && <Badge variant="success">手机已绑定</Badge>}
+              {twoFactorEnabled && <Badge variant="primary">2FA</Badge>}
+            </div>
+          ) : null}
         </div>
       </PageHeadPortal>
 
-      <span id="sec-basic" className="block scroll-mt-20" />
       {/* 单列信息流（中栏） */}
       <div className="flex flex-col gap-6">
-        {/* 身份头卡 */}
+        {/* 安全检查卡 */}
         <Card>
-          <div className="flex flex-wrap items-center gap-4">
-            <button
-              type="button"
-              onClick={() => !uploadingAvatar && document.getElementById('avatar-upload')?.click()}
-              disabled={uploadingAvatar}
-              title="更换头像"
-              className="group relative h-[72px] w-[72px] shrink-0 cursor-pointer overflow-hidden rounded-full border border-[var(--border-hairline)] bg-[var(--bg-sunken)] disabled:cursor-not-allowed"
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <h2 className="text-[16px] font-semibold tracking-[-0.01em] text-[var(--ink-1)]">
+              账号安全检查
+            </h2>
+            <Badge
+              variant={
+                securityScore === 100
+                  ? 'success'
+                  : securityScore >= 50
+                    ? 'warning'
+                    : 'default'
+              }
             >
-              {avatarUrl ? (
-                <img src={avatarUrl} alt={displayName || '用户头像'} className="block h-full w-full object-cover" />
-              ) : (
-                <Avatar name={displayName || 'U'} src={avatarUrl} size="lg" className="!h-full !w-full !text-[26px]" />
-              )}
-              {uploadingAvatar ? (
-                <div className="absolute inset-0 grid place-items-center bg-[var(--scrim)]">
-                  <Spinner size="sm" className="!border-white/30 !border-t-white" />
-                </div>
-              ) : (
-                <div className="absolute inset-0 grid place-items-center bg-[var(--scrim)] opacity-0 transition-opacity duration-150 group-hover:opacity-100">
-                  <Icon icon="lucide:camera" width={18} height={18} className="text-white" />
-                </div>
-              )}
-            </button>
+              {securityScore === 100 ? '极佳' : securityScore >= 50 ? '良好' : '待加强'}
+            </Badge>
+          </div>
 
-            <div className="min-w-[200px] flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[20px] font-semibold tracking-[-0.015em] text-[var(--ink-1)]">
-                  {displayName || '未设置昵称'}
-                </span>
-                {email && emailVerified && <Badge variant="success">邮箱已验证</Badge>}
-                {phone && phoneVerified && <Badge variant="success">手机已绑定</Badge>}
-                {twoFactorEnabled && <Badge variant="primary">2FA</Badge>}
+          <div className="grid gap-6 @2xl:grid-cols-[220px_1fr] @2xl:items-center">
+            <div className="flex flex-col items-center justify-center gap-3 rounded-[var(--rad-md)] bg-[var(--bg-rail)] px-4 py-5 text-center">
+              <Icon
+                icon={securityScore === 100 ? 'lucide:shield-check' : 'lucide:shield-alert'}
+                width={26}
+                height={26}
+                style={{ color: securityToneColor }}
+              />
+              <div className="relative flex h-[88px] w-[88px] items-center justify-center">
+                <svg width="88" height="88" viewBox="0 0 88 88" aria-hidden="true" className="-rotate-90">
+                  <circle
+                    cx="44"
+                    cy="44"
+                    r="36"
+                    fill="none"
+                    stroke="var(--border-hairline)"
+                    strokeWidth="8"
+                  />
+                  <circle
+                    cx="44"
+                    cy="44"
+                    r="36"
+                    fill="none"
+                    stroke={securityToneColor}
+                    strokeWidth="8"
+                    strokeLinecap="round"
+                    strokeDasharray="226.2"
+                    strokeDashoffset={226.2 * (1 - securityScore / 100)}
+                    className="transition-[stroke-dashoffset] duration-300 ease-[var(--ease-out)]"
+                  />
+                </svg>
+                <div className="tnum absolute flex items-baseline gap-0.5 text-[20px] font-bold tracking-[-0.03em] text-[var(--ink-1)]">
+                  <span>{securityScore}</span>
+                  <span className="text-[10.5px] font-medium text-[var(--ink-3)]">/100</span>
+                </div>
               </div>
-              <div className="tnum mt-1 text-[13px] text-[var(--ink-3)]">
-                @{username} · 注册于 {createdAt ? new Date(createdAt).toLocaleDateString('zh-CN') : '—'}
-              </div>
+              <p className="text-[13.5px] font-medium leading-snug text-[var(--ink-1)]">
+                {securityHeading}
+              </p>
             </div>
 
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => document.getElementById('avatar-upload')?.click()}
-              disabled={uploadingAvatar}
-            >
-              更换头像
-            </Button>
-            <input
-              type="file"
-              id="avatar-upload"
-              accept="image/*"
-              onChange={handleAvatarFileChange}
-              className="hidden"
-            />
+            <div className="divide-y divide-[var(--border-hairline)]">
+              <button
+                type="button"
+                onClick={() => { if (!hasPassword) setShowPasswordModal(true); }}
+                disabled={hasPassword}
+                className={`flex w-full items-center gap-3 py-2.5 first:pt-0 text-left text-[13px] transition-colors ${
+                  hasPassword
+                    ? 'cursor-default text-[var(--ink-2)]'
+                    : 'cursor-pointer rounded-[var(--rad-xs)] px-1.5 text-[var(--ink-1)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
+                    hasPassword
+                      ? 'bg-[var(--ok-soft)] text-[var(--ok)]'
+                      : 'bg-[var(--bg-sunken)] text-[var(--ink-3)]'
+                  }`}
+                >
+                  <Icon icon={hasPassword ? 'lucide:check' : 'lucide:plus'} width={12} height={12} />
+                </span>
+                <span className="truncate">
+                  <strong className="font-medium text-[var(--ink-1)]">账号密码</strong>
+                  <span className="text-[var(--ink-3)]"> · {hasPassword ? '已设置' : '点击设置'}</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (!(email && emailVerified)) {
+                    setBindModalType('email');
+                    setBindModalAction('bind');
+                    setShowBindModal(true);
+                  }
+                }}
+                disabled={Boolean(email && emailVerified)}
+                className={`flex w-full items-center gap-3 py-2.5 text-left text-[13px] transition-colors ${
+                  email && emailVerified
+                    ? 'cursor-default text-[var(--ink-2)]'
+                    : 'cursor-pointer rounded-[var(--rad-xs)] px-1.5 text-[var(--ink-1)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
+                    email && emailVerified
+                      ? 'bg-[var(--ok-soft)] text-[var(--ok)]'
+                      : 'bg-[var(--bg-sunken)] text-[var(--ink-3)]'
+                  }`}
+                >
+                  <Icon icon={email && emailVerified ? 'lucide:check' : 'lucide:plus'} width={12} height={12} />
+                </span>
+                <span className="truncate">
+                  <strong className="font-medium text-[var(--ink-1)]">电子邮箱</strong>
+                  <span className="text-[var(--ink-3)]"> · {email && emailVerified ? '已验证' : '点击绑定'}</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (!(phone && phoneVerified)) {
+                    setBindModalType('phone');
+                    setBindModalAction('bind');
+                    setShowBindModal(true);
+                  }
+                }}
+                disabled={Boolean(phone && phoneVerified)}
+                className={`flex w-full items-center gap-3 py-2.5 text-left text-[13px] transition-colors ${
+                  phone && phoneVerified
+                    ? 'cursor-default text-[var(--ink-2)]'
+                    : 'cursor-pointer rounded-[var(--rad-xs)] px-1.5 text-[var(--ink-1)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
+                    phone && phoneVerified
+                      ? 'bg-[var(--ok-soft)] text-[var(--ok)]'
+                      : 'bg-[var(--bg-sunken)] text-[var(--ink-3)]'
+                  }`}
+                >
+                  <Icon icon={phone && phoneVerified ? 'lucide:check' : 'lucide:plus'} width={12} height={12} />
+                </span>
+                <span className="truncate">
+                  <strong className="font-medium text-[var(--ink-1)]">手机绑定</strong>
+                  <span className="text-[var(--ink-3)]"> · {phone && phoneVerified ? '已绑定' : '点击绑定'}</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => { if (!twoFactorEnabled) handleOpen2FASetup(); }}
+                disabled={twoFactorEnabled}
+                className={`flex w-full items-center gap-3 py-2.5 text-left text-[13px] transition-colors ${
+                  twoFactorEnabled
+                    ? 'cursor-default text-[var(--ink-2)]'
+                    : 'cursor-pointer rounded-[var(--rad-xs)] px-1.5 text-[var(--ink-1)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
+                    twoFactorEnabled
+                      ? 'bg-[var(--ok-soft)] text-[var(--ok)]'
+                      : 'bg-[var(--bg-sunken)] text-[var(--ink-3)]'
+                  }`}
+                >
+                  <Icon icon={twoFactorEnabled ? 'lucide:check' : 'lucide:plus'} width={12} height={12} />
+                </span>
+                <span className="truncate">
+                  <strong className="font-medium text-[var(--ink-1)]">两步验证</strong>
+                  <span className="text-[var(--ink-3)]"> · {twoFactorEnabled ? '已开启' : '点击开启'}</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => { if (passkeys.length === 0) setShowPasskeyModal(true); }}
+                disabled={passkeys.length > 0}
+                className={`flex w-full items-center gap-3 py-2.5 last:pb-0 text-left text-[13px] transition-colors ${
+                  passkeys.length > 0
+                    ? 'cursor-default text-[var(--ink-2)]'
+                    : 'cursor-pointer rounded-[var(--rad-xs)] px-1.5 text-[var(--ink-1)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
+                    passkeys.length > 0
+                      ? 'bg-[var(--ok-soft)] text-[var(--ok)]'
+                      : 'bg-[var(--bg-sunken)] text-[var(--ink-3)]'
+                  }`}
+                >
+                  <Icon icon={passkeys.length > 0 ? 'lucide:check' : 'lucide:plus'} width={12} height={12} />
+                </span>
+                <span className="truncate">
+                  <strong className="font-medium text-[var(--ink-1)]">通行密钥</strong>
+                  <span className="text-[var(--ink-3)]"> · {passkeys.length > 0 ? `${passkeys.length} 个` : '点击添加'}</span>
+                </span>
+              </button>
+            </div>
           </div>
         </Card>
 
+        {/* 快捷磁贴网格 */}
+        <div className="grid gap-3 @lg:grid-cols-2 @4xl:grid-cols-3">
+          {[
+            {
+              key: 'basic',
+              kind: 'anchor' as const,
+              href: '#sec-basic',
+              icon: 'lucide:user-round',
+              title: '个人资料',
+              desc: '昵称与唯一用户名',
+              soft: 'var(--accent-soft)',
+              fg: 'var(--accent)',
+            },
+            {
+              key: 'login',
+              kind: 'anchor' as const,
+              href: '#sec-login',
+              icon: 'lucide:key-round',
+              title: '登录方式',
+              desc: '密码、邮箱与通行密钥',
+              soft: 'var(--ok-soft)',
+              fg: 'var(--ok)',
+            },
+            {
+              key: 'social',
+              kind: 'anchor' as const,
+              href: '#sec-social',
+              icon: 'lucide:link-2',
+              title: '三方账号',
+              desc: '微信、GitHub 等关联',
+              soft: 'var(--bg-sunken)',
+              fg: 'var(--ink-1)',
+            },
+            {
+              key: 'sessions',
+              kind: 'route' as const,
+              href: '/sessions',
+              icon: 'lucide:monitor-smartphone',
+              title: '设备与会话',
+              desc: '管理并下线活跃设备',
+              soft: 'var(--warn-soft)',
+              fg: 'var(--warn)',
+            },
+            {
+              key: 'apps',
+              kind: 'route' as const,
+              href: '/authorized-apps',
+              icon: 'lucide:blocks',
+              title: '应用授权',
+              desc: '查看或撤销 OIDC 授权',
+              soft: 'var(--accent-soft)',
+              fg: 'var(--accent)',
+            },
+            {
+              key: 'logs',
+              kind: 'route' as const,
+              href: '/logs',
+              icon: 'lucide:scroll-text',
+              title: '安全日志',
+              desc: '追溯登录与变更记录',
+              soft: 'var(--ok-soft)',
+              fg: 'var(--ok)',
+            },
+          ].map((tile) => {
+            const tileCls =
+              'group flex items-start gap-3.5 rounded-[var(--rad-md)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 transition-all duration-150 hover:-translate-y-0.5 hover:border-[var(--border-default)] hover:bg-[var(--bg-hover)]';
+            const inner = (
+              <>
+                <span
+                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
+                  style={{ backgroundColor: tile.soft, color: tile.fg }}
+                >
+                  <Icon icon={tile.icon} width={18} height={18} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center justify-between gap-2 text-[14px] font-semibold text-[var(--ink-1)]">
+                    <span className="truncate">{tile.title}</span>
+                    <Icon
+                      icon="lucide:chevron-right"
+                      width={15}
+                      height={15}
+                      className="shrink-0 text-[var(--ink-3)] transition-transform group-hover:translate-x-0.5"
+                    />
+                  </span>
+                  <span className="mt-0.5 block truncate text-[12.5px] text-[var(--ink-3)]">
+                    {tile.desc}
+                  </span>
+                </span>
+              </>
+            );
+
+            return tile.kind === 'anchor' ? (
+              <a key={tile.key} href={tile.href} className={tileCls}>
+                {inner}
+              </a>
+            ) : (
+              <Link key={tile.key} href={tile.href} className={tileCls}>
+                {inner}
+              </Link>
+            );
+          })}
+        </div>
+
+        <span id="sec-basic" className="block scroll-mt-20" />
         {/* 基础资料设置 */}
         <Card>
           <div className="mb-2 flex items-center justify-between">
@@ -1354,8 +1499,9 @@ export default function ProfilePage() {
           </div>
         </Card>
 
+        <span id="sec-social" className="block scroll-mt-20" />
         {/* Social Linked Accounts（Hairline 网格，不套卡片） */}
-        {visibleProviders.length > 0 && (
+        {visibleProviders.length > 0 ? (
           <Card>
             <h2 className="mb-4 text-[17px] font-semibold tracking-[-0.01em] text-[var(--ink-1)]">
               三方账号绑定
@@ -1438,6 +1584,15 @@ export default function ProfilePage() {
                 );
               })}
             </div>
+          </Card>
+        ) : (
+          <Card>
+            <h2 className="mb-1.5 text-[17px] font-semibold tracking-[-0.01em] text-[var(--ink-1)]">
+              三方账号绑定
+            </h2>
+            <p className="text-[13px] text-[var(--ink-3)]">
+              当前实例暂未启用第三方登录渠道，如需绑定请联系管理员在系统设置中配置。
+            </p>
           </Card>
         )}
 

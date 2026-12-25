@@ -9,10 +9,11 @@
 
 本系统采用 **Labs 门户 × AI Studio 工作台** 双层统一设计语言，在门户叙事感与控制台精密感之间形成清晰分工：
 
-1. **克制、以产品为主的门户层（`/` 与认证暗夜舞台）**：
-   - 门户画布固定采用暖米白展纸（`--labs-paper: #f3efea` / 深色 `#141517`），首屏采用墨绿径向暗夜舞台（叠加 `.labs-stage-dots` 点阵），认证侧面板采用暗夜舞台（`--labs-stage`）。
-   - 无多幕轮播、无飞入卡片、无滚动钉住与整页变色、无循环动画；首屏以静态、标注「界面示例」的产品界面切片呈现真实交互语义，能力区采用静态网格。
-   - **与 PayGate 主页区分**：SSO 使用墨绿舞台、登录/授权双卡叠放切片、横向 4 步认证链路时间线、单张大卡片双列列表式能力卡及暖米白居中收尾 CTA；PayGate 使用墨蓝舞台、收银台二维码切片、三张接入场景卡、6 格独立能力卡及深色收尾横条。
+1. **账号中心门户层（`/` 与认证暗夜舞台）**：
+   - 未登录门户画布固定采用暖米白展纸（`--labs-paper: #f3efea` / 深色 `#141517`），首屏叠极淡绿色径向晕染并直接嵌入真实可用的 `LoginForm`（`embedded` 模式），对标 Google 账号 / Apple 账户入口页；认证侧面板保留暗夜舞台（`--labs-stage`）。
+   - 顶栏 `LabsTopbar` 支持 `tone="light"`，在浅色首屏从首帧起即保持暖米白磨砂玻璃与深色文字，不闪烁。
+   - 无多幕轮播、无飞卡、无循环动画；仅在中段保留一段克制的桌面端 1:1 钉住横向画廊（`AccountGallery`，无分类切换、无整页变色，移动端降级为原生 `scroll-snap` 横滑），5 张静态窗口切片标注「界面示例」。
+   - **与 PayGate 主页区分**：SSO 聚焦统一账号入口、个人安全管理与用户中心体验；PayGate 聚焦收银台与商户接入后台。
 2. **AI Studio 工作台层（`(dashboard)/*`、表单与授权流）**：
    - 工作台采用纯净中性画布（浅色 `#ffffff` / 侧栏 `#f9fafb`，深色 `#131314` / 侧栏 `#191a1c`）。
    - 主按钮统一为 **墨黑反色全圆胶囊**（`--ink-btn` / `--on-ink-btn`），去掉旧式内凹阴影；次级按钮为 1px 发丝边框无阴影白卡。
@@ -51,14 +52,14 @@
 - **`Toast`**：深炭黑 Snackbar 风格（`bg-[var(--ink-btn)] text-[var(--on-ink-btn)]`），保留独立 Portal 与稳定定时器（`data-toast-layer` 防误关弹窗）。
 - **`ThemeToggle`**：全圆角触发按钮，支持 `compact`、`placement`（`'top' | 'bottom' | 'bottom-end' | 'top-end'`）与 `buttonClassName`。
 - **`CodeBlock`**：支持默认浅色与 `tone="dark"` 深炭黑代码卡（`rounded-[var(--rad-xl)]`）。
-- **`LabsTopbar` 与 `usePinScroll`**：保留门户透明白字 → 磨砂玻璃顶栏组件及平滑滚动工具；废弃的多幕轮播、宣言钉住、横滑画廊、巨型字标页脚及液态胶囊组件已移除。
+- **`LabsTopbar` 与 `usePinScroll`**：`LabsTopbar` 支持 `tone?: 'auto' | 'light'`（`auto` 随暗夜首屏自动切色，`light` 恒用画布磨砂玻璃）；`usePinScroll` 供 `AccountGallery` 实现桌面端 1:1 钉住横滑与平滑滚动。
 
 ---
 
 ## 4. 页面架构与外壳
 
 1. **门户首页（`/`）**：
-   - 未登录展示克制的产品导向门户：`LabsTopbar`（暗夜透明白字 → 暖米白磨砂玻璃）→ 墨绿舞台左文右图首屏（登录 + 授权确认叠放静态切片，标注「界面示例」）→ `#labs-flow` 横向 4 步认证链路时间线 → `#labs-capabilities` 单卡双列 hairline 8 项核心能力列表 → `#labs-dx` 开发者接入区（真实 OIDC / CLI 设备码 / 小程序 SDK 示例）→ 暖米白底居中收尾 CTA → 紧凑单行页脚。
+   - 未登录展示账号中心入口页：`LabsTopbar`（`tone="light"` 暖米白磨砂玻璃）→ 暖米白首屏左文右真实登录卡（`LoginForm embedded`，右栏无「界面示例」标签）→ `#account-tiles` 6 项账号管理分类磁贴（跳转 `/login?redirect=...`）→ `#account-gallery`「账号中心一览」（桌面端 1:1 钉住横滑 5 张窗口切片，移动端原生横滑）→ 安全承诺 3 列圆角条 → 精简 `#labs-dx` 开发者接入区 → 四列页脚与版权行。
    - 已登录保持自动跳转 `/profile` 逻辑不变。
 2. **认证页与外部授权/异常页**：
    - `(auth)/layout.tsx` 右侧 `BrandPanel` 使用暗夜舞台面板（`var(--labs-stage)` + `.labs-stage-dots` + `SSO · IDENTITY HUB` 眉标 + 3 张悬浮玻璃卡）。
@@ -67,6 +68,7 @@
    - 由 `WorkspaceShell` 接管：桌面端左侧 `w-64` 浅灰侧栏 + 全圆角导航胶囊 + 分组小标题 + 底部快捷链接与用户卡（含 `compact ThemeToggle` 与退出）+ 右侧 `h-14` 粘性标题栏（含 `CommandPalette` 搜索框 + `⌘K`）。
    - **三栏自适应（≥1280px）**：`xl` 及以上恢复显示右侧 `288px` 模块栏（`ModulesSlot`），并放宽主容器至 `max-w-[1360px]`；主栏容器标记 `@container`，内部栅格与卡片使用 `@lg:` / `@2xl:` / `@4xl:` 容器查询断点，避免 1280–1440px 下被挤压折行；宽表格在卡片内 `overflow-x-auto` 横向滚动。
    - 移动端为 `h-14` 粘性顶栏 + 左侧 Radix Dialog 滑出抽屉。
+   - **`/profile` 账号首页布局**：页头 `PageHeadPortal` 为居中欢迎区（`88px` 可点击头像 + 欢迎标题 + 副文 + 徽章）；主栏顶部为「账号安全检查」卡（左侧盾牌/动态标题/`88px` 圆环，右侧 5 项可交互检查）与 6 个快捷磁贴网格（`@lg:grid-cols-2 @4xl:grid-cols-3`）；右栏保留「最近活动」与脱敏「账号信息」键值卡。
    - 完整保留 `SECTIONS` 分组、活跃会话/用户计数胶囊、`HeadSlot`、`ModulesSlot`、`sso_rail` localStorage 与 `sso:rail-toggle` 事件。
 
 ---

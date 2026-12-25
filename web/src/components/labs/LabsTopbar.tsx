@@ -19,13 +19,16 @@ export interface LabsTopbarProps {
   nav: LabsNavItem[];
   actions?: React.ReactNode | ((ctx: { overHero: boolean; iconBtnClass: string }) => React.ReactNode);
   heroId?: string;
+  /** 顶栏色调模式：auto 随暗夜首屏自动切色；light 恒用画布磨砂玻璃与深色文字（浅色首屏专用） */
+  tone?: 'auto' | 'light';
   activeSection?: string;
   mobileFooter?: React.ReactNode;
   mobileActions?: React.ReactNode;
 }
 
 /**
- * 门户顶栏：在首屏暗夜舞台上保持透明白字，滚出首屏（rect.bottom <= 56）后切换为画布磨砂玻璃与墨黑激活态。
+ * 门户顶栏：在首屏暗夜舞台上保持透明白字，滚出首屏（rect.bottom <= 64）后切换为画布磨砂玻璃与墨黑激活态。
+ * 当 tone="light" 时首帧起即恒定为画布磨砂玻璃，不注册滚动监听，避免浅色首屏出现白字闪烁。
  * 所有颜色通过显式类名控制，严禁 [&_button]:text-white 穿透写法。
  */
 export const LabsTopbar: React.FC<LabsTopbarProps> = ({
@@ -34,24 +37,28 @@ export const LabsTopbar: React.FC<LabsTopbarProps> = ({
   nav,
   actions,
   heroId = 'stage-hero',
+  tone = 'auto',
   activeSection,
   mobileFooter,
   mobileActions,
 }) => {
-  const [overHero, setOverHero] = useState(true);
+  const [heroVisible, setHeroVisible] = useState(tone === 'auto');
   const [menuOpen, setMenuOpen] = useState(false);
 
+  const overHero = tone === 'light' ? false : heroVisible;
+
   useEffect(() => {
+    if (tone === 'light') return;
     let rafId = 0;
     const check = () => {
       rafId = 0;
       const heroEl = document.getElementById(heroId);
       if (!heroEl) {
-        setOverHero(false);
+        setHeroVisible(false);
         return;
       }
       const rect = heroEl.getBoundingClientRect();
-      setOverHero(rect.bottom > 64);
+      setHeroVisible(rect.bottom > 64);
     };
     const schedule = () => {
       if (!rafId) rafId = window.requestAnimationFrame(check);
@@ -64,7 +71,7 @@ export const LabsTopbar: React.FC<LabsTopbarProps> = ({
       window.removeEventListener('resize', schedule);
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [heroId]);
+  }, [heroId, tone]);
 
   const scrollToTarget = (targetId: string) => {
     const el = document.getElementById(targetId);
