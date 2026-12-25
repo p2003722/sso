@@ -3,6 +3,10 @@
 import { useEffect } from 'react';
 import { setupFetchInterceptor } from '@/lib/fetch-interceptor';
 import { applyThemeMode, getThemeMode } from '@/lib/theme';
+import { registerOfflineIcons } from '@/lib/icons-bundle';
+
+// 模块加载即注册离线图标子集，确保首帧与无外网/内网代理环境下图标零闪烁立即可用
+registerOfflineIcons();
 
 export default function ClientInit() {
   useEffect(() => {
