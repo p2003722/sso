@@ -18,18 +18,18 @@ function CallbackHandler() {
     const redirect = validateRedirect(searchParams.get('redirect'));
 
     if (status === 'login_success') {
-      navigateAfterAuth(router, redirect || '/profile', { fromLogin: true });
+      navigateAfterAuth(router, redirect || '/home', { fromLogin: true });
     } else if (status === 'bind_success') {
       router.replace(`/profile?bind=success${provider ? `&provider=${encodeURIComponent(provider)}` : ''}`);
     } else if (status === 'bind_error') {
       router.replace(`/profile?bind=error&error=${encodeURIComponent(error || '')}`);
     } else if (status === '2fa') {
       router.replace(
-        `/2fa?user_id=${encodeURIComponent(userId)}&temp_token=${encodeURIComponent(tempToken)}&redirect=${encodeURIComponent(redirect || '/profile')}`,
+        `/2fa?user_id=${encodeURIComponent(userId)}&temp_token=${encodeURIComponent(tempToken)}&redirect=${encodeURIComponent(redirect || '/home')}`,
       );
     } else if (status === '2fa_setup') {
       router.replace(
-        `/2fa/setup?user_id=${encodeURIComponent(userId)}&temp_token=${encodeURIComponent(tempToken)}&redirect=${encodeURIComponent(redirect || '/profile')}`,
+        `/2fa/setup?user_id=${encodeURIComponent(userId)}&temp_token=${encodeURIComponent(tempToken)}&redirect=${encodeURIComponent(redirect || '/home')}`,
       );
     } else if (status === 'social_bind') {
       const redirectQuery = redirect ? `&redirect=${encodeURIComponent(redirect)}` : '';

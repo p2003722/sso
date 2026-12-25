@@ -251,7 +251,7 @@ function Forced2FASetupForm() {
         <div className="mx-auto mb-5 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--err-soft)] text-[var(--err)]">
           <Icon icon="lucide:alert-circle" width={24} height={24} />
         </div>
-        <h1 className="text-[22px] font-semibold text-[var(--ink-1)]">初始化错误</h1>
+        <h2 className="text-[18px] font-medium text-[var(--ink-1)]">初始化错误</h2>
         <p className="mt-2 mb-6 text-[14px] text-[var(--ink-2)]">{error}</p>
         <Button variant="primary" fullWidth onClick={() => router.replace('/login')}>
           返回登录
@@ -307,9 +307,9 @@ function Forced2FASetupForm() {
         <Icon icon={titleInfo.icon} width={22} height={22} />
       </div>
 
-      <h1 className="text-center text-[24px] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
+      <h2 className="text-center text-[18px] font-medium leading-[1.35] text-[var(--ink-1)]">
         {titleInfo.title}
-      </h1>
+      </h2>
       <p className="mt-1.5 mb-5 text-center text-[13.5px] leading-relaxed text-[var(--ink-2)]">
         {titleInfo.subtitle}
       </p>

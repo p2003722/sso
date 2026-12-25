@@ -88,7 +88,7 @@ export function formatUA(ua: string): string {
  * Only allows same-origin relative paths.
  */
 export function validateRedirect(redirect: string | null): string {
-  const fallback = '/profile';
+  const fallback = '/home';
   if (!redirect) return fallback;
 
   // Only allow relative paths starting with /

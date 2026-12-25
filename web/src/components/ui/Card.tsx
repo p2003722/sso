@@ -36,13 +36,13 @@ const Card = forwardRef<HTMLDivElement, CardProps>(function Card(
 
   const variantClasses: Record<'default' | 'elevated' | 'dark' | 'interactive', string> = {
     default:
-      'border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-ambient)]',
+      'bg-[var(--bg-surface)] shadow-[var(--shadow-ambient)]',
     elevated:
-      'border border-[var(--border-hairline)] bg-[var(--bg-elevated)] shadow-[var(--shadow-overlay)]',
+      'bg-[var(--bg-elevated)] shadow-[var(--shadow-overlay)]',
     dark:
       'border border-white/10 bg-[var(--dark-card-bg)] text-[var(--dark-card-ink)] shadow-[var(--shadow-ambient)]',
     interactive:
-      'border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-ambient)]',
+      'bg-[var(--bg-surface)] shadow-[var(--shadow-ambient)]',
   };
 
   return (
@@ -63,10 +63,10 @@ const Card = forwardRef<HTMLDivElement, CardProps>(function Card(
       }
       style={style}
       className={cn(
-        'relative rounded-[var(--rad-lg)] transition-[border-color,background-color] duration-150 ease-[var(--ease-out)]',
+        'relative rounded-[20px] transition-[border-color,background-color,box-shadow] duration-150 ease-[var(--ease-out)]',
         variantClasses[variant],
         paddingClasses[resolvedPadding],
-        isInteractive && 'cursor-pointer hover:border-[var(--border-default)]',
+        isInteractive && 'cursor-pointer hover:bg-[var(--bg-hover)]/45',
         className,
       )}
       {...props}

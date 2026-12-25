@@ -50,8 +50,13 @@ export default function DashboardLayout({
       }
       window.dispatchEvent(new Event('sso:rail-change'));
     };
+    const openPalette = () => setPaletteOpen(true);
     window.addEventListener('sso:rail-toggle', toggle);
-    return () => window.removeEventListener('sso:rail-toggle', toggle);
+    window.addEventListener('sso:open-palette', openPalette);
+    return () => {
+      window.removeEventListener('sso:rail-toggle', toggle);
+      window.removeEventListener('sso:open-palette', openPalette);
+    };
   }, []);
 
   useEffect(() => {

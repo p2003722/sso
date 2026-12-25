@@ -6,8 +6,17 @@ export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // 检查需要登录的路径
-  const protectedPaths = ['/profile', '/admin', '/sessions'];
-  const isProtected = protectedPaths.some(p => pathname.startsWith(p));
+  const protectedPaths = [
+    '/home',
+    '/profile',
+    '/security',
+    '/orders',
+    '/authorized-apps',
+    '/logs',
+    '/admin',
+    '/sessions',
+  ];
+  const isProtected = protectedPaths.some((p) => pathname.startsWith(p));
 
   if (isProtected && !sessionCookie) {
     const loginUrl = new URL('/login', request.url);
@@ -20,8 +29,13 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    '/profile/:path*', 
-    '/admin/:path*', 
-    '/sessions/:path*'
+    '/home/:path*',
+    '/profile/:path*',
+    '/security/:path*',
+    '/orders/:path*',
+    '/authorized-apps/:path*',
+    '/logs/:path*',
+    '/admin/:path*',
+    '/sessions/:path*',
   ],
 };

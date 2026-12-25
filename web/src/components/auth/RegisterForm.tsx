@@ -23,7 +23,7 @@ export default function RegisterForm() {
         if (res.ok && active) {
           refreshUser().then(() => {
             if (active) {
-              router.replace('/profile');
+              router.replace('/home');
             }
           });
         }
@@ -145,7 +145,7 @@ export default function RegisterForm() {
       }
 
       await refreshUser();
-      router.replace('/profile');
+      router.replace('/home');
     } catch (err) {
       setError(err instanceof Error ? err.message : '注册失败，请重试');
     } finally {
@@ -155,13 +155,6 @@ export default function RegisterForm() {
 
   return (
     <div className="w-full">
-      <h1 className="text-[28px] font-semibold leading-[1.22] tracking-[-0.01em] text-[var(--ink-1)]">
-        创建账号
-      </h1>
-      <p className="mt-1.5 mb-6 text-[14.5px] text-[var(--ink-2)]">
-        注册新账号以开始使用统一身份服务
-      </p>
-
       {error && (
         <div
           role="alert"

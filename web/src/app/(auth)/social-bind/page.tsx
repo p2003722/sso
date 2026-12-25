@@ -449,9 +449,9 @@ function SocialBindContent() {
           </div>
         )}
 
-        <h1 className="text-[22px] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
+        <h2 className="text-[17px] font-medium leading-[1.35] text-[var(--ink-1)]">
           关联或注册账户
-        </h1>
+        </h2>
         <p className="mt-1.5 text-[13.5px] leading-relaxed text-[var(--ink-2)]">
           您已通过 {getProviderName(providerParam)} 身份验证。请选择绑定现有账户或直接创建新账户。
         </p>

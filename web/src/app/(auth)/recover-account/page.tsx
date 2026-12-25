@@ -66,9 +66,9 @@ function RecoverAccountContent() {
 
   return (
     <div className="w-full">
-      <h1 className="text-[28px] font-semibold leading-[1.22] tracking-[-0.01em] text-[var(--ink-1)]">
+      <h2 className="text-[17px] font-medium leading-[1.35] text-[var(--ink-1)]">
         找回并恢复账号
-      </h1>
+      </h2>
       <p className="mt-1.5 mb-5 text-[14.5px] text-[var(--ink-2)]">
         账号：<span className="font-semibold text-[var(--ink-1)]">{username || '未知用户'}</span>
       </p>

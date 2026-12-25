@@ -19,9 +19,9 @@ export function ModuleCard({
   children: ReactNode;
 }) {
   return (
-    <Card padding="sm" className="px-5 py-4">
+    <Card padding="sm" className="rounded-[20px] px-5 py-4">
       <div className="mb-3 flex items-center justify-between gap-2">
-        <h2 className="text-[14px] font-semibold text-[var(--ink-1)]">{title}</h2>
+        <h2 className="text-[14px] font-medium text-[var(--ink-1)]">{title}</h2>
         {action}
       </div>
       {children}

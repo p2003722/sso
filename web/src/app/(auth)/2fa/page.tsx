@@ -210,9 +210,9 @@ function TwoFactorForm() {
         <Icon icon="lucide:lock" width={22} height={22} />
       </div>
 
-      <h1 className="text-center text-[26px] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
-        两步验证
-      </h1>
+      <h2 className="text-center text-[18px] font-medium leading-[1.35] text-[var(--ink-1)]">
+        请完成二次身份验证
+      </h2>
 
       {!isBackupMode && availableMethods.length > 1 && (
         <div className="mt-5">

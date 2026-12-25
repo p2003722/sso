@@ -277,10 +277,10 @@ export default function OrdersPage() {
       )}
 
       <PageHeadPortal>
-        <div className="border-b border-[var(--border-hairline)] pb-4">
+        <div className="pb-1">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h1 className="text-[clamp(22px,2.4vw,28px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
+              <h1 className="text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
                 付款与订单
               </h1>
               <p className="mt-1 text-[14px] text-[var(--ink-2)]">
@@ -661,46 +661,76 @@ export default function OrdersPage() {
               )}
             </dl>
 
-            {/* 退款记录 */}
+            {/* Stripe 式资金事件时间轴 */}
             <div>
-              <h3 className="mb-2 text-[13.5px] font-medium text-[var(--ink-1)]">退款记录</h3>
-              {detailData.refunds.length === 0 ? (
-                <p className="rounded-[var(--rad-sm)] bg-[var(--bg-rail)] px-3.5 py-3 text-[12.5px] text-[var(--ink-3)]">
-                  该订单暂无退款记录
-                </p>
-              ) : (
-                <div className="divide-y divide-[var(--border-hairline)] rounded-[var(--rad-sm)] border border-[var(--border-hairline)]">
-                  {detailData.refunds.map((ref) => {
-                    const rst = REFUND_STATUS_META[ref.status] || {
-                      label: ref.status,
-                      variant: 'default' as BadgeVariant,
-                    };
-                    return (
-                      <div key={ref.refund_no} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-[12.5px]">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="tnum font-mono text-[12px] text-[var(--ink-1)]">
-                              {ref.refund_no}
-                            </span>
-                            <Badge variant={rst.variant}>{rst.label}</Badge>
-                          </div>
-                          {ref.reason && (
-                            <div className="mt-1 text-[var(--ink-3)]">原因：{ref.reason}</div>
-                          )}
-                        </div>
-                        <div className="text-right">
-                          <div className="tnum font-medium text-[var(--ink-1)]">
-                            {formatFen(ref.amount, detailData.order.currency)}
-                          </div>
-                          <div className="tnum text-[11.5px] text-[var(--ink-3)]">
-                            {formatTime(ref.succeeded_at || ref.created_at)}
-                          </div>
-                        </div>
+              <h3 className="mb-3 text-[13.5px] font-medium text-[var(--ink-1)]">资金事件时间轴</h3>
+              <ol className="relative space-y-3.5 border-l border-[var(--border-hairline)] pl-5 text-[12.5px]">
+                <li className="relative">
+                  <span className="absolute -left-[25px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--bg-elevated)] bg-[var(--ink-3)]" />
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="font-medium text-[var(--ink-1)]">订单创建</span>
+                    <span className="tnum text-[11.5px] text-[var(--ink-3)]">
+                      {formatTime(detailData.order.created_at)}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 text-[var(--ink-3)]">
+                    应付金额 {formatFen(detailData.order.amount, detailData.order.currency)}
+                  </div>
+                </li>
+
+                {detailData.order.paid_at && (
+                  <li className="relative">
+                    <span className="absolute -left-[25px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--bg-elevated)] bg-[var(--ok)]" />
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="font-medium text-[var(--ink-1)]">支付成功</span>
+                      <span className="tnum text-[11.5px] text-[var(--ink-3)]">
+                        {formatTime(detailData.order.paid_at)}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[var(--ink-3)]">
+                      {(detailData.order.channel && CHANNEL_LABELS[detailData.order.channel]) || '支付完成'}
+                      {detailData.order.transaction_id ? ` · ${detailData.order.transaction_id}` : ''}
+                    </div>
+                  </li>
+                )}
+
+                {detailData.refunds.map((ref) => {
+                  const rst = REFUND_STATUS_META[ref.status] || {
+                    label: ref.status,
+                    variant: 'default' as BadgeVariant,
+                  };
+                  return (
+                    <li key={ref.refund_no} className="relative">
+                      <span className="absolute -left-[25px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--bg-elevated)] bg-[var(--accent)]" />
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <span className="inline-flex flex-wrap items-center gap-2 font-medium text-[var(--ink-1)]">
+                          <span>退款 {formatFen(ref.amount, detailData.order.currency)}</span>
+                          <Badge variant={rst.variant}>{rst.label}</Badge>
+                        </span>
+                        <span className="tnum text-[11.5px] text-[var(--ink-3)]">
+                          {formatTime(ref.succeeded_at || ref.created_at)}
+                        </span>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
+                      <div className="tnum mt-0.5 text-[var(--ink-3)]">
+                        {ref.refund_no}
+                        {ref.reason ? ` · ${ref.reason}` : ''}
+                      </div>
+                    </li>
+                  );
+                })}
+
+                {detailData.order.closed_at && (
+                  <li className="relative">
+                    <span className="absolute -left-[25px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--bg-elevated)] bg-[var(--ink-3)]" />
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="font-medium text-[var(--ink-1)]">订单关闭</span>
+                      <span className="tnum text-[11.5px] text-[var(--ink-3)]">
+                        {formatTime(detailData.order.closed_at)}
+                      </span>
+                    </div>
+                  </li>
+                )}
+              </ol>
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[var(--border-hairline)] pt-4">

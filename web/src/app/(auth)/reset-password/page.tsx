@@ -91,9 +91,9 @@ function ResetPasswordForm() {
         <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-[var(--ok-soft)] text-[var(--ok)]">
           <Icon icon="lucide:check" width={26} height={26} />
         </div>
-        <h1 className="text-[24px] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
+        <h2 className="text-[18px] font-medium leading-[1.35] text-[var(--ink-1)]">
           密码已重置
-        </h1>
+        </h2>
         <p className="mt-2 mb-6 text-[14px] text-[var(--ink-2)]">
           您的密码已成功重置，正在跳转到登录页…
         </p>
@@ -108,9 +108,9 @@ function ResetPasswordForm() {
 
   return (
     <div className="w-full">
-      <h1 className="text-[28px] font-semibold leading-[1.22] tracking-[-0.01em] text-[var(--ink-1)]">
-        重置密码
-      </h1>
+      <h2 className="text-[17px] font-medium leading-[1.35] text-[var(--ink-1)]">
+        设置新密码
+      </h2>
       <p className="mt-1.5 mb-6 text-[14.5px] text-[var(--ink-2)]">
         {isTokenMode
           ? '请为您的账号设置新密码'

@@ -98,7 +98,7 @@ describe('isCustomAppScheme 与 preparePostAuthRedirectUrl 跳转判定', () => 
       hardNavigate: false,
     });
     expect(preparePostAuthRedirectUrl('https://evil.example.com/phish')).toEqual({
-      url: '/profile',
+      url: '/home',
       hardNavigate: false,
     });
   });

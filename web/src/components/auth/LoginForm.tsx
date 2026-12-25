@@ -6,7 +6,6 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
-import SegmentedControl from '@/components/ui/SegmentedControl';
 import SocialLoginButtons from './SocialLoginButtons';
 import RelayLoginModal from './RelayLoginModal';
 import WeChatSeamlessGuide from './WeChatSeamlessGuide';
@@ -92,13 +91,6 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [countdown, setCountdown] = useState(0);
-
-  const tabs: { key: LoginTab; label: string; icon: string }[] = [
-    { key: 'password', label: '密码', icon: 'lucide:key' },
-    { key: 'email_code', label: '邮箱', icon: 'lucide:mail' },
-    { key: 'sms_code', label: '短信', icon: 'lucide:smartphone' },
-    { key: 'webauthn', label: '通行密钥', icon: 'lucide:fingerprint' },
-  ];
 
   const getRedirectUrl = useCallback(() => {
     return validateRedirect(searchParams.get('redirect') || searchParams.get('return_to'));
@@ -409,48 +401,29 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
             </div>
           )}
 
-          {embedded ? (
-            <div className="mb-1">
-              <h2 className="text-[19px] font-medium leading-[1.3] text-[var(--ink-1)]">
-                选择验证方式
-              </h2>
-            </div>
-          ) : (
-            <>
-              <h1 className="text-[28px] font-normal leading-[1.25] text-[var(--ink-1)]">
-                登录
-              </h1>
-              <p className="mt-1.5 text-[14.5px] text-[var(--ink-2)]">
-                使用你的统一账号以继续访问服务
+          {activeTab !== 'password' && (
+            <div className="mb-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('password');
+                  setError('');
+                  setCode('');
+                }}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full py-1 text-[13px] font-medium text-[var(--accent)] hover:underline"
+              >
+                <Icon icon="lucide:arrow-left" width={14} height={14} />
+                <span>返回密码登录</span>
+              </button>
+              <p className="mt-1 text-[13px] text-[var(--ink-3)]">
+                {activeTab === 'email_code'
+                  ? '输入已绑定邮箱接收登录验证码'
+                  : activeTab === 'sms_code'
+                    ? '输入已绑定手机号接收短信验证码'
+                    : '使用设备指纹、面容或安全密钥免密验证'}
               </p>
-            </>
+            </div>
           )}
-
-          <div className={embedded ? 'mt-3 mb-5 min-w-0' : 'mt-6 mb-5 min-w-0'}>
-            <SegmentedControl<LoginTab>
-              size={embedded ? 'sm' : 'md'}
-              className={
-                embedded
-                  ? 'max-sm:[&_[role=tab]]:gap-1 max-sm:[&_[role=tab]]:px-2'
-                  : undefined
-              }
-              options={tabs.map((tab) => ({
-                key: tab.key,
-                label: tab.label,
-                icon: <Icon icon={tab.icon} width={14} height={14} />,
-              }))}
-              value={activeTab}
-              onChange={(newTab) => {
-                setActiveTab(newTab);
-                setError('');
-                if (newTab === 'webauthn') {
-                  setTimeout(() => {
-                    handlePasskeyLogin();
-                  }, 100);
-                }
-              }}
-            />
-          </div>
 
           {error && (
             <div
@@ -616,36 +589,78 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
             )}
 
             {activeTab !== 'webauthn' && (
-              <Button
-                type="submit"
-                variant="primary"
-                fullWidth
-                size="lg"
-                loading={loading}
-                className="mt-1"
+              <div
+                className={
+                  activeTab === 'password' && webAuthnSupported
+                    ? 'mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-2'
+                    : 'mt-2'
+                }
               >
-                登录
-              </Button>
-            )}
+                <Button
+                  type="submit"
+                  variant="primary"
+                  fullWidth
+                  size="lg"
+                  loading={loading}
+                >
+                  登录
+                </Button>
 
-            {activeTab === 'password' && webAuthnSupported && (
-              <Button
-                type="button"
-                variant="secondary"
-                fullWidth
-                size="lg"
-                disabled={loading}
-                onClick={handlePasskeyLogin}
-                icon={<Icon icon="lucide:fingerprint" width={17} height={17} className="text-[var(--accent)]" />}
-              >
-                使用通行密钥登录
-              </Button>
+                {activeTab === 'password' && webAuthnSupported && (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={handlePasskeyLogin}
+                    className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[var(--contrast-btn)] px-5 text-[14.5px] font-medium text-[var(--on-contrast-btn)] transition hover:opacity-90 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Icon icon="lucide:fingerprint" width={17} height={17} />
+                    <span>通过通行密钥登录</span>
+                  </button>
+                )}
+              </div>
             )}
           </form>
 
+          {/* 轻量次级验证方式切换行 */}
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[12.5px] text-[var(--ink-2)]">
+            {activeTab !== 'email_code' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('email_code');
+                  setError('');
+                  setCode('');
+                }}
+                className="cursor-pointer transition-colors hover:text-[var(--accent)]"
+              >
+                邮箱验证码登录
+              </button>
+            )}
+            {activeTab !== 'sms_code' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('sms_code');
+                  setError('');
+                  setCode('');
+                }}
+                className="cursor-pointer transition-colors hover:text-[var(--accent)]"
+              >
+                短信验证码登录
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setRelayModalOpen(true)}
+              className="cursor-pointer transition-colors hover:text-[var(--accent)]"
+            >
+              跨端链接接力
+            </button>
+          </div>
+
           {activeProviders.length > 0 && (
             <>
-              <div className="my-6 flex items-center gap-3 text-[12px] text-[var(--ink-3)]">
+              <div className="my-5 flex items-center gap-3 text-[12px] text-[var(--ink-3)]">
                 <div className="h-px flex-1 bg-[var(--border-hairline)]" />
                 <span>或使用以下方式登录</span>
                 <div className="h-px flex-1 bg-[var(--border-hairline)]" />
@@ -653,17 +668,6 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
               <SocialLoginButtons activeProviders={activeProviders} />
             </>
           )}
-
-          <div className="mt-4 flex justify-center">
-            <button
-              type="button"
-              onClick={() => setRelayModalOpen(true)}
-              className="inline-flex max-w-full cursor-pointer items-center justify-center gap-1.5 rounded-[var(--rad-pill)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-center text-[12.5px] font-medium leading-snug text-[var(--ink-2)] transition-colors duration-150 hover:border-[var(--border-default)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
-            >
-              <Icon icon="lucide:link-2" width={14} height={14} className="text-[var(--accent)]" />
-              <span>不方便扫码？复制链接到微信或其他端登录</span>
-            </button>
-          </div>
 
           <RelayLoginModal
             open={relayModalOpen}
@@ -673,11 +677,14 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
           />
 
           {!embedded && (
-            <div className="mt-7 text-center text-[13.5px] text-[var(--ink-2)]">
-              还没有账号？{' '}
-              <Link href="/register" className="font-medium text-[var(--accent)] hover:underline">
-                立即注册
+            <div className="mt-6 flex items-center justify-between border-t border-[var(--border-hairline)] pt-4 text-[13.5px]">
+              <Link
+                href="/register"
+                className="rounded-full px-2.5 py-1.5 font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+              >
+                创建账号
               </Link>
+              <span className="text-[12px] text-[var(--ink-3)]">受安全加密保护</span>
             </div>
           )}
         </>

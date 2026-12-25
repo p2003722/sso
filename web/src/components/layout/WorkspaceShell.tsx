@@ -16,6 +16,8 @@ interface NavItem {
   href: string;
   label: string;
   icon: string;
+  circleIdle: string;
+  circleActive: string;
   meta?: 'sessions' | 'users';
 }
 
@@ -27,25 +29,107 @@ interface Section {
 
 const SECTIONS: Section[] = [
   {
-    title: '个人控制台',
+    title: '账号',
     items: [
-      { href: '/profile', label: '个人信息', icon: 'lucide:user' },
-      { href: '/orders', label: '付款与订单', icon: 'lucide:receipt-text' },
-      { href: '/authorized-apps', label: '应用授权', icon: 'lucide:link' },
-      { href: '/sessions', label: '会话管理', icon: 'lucide:monitor', meta: 'sessions' },
-      { href: '/logs', label: '安全日志', icon: 'lucide:file-text' },
+      {
+        href: '/home',
+        label: '首页',
+        icon: 'lucide:house',
+        circleIdle: 'bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff]',
+        circleActive: 'bg-[#0b57d0] text-white dark:bg-[#a8c7fa] dark:text-[#062e6f]',
+      },
+      {
+        href: '/profile',
+        label: '个人信息',
+        icon: 'lucide:id-card',
+        circleIdle: 'bg-[#c4eed0] text-[#072711] dark:bg-[#0f5223] dark:text-[#c4eed0]',
+        circleActive: 'bg-[#146c2e] text-white dark:bg-[#6dd58c] dark:text-[#0a3818]',
+      },
+      {
+        href: '/security',
+        label: '安全性与登录',
+        icon: 'lucide:shield-check',
+        circleIdle: 'bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff]',
+        circleActive: 'bg-[#00639b] text-white dark:bg-[#7fcfff] dark:text-[#003355]',
+      },
+      {
+        href: '/orders',
+        label: '付款与订单',
+        icon: 'lucide:wallet',
+        circleIdle: 'bg-[#e9ddff] text-[#21005d] dark:bg-[#4f378b] dark:text-[#e9ddff]',
+        circleActive: 'bg-[#6750a4] text-white dark:bg-[#d0bcff] dark:text-[#381e72]',
+      },
+      {
+        href: '/authorized-apps',
+        label: '关联的应用',
+        icon: 'lucide:blocks',
+        circleIdle: 'bg-[#d3e3fd] text-[#041e49] dark:bg-[#0842a0] dark:text-[#d3e3fd]',
+        circleActive: 'bg-[#1a73e8] text-white dark:bg-[#a8c7fa] dark:text-[#062e6f]',
+      },
+      {
+        href: '/sessions',
+        label: '设备与会话',
+        icon: 'lucide:monitor-smartphone',
+        circleIdle: 'bg-[#bcebef] text-[#002022] dark:bg-[#004f58] dark:text-[#bcebef]',
+        circleActive: 'bg-[#006874] text-white dark:bg-[#4fd8eb] dark:text-[#00363d]',
+        meta: 'sessions',
+      },
+      {
+        href: '/logs',
+        label: '安全日志',
+        icon: 'lucide:scroll-text',
+        circleIdle: 'bg-[#ffddb3] text-[#291800] dark:bg-[#693c00] dark:text-[#ffddb3]',
+        circleActive: 'bg-[#8b5000] text-white dark:bg-[#ffb951] dark:text-[#452b00]',
+      },
     ],
   },
   {
-    title: '平台安全管理',
+    title: '平台管理',
     adminOnly: true,
     items: [
-      { href: '/admin', label: '控制面板', icon: 'lucide:layout-dashboard' },
-      { href: '/admin/users', label: '用户管理', icon: 'lucide:users', meta: 'users' },
-      { href: '/admin/apps', label: '应用管理', icon: 'lucide:layout-grid' },
-      { href: '/admin/logs', label: '审计日志', icon: 'lucide:scroll-text' },
-      { href: '/admin/ai', label: 'AI 运维', icon: 'lucide:sparkles' },
-      { href: '/admin/settings', label: '系统设置', icon: 'lucide:settings' },
+      {
+        href: '/admin',
+        label: '控制面板',
+        icon: 'lucide:layout-dashboard',
+        circleIdle: 'bg-[#d3e3fd] text-[#041e49] dark:bg-[#0842a0] dark:text-[#d3e3fd]',
+        circleActive: 'bg-[#0b57d0] text-white dark:bg-[#a8c7fa] dark:text-[#062e6f]',
+      },
+      {
+        href: '/admin/users',
+        label: '用户管理',
+        icon: 'lucide:users',
+        circleIdle: 'bg-[#ffd8e4] text-[#31111d] dark:bg-[#633b48] dark:text-[#ffd8e4]',
+        circleActive: 'bg-[#984061] text-white dark:bg-[#ffb1c8] dark:text-[#5e1133]',
+        meta: 'users',
+      },
+      {
+        href: '/admin/apps',
+        label: '应用管理',
+        icon: 'lucide:layout-grid',
+        circleIdle: 'bg-[#e9ddff] text-[#21005d] dark:bg-[#4f378b] dark:text-[#e9ddff]',
+        circleActive: 'bg-[#6750a4] text-white dark:bg-[#d0bcff] dark:text-[#381e72]',
+      },
+      {
+        href: '/admin/logs',
+        label: '审计日志',
+        icon: 'lucide:file-text',
+        circleIdle: 'bg-[#ffddb3] text-[#291800] dark:bg-[#693c00] dark:text-[#ffddb3]',
+        circleActive: 'bg-[#8b5000] text-white dark:bg-[#ffb951] dark:text-[#452b00]',
+      },
+      {
+        href: '/admin/ai',
+        label: 'AI 运维',
+        icon: 'lucide:sparkles',
+        circleIdle: 'bg-[#c4eed0] text-[#072711] dark:bg-[#0f5223] dark:text-[#c4eed0]',
+        circleActive: 'bg-[#146c2e] text-white dark:bg-[#6dd58c] dark:text-[#0a3818]',
+      },
+      {
+        href: '/admin/settings',
+        label: '系统设置',
+        icon: 'lucide:settings',
+        circleIdle: 'bg-[#bcebef] text-[#002022] dark:bg-[#004f58] dark:text-[#bcebef]',
+        circleActive: 'bg-[#006874] text-white dark:bg-[#4fd8eb] dark:text-[#00363d]',
+      },
     ],
   },
 ];
@@ -77,10 +161,11 @@ interface WorkspaceShellProps {
 }
 
 /**
- * 控制台统一工作台外壳（AI Studio 风格）：
- * - 桌面端左侧 w-64 浅灰侧栏（支持通过 sso_rail 与 sso:rail-toggle 收起/展开）
- * - 保留既有 SECTIONS 分组、活跃会话/用户计数胶囊、CommandPalette 搜索框 + ⌘K、HeadSlot 与 ModulesSlot
- * - 移动端 h-14 粘性顶栏 + 左侧滑出抽屉
+ * 控制台统一外壳（Google 2026 M3 Expressive 无缝画布 + 智能三栏）：
+ * - 顶栏、侧栏、主画布统一 #f0f4f9 / #0f1012，无生硬竖/横分割线
+ * - 侧栏图标采用柔和马卡龙实心圆 + w-fit 淡蓝激活药丸
+ * - /home 隐藏顶栏搜索框（改用居中大搜索白胶囊）；其余页在顶栏显示浅灰蓝搜索胶囊
+ * - 仅当页面挂载 ModulesPortal 时在 xl 视口下启用右侧 288px 辅助模块栏
  */
 export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShellProps) {
   const pathname = usePathname();
@@ -89,6 +174,8 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
   const collapsed = useSyncExternalStore(subscribeRail, getRailSnapshot, getServerRailSnapshot);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [counts, setCounts] = useState<{ sessions?: number; users?: number }>({});
+
+  const isAccountHome = pathname === '/home';
 
   useEffect(() => {
     let active = true;
@@ -132,16 +219,19 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
   const initials = displayName.slice(0, 1).toUpperCase();
 
   const renderSidebarBody = (inDrawer: boolean) => (
-    <div className="flex h-full w-64 max-w-[84vw] shrink-0 flex-col justify-between border-r border-[var(--border-hairline)] bg-[var(--bg-rail)]">
-      {/* 顶部品牌区 */}
-      <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)]/80 px-4">
+    <div className="flex h-full w-64 max-w-[84vw] shrink-0 flex-col justify-between bg-[var(--bg-canvas)]">
+      {/* 顶部品牌区（无硬底线） */}
+      <div className="flex h-16 shrink-0 items-center justify-between gap-2 px-5">
         <Link
-          href="/profile"
+          href="/home"
           onClick={() => inDrawer && setMobileOpen(false)}
           className="flex min-w-0 items-center gap-2.5 text-[var(--ink-1)] transition-opacity hover:opacity-80"
         >
-          <BrandMark size={24} />
-          <span className="truncate text-[14px] font-semibold tracking-tight">SSO 账号中心</span>
+          <BrandMark
+            size={26}
+            className="rounded-[8px] !bg-[var(--contrast-btn)] !text-[var(--on-contrast-btn)]"
+          />
+          <span className="truncate text-[17px] font-medium tracking-[-0.01em]">SSO 账号</span>
         </Link>
 
         {inDrawer ? (
@@ -149,7 +239,7 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
             <button
               type="button"
               aria-label="关闭导航菜单"
-              className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--ink-1)]"
+              className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
             >
               <Icon icon="lucide:x" width={16} height={16} />
             </button>
@@ -160,21 +250,23 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
             onClick={toggleRailStorage}
             aria-label="收起侧边栏"
             title="收起侧边栏"
-            className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--ink-1)]"
+            className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
           >
             <Icon icon="lucide:panel-left-close" width={16} height={16} />
           </button>
         )}
       </div>
 
-      {/* 分组导航列表 */}
-      <div className="no-scrollbar flex-1 space-y-6 overflow-y-auto px-3 py-4">
-        {visibleSections.map((sec) => (
+      {/* M3 Expressive 彩色实心圆 + w-fit 激活药丸导航 */}
+      <div className="no-scrollbar flex-1 space-y-5 overflow-y-auto px-3 py-2">
+        {visibleSections.map((sec, idx) => (
           <div key={sec.title}>
-            <div className="mb-1.5 px-3 text-[11px] font-medium uppercase tracking-wider text-[var(--ink-3)]">
-              {sec.title}
-            </div>
-            <nav aria-label={`${sec.title}导航`} className="space-y-0.5">
+            {idx > 0 && (
+              <div className="mb-2 px-3.5 text-[11px] font-medium tracking-wide text-[var(--ink-3)]">
+                {sec.title}
+              </div>
+            )}
+            <nav aria-label={`${sec.title}导航`} className="flex flex-col items-start gap-1">
               {sec.items.map((item) => {
                 const isActive = pathname === item.href;
                 const meta = item.meta ? counts[item.meta] : undefined;
@@ -185,28 +277,28 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
                     onClick={() => inDrawer && setMobileOpen(false)}
                     aria-current={isActive ? 'page' : undefined}
                     className={cn(
-                      'flex w-full items-center gap-2.5 whitespace-nowrap rounded-full px-3 py-2 text-[13px] transition-colors',
+                      'group inline-flex w-fit max-w-full items-center gap-3 whitespace-nowrap rounded-full py-1 pl-1 pr-4 text-[13.5px] transition-colors',
                       isActive
                         ? 'bg-[var(--bg-active)] font-medium text-[var(--nav-active-ink)]'
-                        : 'font-normal text-[var(--ink-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]',
+                        : 'font-normal text-[var(--ink-1)] hover:bg-[var(--bg-hover)]',
                     )}
                   >
-                    <Icon
-                      icon={item.icon}
-                      width={17}
-                      height={17}
-                      className={
-                        isActive ? 'shrink-0 text-[var(--nav-active-ink)]' : 'shrink-0 text-[var(--ink-2)]'
-                      }
-                    />
-                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                    <span
+                      className={cn(
+                        'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors',
+                        isActive ? item.circleActive : item.circleIdle,
+                      )}
+                    >
+                      <Icon icon={item.icon} width={16} height={16} />
+                    </span>
+                    <span className="truncate">{item.label}</span>
                     {typeof meta === 'number' && meta > 0 && (
                       <span
                         className={cn(
-                          'tnum ml-auto rounded-[var(--rad-pill)] px-1.5 py-0.5 text-[11px] font-medium leading-none',
+                          'tnum ml-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-medium leading-none',
                           isActive
-                            ? 'bg-[var(--bg-surface)] text-[var(--ink-1)]'
-                            : 'bg-[var(--bg-sunken)] text-[var(--ink-3)]',
+                            ? 'bg-[var(--bg-surface)]/85 text-[var(--nav-active-ink)]'
+                            : 'bg-[var(--bg-sunken)] text-[var(--ink-2)]',
                         )}
                       >
                         {meta}
@@ -220,58 +312,25 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
         ))}
       </div>
 
-      {/* 底部快捷入口与用户信息卡（已移除 /device 开放入口） */}
-      <div className="space-y-2 border-t border-[var(--border-hairline)] px-3 py-3">
-        <div className="space-y-0.5">
+      {/* 极简底部页脚（无厚重灰盒、无 /device 入口） */}
+      <div className="px-5 py-4">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--ink-3)]">
           <Link
             href="/"
             onClick={() => inDrawer && setMobileOpen(false)}
-            className="flex w-full items-center gap-2.5 rounded-full px-3 py-1.5 text-[12.5px] text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
+            className="transition-colors hover:text-[var(--ink-1)]"
           >
-            <Icon icon="lucide:arrow-up-right" width={15} height={15} className="shrink-0" />
-            <span>返回门户</span>
+            门户首页
           </Link>
-        </div>
-
-        <div className="flex items-center justify-between gap-2 rounded-[var(--rad-sm)] bg-[var(--bg-sunken)]/70 px-2.5 py-2">
-          <Link
-            href="/profile"
-            onClick={() => inDrawer && setMobileOpen(false)}
-            className="flex min-w-0 flex-1 items-center gap-2.5 transition-opacity hover:opacity-85"
+          <span aria-hidden="true">·</span>
+          <a
+            href="/api/docs/ai"
+            target="_blank"
+            rel="noreferrer"
+            className="transition-colors hover:text-[var(--ink-1)]"
           >
-            {user?.avatar_url ? (
-              <img
-                src={user.avatar_url}
-                alt=""
-                className="h-7 w-7 shrink-0 rounded-full border border-[var(--border-hairline)] object-cover"
-              />
-            ) : (
-              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--ink-btn)] text-[11px] font-medium text-[var(--on-ink-btn)]">
-                {initials}
-              </span>
-            )}
-            <div className="min-w-0">
-              <div className="truncate text-[12px] font-medium text-[var(--ink-1)]">
-                {displayName}
-              </div>
-              <div className="truncate text-[10.5px] text-[var(--ink-3)]">
-                {user?.email || (isAdmin ? '平台管理员' : '个人账号')}
-              </div>
-            </div>
-          </Link>
-
-          <div className="flex shrink-0 items-center gap-0.5">
-            <ThemeToggle compact placement="top-end" />
-            <button
-              type="button"
-              onClick={() => void handleLogout()}
-              title="退出登录"
-              aria-label="退出登录"
-              className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--err-soft)] hover:text-[var(--err)]"
-            >
-              <Icon icon="lucide:log-out" width={14} height={14} />
-            </button>
-          </div>
+            文档
+          </a>
         </div>
       </div>
     </div>
@@ -280,10 +339,13 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
   return (
     <div className="flex min-h-[100dvh] w-full flex-col bg-[var(--bg-canvas)] text-[var(--ink-1)] md:flex-row">
       {/* 移动端粘性顶栏 */}
-      <header className="sticky top-0 z-40 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]/92 px-4 backdrop-blur-md md:hidden">
-        <Link href="/profile" className="flex min-w-0 shrink-0 items-center gap-2 text-[var(--ink-1)]">
-          <BrandMark size={24} />
-          <span className="truncate text-[14px] font-semibold tracking-tight">账号中心</span>
+      <header className="sticky top-0 z-40 flex h-14 shrink-0 items-center justify-between gap-2 bg-[var(--bg-canvas)]/92 px-4 backdrop-blur-md md:hidden">
+        <Link href="/home" className="flex min-w-0 shrink-0 items-center gap-2 text-[var(--ink-1)]">
+          <BrandMark
+            size={24}
+            className="rounded-[7px] !bg-[var(--contrast-btn)] !text-[var(--on-contrast-btn)]"
+          />
+          <span className="truncate text-[15px] font-medium tracking-[-0.01em]">SSO 账号</span>
         </Link>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -295,7 +357,7 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
           >
             <Icon icon="lucide:search" width={17} height={17} />
           </button>
-          <ThemeToggle />
+          <ThemeToggle buttonClassName="h-9 w-9 text-[var(--ink-2)] hover:text-[var(--ink-1)] hover:bg-[var(--bg-hover)]" />
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
@@ -313,13 +375,13 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
           <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-[2px] md:hidden" />
           <Dialog.Content className="anim-drawer-left fixed inset-y-0 left-0 z-50 flex outline-none md:hidden">
             <Dialog.Title className="sr-only">控制台导航菜单</Dialog.Title>
-            <Dialog.Description className="sr-only">选择个人控制台或平台安全管理页面</Dialog.Description>
+            <Dialog.Description className="sr-only">选择个人账号或平台安全管理页面</Dialog.Description>
             {renderSidebarBody(true)}
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
 
-      {/* 桌面端常驻侧栏（支持折叠） */}
+      {/* 桌面端常驻无边框侧栏（支持折叠） */}
       <aside
         aria-label="控制台侧边导航"
         aria-hidden={collapsed}
@@ -331,9 +393,9 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
         {renderSidebarBody(false)}
       </aside>
 
-      {/* 右侧粘性标题栏 + 主工作区 */}
+      {/* 右侧无缝主区（顶栏与画布同底色，无硬横线） */}
       <div className="flex min-h-[calc(100dvh-3.5rem)] min-w-0 flex-1 flex-col bg-[var(--bg-canvas)] md:min-h-[100dvh]">
-        <header className="sticky top-0 z-30 hidden h-14 shrink-0 items-center justify-between gap-4 border-b border-[var(--border-hairline)]/80 bg-[var(--bg-surface)]/85 px-6 backdrop-blur-md md:flex lg:px-8">
+        <header className="sticky top-0 z-30 hidden h-16 shrink-0 items-center justify-between gap-4 bg-[var(--bg-canvas)]/92 px-6 backdrop-blur-md md:flex lg:px-8">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             {collapsed && (
               <button
@@ -341,40 +403,60 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
                 onClick={toggleRailStorage}
                 aria-label="展开侧边栏"
                 title="展开侧边栏"
-                className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
+                className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
               >
-                <Icon icon="lucide:panel-left-open" width={16} height={16} />
+                <Icon icon="lucide:panel-left-open" width={17} height={17} />
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={onOpenPalette}
-              aria-label="打开命令面板与搜索"
-              className="flex h-9 w-full max-w-[420px] cursor-pointer items-center justify-between gap-3 rounded-[var(--rad-pill)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)]/60 px-3.5 text-[13px] text-[var(--ink-3)] transition-colors duration-150 hover:border-[var(--border-default)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-2)]"
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <Icon icon="lucide:search" width={15} height={15} className="shrink-0" />
-                <span className="truncate">搜索设置与功能，如：订单、密码、通行密钥…</span>
-              </span>
-              <kbd className="shrink-0 rounded-[var(--rad-xs)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono-cn text-[11px] font-medium text-[var(--ink-3)]">
-                ⌘K
-              </kbd>
-            </button>
+            {!isAccountHome && (
+              <button
+                type="button"
+                onClick={onOpenPalette}
+                aria-label="打开命令面板与搜索"
+                className="flex h-10 w-full max-w-[440px] cursor-pointer items-center justify-between gap-3 rounded-full bg-[var(--bg-sunken)] px-4 text-[13.5px] text-[var(--ink-2)] transition-colors duration-150 hover:bg-[var(--bg-hover)]"
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <Icon icon="lucide:search" width={16} height={16} className="shrink-0 text-[var(--ink-2)]" />
+                  <span className="truncate">搜索账号设置与订单…</span>
+                </span>
+                <kbd className="shrink-0 rounded-[6px] bg-[var(--bg-surface)]/80 px-1.5 py-0.5 font-mono-cn text-[11px] font-medium text-[var(--ink-3)]">
+                  ⌘K
+                </kbd>
+              </button>
+            )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <Link
-              href="/"
-              className="inline-flex h-8 items-center gap-1 rounded-full px-3 text-[12.5px] font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
+          <div className="flex shrink-0 items-center gap-1.5">
+            <ThemeToggle buttonClassName="h-9 w-9 text-[var(--ink-2)] hover:text-[var(--ink-1)] hover:bg-[var(--bg-hover)]" />
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              title="退出登录"
+              aria-label="退出登录"
+              className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--err-soft)] hover:text-[var(--err)]"
             >
-              <span>返回门户</span>
-              <Icon icon="lucide:arrow-up-right" width={13} height={13} />
+              <Icon icon="lucide:log-out" width={16} height={16} />
+            </button>
+            <Link
+              href="/home"
+              title={displayName}
+              aria-label="返回账号首页"
+              className="ml-1 inline-flex h-8 w-8 shrink-0 overflow-hidden rounded-full ring-2 ring-transparent transition hover:ring-[var(--border-default)]"
+            >
+              {user?.avatar_url ? (
+                <img src={user.avatar_url} alt={displayName} className="h-full w-full object-cover" />
+              ) : (
+                <span className="inline-flex h-full w-full items-center justify-center bg-[var(--ink-btn)] text-[12px] font-medium text-[var(--on-ink-btn)]">
+                  {initials}
+                </span>
+              )}
             </Link>
           </div>
         </header>
 
-        <main className="anim-page-in mx-auto w-full max-w-6xl min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8 xl:has-[.modules-sticky:not(:empty)]:max-w-[1360px]">
+        {/* 智能宽度分级：无 ModulesPortal 时清爽居中单列 (max-w-[780px])；有 ModulesPortal 时 xl 自动三栏 (max-w-[1280px]) */}
+        <main className="anim-page-in mx-auto w-full max-w-[780px] min-w-0 flex-1 px-4 pb-10 pt-2 sm:px-6 lg:px-8 has-[.modules-sticky:not(:empty)]:max-w-[1280px]">
           <HeadSlot />
           <div className="grid grid-cols-1 gap-6 xl:has-[.modules-sticky:not(:empty)]:grid-cols-[minmax(0,1fr)_288px]">
             <div className="@container min-w-0">{children}</div>

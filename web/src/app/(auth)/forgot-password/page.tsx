@@ -242,13 +242,13 @@ export default function ForgotPasswordPage() {
 
   return (
     <div className="w-full">
-      <h1 className="text-[28px] font-semibold leading-[1.22] tracking-[-0.01em] text-[var(--ink-1)]">
-        {step === 0 && '忘记密码'}
-        {step === 1 && '安全核验'}
-        {step === 2 && '身份验证'}
-        {step === 3 && '重置密码'}
+      <h2 className="text-[17px] font-medium leading-[1.35] text-[var(--ink-1)]">
+        {step === 0 && '验证账号'}
+        {step === 1 && '选择核验方式'}
+        {step === 2 && '输入验证码'}
+        {step === 3 && '设置新密码'}
         {step === 4 && '密码重置成功'}
-      </h1>
+      </h2>
 
       <p className="mt-1.5 mb-6 text-[14.5px] leading-relaxed text-[var(--ink-2)]">
         {step === 0 &&

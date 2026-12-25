@@ -37,27 +37,43 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
     const go = (path: string) => () => router.push(path);
     const list: Cmd[] = [
       {
+        id: 'home',
+        label: '前往：账号首页',
+        hint: '个人',
+        keywords: '首页 home 概览 搜索 建议',
+        icon: 'lucide:house',
+        run: go('/home'),
+      },
+      {
         id: 'profile',
         label: '前往：个人信息',
         hint: '个人',
-        keywords: '密码 修改密码 头像 昵称 邮箱 手机 通行密钥 passkey 2fa totp 双重验证 绑定',
-        icon: 'lucide:user',
+        keywords: '头像 昵称 用户名 邮箱 手机 资料 三方绑定',
+        icon: 'lucide:id-card',
         run: go('/profile'),
+      },
+      {
+        id: 'security',
+        label: '前往：安全性与登录',
+        hint: '个人',
+        keywords: '密码 修改密码 通行密钥 passkey 2fa totp 两步验证 注销',
+        icon: 'lucide:shield-check',
+        run: go('/security'),
       },
       {
         id: 'orders',
         label: '前往：付款与订单',
         hint: '个人',
         keywords: '订单 付款 支付 退款 账单 paygate',
-        icon: 'lucide:receipt-text',
+        icon: 'lucide:wallet',
         run: go('/orders'),
       },
       {
         id: 'apps-auth',
-        label: '前往：应用授权',
+        label: '前往：关联的应用',
         hint: '个人',
         keywords: '授权 第三方 应用 oauth 解绑 撤销',
-        icon: 'lucide:link',
+        icon: 'lucide:blocks',
         run: go('/authorized-apps'),
       },
       {
