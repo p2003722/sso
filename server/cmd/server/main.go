@@ -96,6 +96,7 @@ func main() {
 	agentService := service.NewAgentService(db, cfg)
 	aiopsService := service.NewAIOpsService(db, cfg)
 	llmService := service.NewLLMService(db, cfg.EncryptionKey)
+	paygateService := service.NewPayGateService(db, cfg)
 
 	// Initialize handlers
 	authHandler := handler.NewAuthHandler(authService, tokenService, emailService, smsService, db, cfg)
@@ -109,6 +110,7 @@ func main() {
 	docsHandler := handler.NewDocsHandler(db, cfg)
 	agentHandler := handler.NewAgentHandler(agentService, oauthService, tokenService, authService, emailService, smsService, db, cfg)
 	aiHandler := handler.NewAIHandler(aiopsService, llmService, userService, tokenService, db, cfg)
+	paygateHandler := handler.NewPayGateHandler(paygateService)
 
 	// 让 OAuth Token 端点能分发 device_code 与 client_credentials grant
 	oauthHandler.SetAgentHandler(agentHandler)
@@ -149,6 +151,7 @@ func main() {
 		docsHandler,
 		agentHandler,
 		aiHandler,
+		paygateHandler,
 		authMW,
 		sigManager,
 		func() string { return database.GetSetting(db, "frontend_url", cfg.FrontendURL) },

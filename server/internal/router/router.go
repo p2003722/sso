@@ -24,6 +24,7 @@ func New(
 	docsHandler *handler.DocsHandler,
 	agentHandler *handler.AgentHandler,
 	aiHandler *handler.AIHandler,
+	paygateHandler *handler.PayGateHandler,
 	authMiddleware *middleware.AuthMiddleware,
 	sigManager *middleware.SignatureManager,
 	frontendURLFunc func() string,
@@ -225,6 +226,9 @@ func New(
 			r.Post("/upload-avatar", userHandler.UploadAvatar)
 			r.Post("/cancel-account", userHandler.CancelAccount)
 			r.Get("/logs", userHandler.GetAuditLogs)
+			r.Get("/orders/status", paygateHandler.GetOrderServiceStatus)
+			r.Get("/orders", paygateHandler.ListOrders)
+			r.Get("/orders/{orderNo}", paygateHandler.GetOrderDetail)
 			r.Get("/agent-delegations", agentHandler.ListMyDelegations)
 			r.Get("/passkeys", passkeyHandler.ListPasskeys)
 			r.Delete("/passkeys/{id}", passkeyHandler.DeletePasskey)

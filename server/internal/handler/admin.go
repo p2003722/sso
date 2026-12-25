@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -877,6 +878,19 @@ func (h *AdminHandler) GetSystemSettings(w http.ResponseWriter, r *http.Request)
 	if _, ok := res[service.SettingPKCEMethodPolicy]; !ok {
 		res[service.SettingPKCEMethodPolicy] = service.PKCEPolicyS256Only
 	}
+	if _, ok := res[service.SettingPayGateEnabled]; !ok {
+		if h.cfg.PayGate.Enabled {
+			res[service.SettingPayGateEnabled] = "true"
+		} else {
+			res[service.SettingPayGateEnabled] = "false"
+		}
+	}
+	if _, ok := res[service.SettingPayGateBaseURL]; !ok {
+		res[service.SettingPayGateBaseURL] = h.cfg.PayGate.BaseURL
+	}
+	if _, ok := res[service.SettingPayGateSecret]; !ok && h.cfg.PayGate.QuerySecret != "" {
+		res[service.SettingPayGateSecret] = MaskSecret(h.cfg.PayGate.QuerySecret)
+	}
 
 	writeJSON(w, http.StatusOK, res)
 }
@@ -950,9 +964,24 @@ func (h *AdminHandler) UpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 				}
 			}
 
-			// 全局微信小程序 AppSecret：AES-256-GCM 加密存储；
+			if key == service.SettingPayGateEnabled {
+				if val != "true" && val != "false" {
+					return fmt.Errorf("无效的支付订单中心开关值，仅支持 true 或 false")
+				}
+			}
+
+			if key == service.SettingPayGateBaseURL && val != "" {
+				trimmed := strings.TrimRight(strings.TrimSpace(val), "/")
+				u, perr := url.Parse(trimmed)
+				if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+					return fmt.Errorf("支付网关地址必须是合法的 http/https URL")
+				}
+				val = trimmed
+			}
+
+			// 全局微信小程序 AppSecret / LLM API Key / PayGate 服务间密钥：AES-256-GCM 加密存储；
 			// 前端回填的掩码值（含 *）视为「不修改」，避免覆盖真实密钥。
-			if key == service.SettingMiniAppSecret || key == service.SettingLLMAPIKey {
+			if key == service.SettingMiniAppSecret || key == service.SettingLLMAPIKey || key == service.SettingPayGateSecret {
 				if strings.Contains(val, "*") {
 					continue
 				}
@@ -995,7 +1024,7 @@ func (h *AdminHandler) UpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 	if currentUser != nil {
 		meta := make(map[string]interface{})
 		for k, v := range req {
-			if k == "smtp_password" || k == "sms_access_secret" || k == service.SettingMiniAppSecret || k == service.SettingLLMAPIKey {
+			if k == "smtp_password" || k == "sms_access_secret" || k == service.SettingMiniAppSecret || k == service.SettingLLMAPIKey || k == service.SettingPayGateSecret {
 				meta[k] = "****"
 			} else {
 				meta[k] = v
@@ -1904,5 +1933,8 @@ func (h *AdminHandler) maskSensitiveSettings(res map[string]string) {
 	}
 	if v, ok := res[service.SettingLLMAPIKey]; ok && v != "" {
 		res[service.SettingLLMAPIKey] = MaskSecret(service.DecryptSecretWithKey(h.cfg.EncryptionKey, v))
+	}
+	if v, ok := res[service.SettingPayGateSecret]; ok && v != "" {
+		res[service.SettingPayGateSecret] = MaskSecret(service.DecryptSecretWithKey(h.cfg.EncryptionKey, v))
 	}
 }

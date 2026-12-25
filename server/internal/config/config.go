@@ -84,6 +84,16 @@ type Config struct {
 
 	// API Security Signature
 	SignKey string
+
+	// PayGate 支付网关用户订单查询回落配置（系统设置 DB 优先）
+	PayGate PayGateConfig
+}
+
+// PayGateConfig holds fallback settings for querying PayGate user orders.
+type PayGateConfig struct {
+	Enabled     bool
+	BaseURL     string
+	QuerySecret string
 }
 
 // OAuthProviderConfig holds OAuth credentials for a provider.
@@ -273,6 +283,12 @@ func Load() (*Config, error) {
 		TrustedProxyHops: trustedProxyHops,
 
 		SignKey: signKey,
+
+		PayGate: PayGateConfig{
+			Enabled:     parseBoolEnv(getEnv("PAYGATE_ENABLED", "false")),
+			BaseURL:     strings.TrimRight(strings.TrimSpace(getEnv("PAYGATE_BASE_URL", "")), "/"),
+			QuerySecret: strings.TrimSpace(getEnv("PAYGATE_QUERY_SECRET", "")),
+		},
 
 		GitHub: OAuthProviderConfig{
 			ClientID:     getEnv("GITHUB_CLIENT_ID", ""),
@@ -481,6 +497,15 @@ func getEnvInt(key string, fallback int) int {
 		return fallback
 	}
 	return n
+}
+
+func parseBoolEnv(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }
 
 func generateRandomPassword(length int) string {
