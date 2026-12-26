@@ -39,7 +39,7 @@ export default function NotFound() {
         </Button>
         <Link href="/">
           <Button variant="secondary" size="lg">
-            返回首页
+            返回账号中心
           </Button>
         </Link>
       </div>

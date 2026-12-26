@@ -1,8 +1,6 @@
 'use client';
 
-import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Icon } from '@iconify/react';
 import { BrandMark } from '@/components/ui/BrandMark';
 import ThemeToggle from '@/components/ui/ThemeToggle';
 
@@ -47,7 +45,7 @@ const COPYRIGHT_TEXT = process.env.NEXT_PUBLIC_COPYRIGHT || '© 2026 SSO Portal'
  * 认证页统一外壳（Google 2026 无顶栏纯白双栏卡片）：
  * - 全屏 #f0f4f9 / #0f1012 画布，无多余导航栏与竖分割线
  * - 左栏展示自有光谱点阵小徽标 + 页面动态主标题 + 短副文
- * - 卡外底部保留返回首页、主题切换与版权信息
+ * - 卡外底部保留协议发现/文档链接、主题切换与版权信息
  */
 export default function AuthLayout({
   children,
@@ -64,17 +62,13 @@ export default function AuthLayout({
       <main className="anim-page-in w-full max-w-[940px] rounded-[28px] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-ambient)] sm:p-10 lg:p-12">
         <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[0.82fr_1.18fr] lg:gap-14">
           <div className="min-w-0 lg:pt-2">
-            <Link
-              href="/"
-              aria-label="返回 SSO 账号中心首页"
-              className="inline-flex items-center gap-3 rounded-[14px] transition-opacity hover:opacity-85"
-            >
+            <div className="inline-flex items-center gap-3">
               <BrandMark
                 size={44}
                 className="rounded-[13px] !bg-[var(--contrast-btn)] !text-[var(--on-contrast-btn)] shadow-[0_6px_18px_rgb(15_23_42/0.14)] ring-4 ring-[var(--bg-sunken)]"
               />
               <span className="text-[13px] font-medium text-[var(--ink-2)]">SSO 账号中心</span>
-            </Link>
+            </div>
 
             <h1 className="mt-6 text-[clamp(28px,3.2vw,36px)] font-normal leading-[1.2] tracking-normal text-[var(--ink-1)]">
               {copy.title}
@@ -89,14 +83,24 @@ export default function AuthLayout({
       </main>
 
       <footer className="mt-5 flex w-full max-w-[940px] flex-wrap items-center justify-between gap-3 px-2 text-[12px] text-[var(--ink-3)]">
-        <div className="flex items-center gap-2">
-          <Link
-            href="/"
-            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12.5px] text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <a
+            href="/.well-known/openid-configuration"
+            target="_blank"
+            rel="noreferrer"
+            className="transition-colors hover:text-[var(--ink-1)]"
           >
-            <Icon icon="lucide:chevron-left" width={14} height={14} />
-            <span>返回首页</span>
-          </Link>
+            OIDC 发现
+          </a>
+          <span aria-hidden="true">·</span>
+          <a
+            href="/api/docs/ai"
+            target="_blank"
+            rel="noreferrer"
+            className="transition-colors hover:text-[var(--ink-1)]"
+          >
+            接入文档
+          </a>
           <ThemeToggle buttonClassName="h-8 w-8 text-[var(--ink-2)] hover:text-[var(--ink-1)] hover:bg-[var(--bg-hover)]" />
         </div>
 

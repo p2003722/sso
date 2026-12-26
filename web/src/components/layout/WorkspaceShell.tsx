@@ -315,21 +315,24 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
       {/* 极简底部页脚（无厚重灰盒、无 /device 入口） */}
       <div className="px-5 py-4">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--ink-3)]">
-          <Link
-            href="/"
+          <a
+            href="/.well-known/openid-configuration"
+            target="_blank"
+            rel="noreferrer"
             onClick={() => inDrawer && setMobileOpen(false)}
             className="transition-colors hover:text-[var(--ink-1)]"
           >
-            门户首页
-          </Link>
+            OIDC 发现
+          </a>
           <span aria-hidden="true">·</span>
           <a
             href="/api/docs/ai"
             target="_blank"
             rel="noreferrer"
+            onClick={() => inDrawer && setMobileOpen(false)}
             className="transition-colors hover:text-[var(--ink-1)]"
           >
-            文档
+            接入文档
           </a>
         </div>
       </div>
