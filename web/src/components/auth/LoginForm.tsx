@@ -725,7 +725,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                     <button
                       type="button"
                       onClick={() => void handlePasskeyLogin()}
-                      className="g-inline-link text-[14px]"
+                      className="cursor-pointer font-medium text-[var(--accent)] underline-offset-2 hover:underline"
                     >
                       通行密钥
                     </button>
@@ -733,7 +733,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                     <button
                       type="button"
                       onClick={() => setRelayModalOpen(true)}
-                      className="g-inline-link text-[14px]"
+                      className="cursor-pointer font-medium text-[var(--accent)] underline-offset-2 hover:underline"
                     >
                       跨端接力
                     </button>
@@ -745,7 +745,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                     <button
                       type="button"
                       onClick={() => setRelayModalOpen(true)}
-                      className="g-inline-link text-[14px]"
+                      className="cursor-pointer font-medium text-[var(--accent)] underline-offset-2 hover:underline"
                     >
                       跨端接力
                     </button>
