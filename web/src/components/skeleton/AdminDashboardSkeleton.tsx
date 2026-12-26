@@ -6,7 +6,7 @@ import Card from '@/components/ui/Card';
 export default function AdminDashboardSkeleton() {
   return (
     <div className="flex flex-col gap-5">
-      <div className="border-b border-[var(--border-hairline)] pb-4">
+      <div className="pb-1">
         <Skeleton variant="text" width="128px" height="28px" />
         <Skeleton variant="text" width="220px" height="14px" className="mt-2" />
       </div>

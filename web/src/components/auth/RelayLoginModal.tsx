@@ -13,7 +13,7 @@ import {
 } from '@/lib/social-providers';
 import { useAuth } from '@/hooks/useAuth';
 import { buildPasskeyPromptUrl, shouldPromptPasskeyEnroll } from '@/lib/passkey-prompt';
-import { cn, navigateAfterAuth } from '@/lib/utils';
+import { buildAuthQuerySuffix, cn, navigateAfterAuth } from '@/lib/utils';
 
 type RelayStatus = 'pending' | 'awaiting_confirm' | 'approved' | 'denied' | 'expired' | 'consumed';
 
@@ -32,6 +32,7 @@ interface RelayLoginModalProps {
   onClose: () => void;
   activeProviders: string[];
   redirectUrl: string;
+  addAccount?: boolean;
 }
 
 export default function RelayLoginModal({
@@ -39,6 +40,7 @@ export default function RelayLoginModal({
   onClose,
   activeProviders,
   redirectUrl,
+  addAccount = false,
 }: RelayLoginModalProps) {
   const router = useRouter();
   const { refreshUser } = useAuth();
@@ -169,16 +171,22 @@ export default function RelayLoginModal({
 
         if (data.requires_2fa) {
           onClose();
-          router.push(
-            `/2fa?user_id=${encodeURIComponent(data.user_id)}&temp_token=${encodeURIComponent(data.temp_token)}&redirect=${encodeURIComponent(redirectUrl)}`,
-          );
+          const query = buildAuthQuerySuffix({
+            redirect: redirectUrl,
+            addAccount,
+            extra: { user_id: data.user_id, temp_token: data.temp_token },
+          });
+          router.push(`/2fa?${query}`);
           return;
         }
         if (data.requires_2fa_setup) {
           onClose();
-          router.push(
-            `/2fa/setup?user_id=${encodeURIComponent(data.user_id)}&temp_token=${encodeURIComponent(data.temp_token)}&redirect=${encodeURIComponent(redirectUrl)}`,
-          );
+          const query = buildAuthQuerySuffix({
+            redirect: redirectUrl,
+            addAccount,
+            extra: { user_id: data.user_id, temp_token: data.temp_token },
+          });
+          router.push(`/2fa/setup?${query}`);
           return;
         }
 
@@ -200,7 +208,7 @@ export default function RelayLoginModal({
         setError(err instanceof Error ? err.message : '领取登录态失败，请重试');
       }
     },
-    [onClose, redirectUrl, refreshUser, router],
+    [addAccount, onClose, redirectUrl, refreshUser, router],
   );
 
   // 弹窗打开且处于待核验/待二次确认态时每 2 秒轮询一次

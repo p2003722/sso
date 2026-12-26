@@ -476,7 +476,7 @@ export default function BindingSection({
               shape="rounded"
               onClick={handleSendCode}
               disabled={countdown > 0 || !modalInput || sendingCode}
-              className="tnum h-10 shrink-0 whitespace-nowrap"
+              className="tnum h-11 shrink-0 whitespace-nowrap rounded-[8px]"
             >
               {sendingCode ? <Spinner size="sm" /> : countdown > 0 ? `${countdown}s` : '获取验证码'}
             </Button>
@@ -555,7 +555,7 @@ export default function BindingSection({
                       shape="rounded"
                       disabled={bindVerifyCountdown > 0 || sendingBindVerifyCode}
                       onClick={handleSendBindVerifyCode}
-                      className="tnum h-10 min-w-[104px] shrink-0 whitespace-nowrap"
+                      className="tnum h-11 min-w-[104px] shrink-0 whitespace-nowrap rounded-[8px]"
                     >
                       {sendingBindVerifyCode ? <Spinner size="sm" /> : bindVerifyCountdown > 0 ? `${bindVerifyCountdown}s` : '获取验证码'}
                     </Button>
@@ -681,7 +681,7 @@ export default function BindingSection({
                       shape="rounded"
                       disabled={unbindCountdown > 0 || sendingUnbindCode}
                       onClick={handleSendUnbindCode}
-                      className="tnum h-10 min-w-[104px] shrink-0 whitespace-nowrap"
+                      className="tnum h-11 min-w-[104px] shrink-0 whitespace-nowrap rounded-[8px]"
                     >
                       {sendingUnbindCode ? <Spinner size="sm" /> : unbindCountdown > 0 ? `${unbindCountdown}s` : '获取验证码'}
                     </Button>

@@ -12,6 +12,7 @@ import {
   waitMinTransition,
   AuthTransitionLink,
 } from '@/contexts/AuthCardContext';
+import { buildAuthQuerySuffix, buildLoginBackHref } from '@/lib/utils';
 
 function ResetPasswordForm() {
   const searchParams = useSearchParams();
@@ -19,7 +20,22 @@ function ResetPasswordForm() {
 
   const token = searchParams.get('token') || '';
   const initialCode = searchParams.get('code') || '';
+  const rawRedirect = searchParams.get('redirect') || '';
+  const isAddAccount = searchParams.get('add_account') === '1' || searchParams.get('add_account') === 'true';
+  const loginBackHref = buildLoginBackHref({ redirect: rawRedirect, addAccount: isAddAccount });
+  const forgotQuery = buildAuthQuerySuffix({ redirect: rawRedirect, addAccount: isAddAccount });
+  const forgotHref = forgotQuery ? `/forgot-password?${forgotQuery}` : '/forgot-password';
   const isTokenMode = Boolean(token) && !initialCode;
+  const redirectTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current !== null) {
+        window.clearTimeout(redirectTimerRef.current);
+        redirectTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const [identifier, setIdentifier] = useState('');
   const [resetCode, setResetCode] = useState(initialCode);
@@ -132,8 +148,9 @@ function ResetPasswordForm() {
 
       setBusy(false);
       setSuccess(true);
-      window.setTimeout(() => {
-        void navigateWithTransition('/login', 'backward', 600);
+      redirectTimerRef.current = window.setTimeout(() => {
+        redirectTimerRef.current = null;
+        void navigateWithTransition(loginBackHref, 'backward', 600);
       }, 2400);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '重置失败，请重试';
@@ -161,8 +178,14 @@ function ResetPasswordForm() {
 
         <div className="mt-auto flex justify-end pt-8">
           <AuthTransitionLink
-            href="/login"
+            href={loginBackHref}
             direction="backward"
+            onClick={() => {
+              if (redirectTimerRef.current !== null) {
+                window.clearTimeout(redirectTimerRef.current);
+                redirectTimerRef.current = null;
+              }
+            }}
             className="inline-flex h-10 min-w-[88px] items-center justify-center rounded-full bg-[var(--ink-btn)] px-6 text-[14px] font-medium text-[var(--on-ink-btn)] transition hover:bg-[var(--accent-hover)]"
           >
             前往登录
@@ -275,7 +298,7 @@ function ResetPasswordForm() {
         <div className="flex items-center gap-4">
           {!isTokenMode && (
             <AuthTransitionLink
-              href="/forgot-password"
+              href={forgotHref}
               direction="backward"
               className="-ml-3.5 rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
             >
@@ -283,7 +306,7 @@ function ResetPasswordForm() {
             </AuthTransitionLink>
           )}
           <AuthTransitionLink
-            href="/login"
+            href={loginBackHref}
             direction="backward"
             className={
               isTokenMode

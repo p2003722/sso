@@ -9,6 +9,7 @@ import Badge from '@/components/ui/Badge';
 import Input from '@/components/ui/Input';
 import Switch from '@/components/ui/Switch';
 import Modal from '@/components/ui/Modal';
+import Collapsible from '@/components/ui/Collapsible';
 import Spinner from '@/components/ui/Spinner';
 import Toast from '@/components/ui/Toast';
 import Select from '@/components/ui/Select';
@@ -83,19 +84,25 @@ function ThinkingBlock({ text }: { text: string }) {
     <div className="mb-2.5 overflow-hidden rounded-[var(--rad-sm)] border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)]">
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className="flex w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent px-3 py-1.5 text-left text-[12px] font-semibold text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)]"
       >
-        <Icon icon={open ? 'lucide:chevron-down' : 'lucide:chevron-right'} width={13} height={13} />
+        <Icon
+          icon="lucide:chevron-right"
+          width={13}
+          height={13}
+          className={open ? 'rotate-90 transition-transform duration-200' : 'transition-transform duration-200'}
+        />
         <Icon icon="lucide:brain" width={13} height={13} className="text-[var(--accent)]" />
         <span>思考过程</span>
         <span className="tnum ml-auto font-normal text-[var(--ink-3)]">{text.length} 字</span>
       </button>
-      {open && (
+      <Collapsible open={open}>
         <div className="max-h-[260px] overflow-y-auto whitespace-pre-wrap px-3 pb-2.5 text-[12px] leading-relaxed text-[var(--ink-2)]">
           {text}
         </div>
-      )}
+      </Collapsible>
     </div>
   );
 }
@@ -326,8 +333,8 @@ export default function AdminAIPage() {
       </ModulesPortal>
 
       <PageHeadPortal>
-        <div className="border-b border-[var(--border-hairline)] pb-4">
-          <h1 className="text-[clamp(22px,2.2vw,28px)] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
+        <div className="pb-1">
+          <h1 className="text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
             AI 安全运维
           </h1>
           <p className="mt-1 text-[14px] text-[var(--ink-2)]">
@@ -575,7 +582,7 @@ export default function AdminAIPage() {
               <Button
                 type="button"
                 shape="rounded"
-                className="h-10 shrink-0 px-3.5"
+                className="h-11 shrink-0 rounded-[8px] px-3.5"
                 onClick={sendMessage}
                 disabled={chatting || !input.trim() || llmReady === false}
                 aria-label="发送消息"

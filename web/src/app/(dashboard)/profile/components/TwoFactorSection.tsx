@@ -117,6 +117,28 @@ export default function TwoFactorSection({
     }
   }
 
+  // 打开关闭两步验证弹窗时重置表单并自动选中首个可用验证方式
+  const [prevShowDisableModal, setPrevShowDisableModal] = useState(showDisableModal);
+  if (showDisableModal !== prevShowDisableModal) {
+    setPrevShowDisableModal(showDisableModal);
+    if (showDisableModal) {
+      setTwoFactorDisablePassword('');
+      setTwoFactorDisableCode('');
+      setTwoFactorDisableCountdown(0);
+      setError('');
+
+      const methods: string[] = [];
+      if (hasTOTPSecret) methods.push('totp');
+      if (phoneVerified && phone) methods.push('phone');
+      if (emailVerified && email) methods.push('email');
+      if (methods.length > 0) {
+        setTwoFactorDisableMethod(methods[0]);
+      } else {
+        setTwoFactorDisableMethod('');
+      }
+    }
+  }
+
   // ── Helpers ──
   const maskEmail = (emailStr: string) => {
     const parts = emailStr.split('@');
@@ -477,7 +499,7 @@ export default function TwoFactorSection({
                           shape="rounded"
                           disabled={setupVerifyCountdown > 0 || sendingSetupVerifyCode}
                           onClick={handleSendSetupCode}
-                          className="tnum h-10 min-w-[104px] shrink-0 whitespace-nowrap"
+                          className="tnum h-11 min-w-[104px] shrink-0 whitespace-nowrap rounded-[8px]"
                         >
                           {sendingSetupVerifyCode ? <Spinner size="sm" /> : setupVerifyCountdown > 0 ? `${setupVerifyCountdown}s` : '获取验证码'}
                         </Button>
@@ -714,7 +736,7 @@ export default function TwoFactorSection({
                   shape="rounded"
                   disabled={twoFactorDisableCountdown > 0 || sendingDisableCode}
                   onClick={handleSend2FADisableCode}
-                  className="tnum h-10 min-w-[104px] shrink-0 whitespace-nowrap"
+                  className="tnum h-11 min-w-[104px] shrink-0 whitespace-nowrap rounded-[8px]"
                 >
                   {sendingDisableCode ? <Spinner size="sm" /> : twoFactorDisableCountdown > 0 ? `${twoFactorDisableCountdown}s` : '获取验证码'}
                 </Button>

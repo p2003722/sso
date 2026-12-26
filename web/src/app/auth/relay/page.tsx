@@ -4,11 +4,13 @@ import { useState, useEffect, useCallback, useSyncExternalStore, Suspense } from
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Icon } from '@iconify/react';
-import Button from '@/components/ui/Button';
 import Avatar from '@/components/ui/Avatar';
-import Card from '@/components/ui/Card';
+import { BrandMark } from '@/components/ui/BrandMark';
+import Button from '@/components/ui/Button';
+import { GoogleProgressBar } from '@/components/ui/GoogleProgressBar';
 import Spinner from '@/components/ui/Spinner';
-import { formatUA } from '@/lib/utils';
+import ThemeToggle from '@/components/ui/ThemeToggle';
+import { cn, formatUA } from '@/lib/utils';
 import {
   filterActiveSocialProviders,
   getSocialProviderDisplay,
@@ -39,9 +41,77 @@ interface RelayDetail {
   active_providers?: string[];
 }
 
+const COPYRIGHT_TEXT = process.env.NEXT_PUBLIC_COPYRIGHT || '© 2026 SSO Portal';
+
 const subscribeNoop = () => () => {};
 const getIsWeChatSnapshot = () => /MicroMessenger/i.test(window.navigator.userAgent);
 const getIsWeChatServerSnapshot = () => false;
+
+/** 移出组件避免触发 React 19 ESLint react-hooks/purity */
+function nowEpochMs(): number {
+  return Date.now();
+}
+
+function RelayShell({
+  busy,
+  stageKey,
+  left,
+  right,
+}: {
+  busy: boolean;
+  stageKey: string;
+  left: React.ReactNode;
+  right: React.ReactNode;
+}) {
+  return (
+    <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-8 sm:px-6">
+      <main className="anim-page-in relative flex w-full max-w-[1040px] flex-col overflow-hidden rounded-[28px] bg-[var(--bg-surface)] lg:min-h-[416px] dark:ring-1 dark:ring-white/[0.06]">
+        <GoogleProgressBar active={busy} label="正在处理跨端授权" />
+
+        {/* Google 顶部固定协议横线栏 */}
+        <div className="flex items-center gap-2.5 border-b border-[var(--border-hairline)] px-7 py-3.5 sm:px-9">
+          <BrandMark size={20} />
+          <span className="text-[14px] font-normal text-[var(--ink-2)]">跨端身份接力授权</span>
+        </div>
+
+        <div
+          key={stageKey}
+          className={cn(
+            'anim-step-forward grid flex-1 grid-cols-1 items-stretch gap-8 p-7 transition-opacity duration-150 sm:p-9 lg:grid-cols-2 lg:gap-12',
+            busy && 'pointer-events-none select-none opacity-45',
+          )}
+        >
+          <div className="min-w-0">{left}</div>
+          <div className="flex w-full min-w-0 flex-col lg:pt-2">{right}</div>
+        </div>
+      </main>
+
+      <footer className="mt-4 flex w-full max-w-[1040px] flex-wrap items-center justify-between gap-3 px-4 text-[12px] text-[var(--ink-3)] sm:px-5">
+        <ThemeToggle showLabel placement="top-start" />
+
+        <div className="flex flex-wrap items-center gap-5">
+          <a
+            href="/.well-known/openid-configuration"
+            target="_blank"
+            rel="noreferrer"
+            className="transition-colors hover:text-[var(--ink-1)]"
+          >
+            OIDC 发现
+          </a>
+          <a
+            href="/api/docs/ai"
+            target="_blank"
+            rel="noreferrer"
+            className="transition-colors hover:text-[var(--ink-1)]"
+          >
+            接入文档
+          </a>
+          <span className="tnum">{COPYRIGHT_TEXT}</span>
+        </div>
+      </footer>
+    </div>
+  );
+}
 
 function RelayConfirmContent() {
   const searchParams = useSearchParams();
@@ -86,7 +156,7 @@ function RelayConfirmContent() {
       setDetail(data);
       const rem = Number(data.cooldown_remaining_ms) || 0;
       if (data.status === 'awaiting_confirm' && rem > 0) {
-        setReadyDeadlineMs(Date.now() + rem);
+        setReadyDeadlineMs(nowEpochMs() + rem);
         setRemainingMs(rem);
       } else {
         setReadyDeadlineMs(0);
@@ -100,10 +170,10 @@ function RelayConfirmContent() {
   }, [relayId]);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
+    const timer = window.setTimeout(() => {
       void fetchDetail();
     }, 0);
-    return () => clearTimeout(timer);
+    return () => window.clearTimeout(timer);
   }, [fetchDetail]);
 
   // 高频刷新冷静期倒计时显示（100ms 步进，保障 3s -> 2s -> 1s -> 0s 流畅精准）
@@ -113,29 +183,29 @@ function RelayConfirmContent() {
     }
 
     const tick = () => {
-      const rem = Math.max(0, readyDeadlineMs - Date.now());
+      const rem = Math.max(0, readyDeadlineMs - nowEpochMs());
       setRemainingMs(rem);
       return rem;
     };
 
-    if (readyDeadlineMs - Date.now() <= 0) return;
+    if (readyDeadlineMs - nowEpochMs() <= 0) return;
 
-    const timer = setInterval(() => {
+    const timer = window.setInterval(() => {
       if (tick() <= 0) {
-        clearInterval(timer);
+        window.clearInterval(timer);
       }
     }, 100);
 
-    return () => clearInterval(timer);
+    return () => window.clearInterval(timer);
   }, [detail?.status, readyDeadlineMs]);
 
-  // 在微信内置浏览器打开 wechat_mp 跨端链接时，自动发起微信 JSAPI 网页授权（回调后一定会进入二次确认页并等待 3 秒冷静期）
+  // 在微信内置浏览器打开 wechat_mp 跨端链接时，自动发起微信 JSAPI 网页授权（回调后进入二次确认页并等待 3 秒冷静期）
   useEffect(() => {
     if (!autoRedirecting || !detail) return;
-    const timer = setTimeout(() => {
+    const timer = window.setTimeout(() => {
       window.location.assign(`/api/social/wechat_mp/authorize?relay=${encodeURIComponent(detail.id)}`);
     }, 350);
-    return () => clearTimeout(timer);
+    return () => window.clearTimeout(timer);
   }, [autoRedirecting, detail]);
 
   const startSocialAuth = (providerKey: string) => {
@@ -152,7 +222,9 @@ function RelayConfirmContent() {
         target = 'wechat_mp';
       }
     }
-    window.location.assign(`/api/social/${encodeURIComponent(target)}/authorize?relay=${encodeURIComponent(detail.id)}`);
+    window.location.assign(
+      `/api/social/${encodeURIComponent(target)}/authorize?relay=${encodeURIComponent(detail.id)}`,
+    );
   };
 
   const handlePrepareWithCurrentSession = async () => {
@@ -170,7 +242,7 @@ function RelayConfirmContent() {
       }
       setDetail(data);
       const rem = Number(data.cooldown_remaining_ms) || 3000;
-      setReadyDeadlineMs(Date.now() + rem);
+      setReadyDeadlineMs(nowEpochMs() + rem);
       setRemainingMs(rem);
     } catch (err) {
       setError(err instanceof Error ? err.message : '操作失败，请重试');
@@ -191,7 +263,7 @@ function RelayConfirmContent() {
       const data = await res.json();
       if (res.status === 425) {
         const rem = Number(data.remaining_ms) || 1000;
-        setReadyDeadlineMs(Date.now() + rem);
+        setReadyDeadlineMs(nowEpochMs() + rem);
         setRemainingMs(rem);
         setError(data.error || '安全冷静期尚未结束，请稍等倒计时结束');
         return;
@@ -245,7 +317,7 @@ function RelayConfirmContent() {
         document.body.removeChild(textarea);
       }
       setCopiedUrl(true);
-      setTimeout(() => setCopiedUrl(false), 2500);
+      window.setTimeout(() => setCopiedUrl(false), 2500);
     } catch {
       setError('复制失败，请手动复制浏览器地址栏链接');
     }
@@ -253,37 +325,62 @@ function RelayConfirmContent() {
 
   if (loading || autoRedirecting) {
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--labs-paper)] px-4 py-8">
-        <Card variant="elevated" padding="lg" className="w-full max-w-[440px] rounded-[var(--rad-xl)] text-center">
-          <div className="flex flex-col items-center gap-4 py-8">
-            <Spinner size="lg" />
-            <p className="text-[14px] text-[var(--ink-2)]">
-              {autoRedirecting ? '已检测到微信环境，正在发起微信网页授权…' : '正在加载授权请求详情…'}
+      <RelayShell
+        busy
+        stageKey="loading"
+        left={
+          <>
+            <h1 className="text-[32px] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)] sm:text-[36px] sm:leading-[1.222] 2xl:text-[44px] 2xl:leading-[1.182]">
+              跨端身份授权
+            </h1>
+            <p className="mt-4 max-w-[32ch] text-[16px] leading-[1.5] text-[var(--ink-1)]">
+              {autoRedirecting ? '已检测到微信环境，正在发起微信网页授权…' : '正在安全加载授权请求详情…'}
             </p>
+          </>
+        }
+        right={
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 py-12">
+            <Spinner size="lg" />
+            <p className="text-[13.5px] text-[var(--ink-3)]">请稍候</p>
           </div>
-        </Card>
-      </div>
+        }
+      />
     );
   }
 
   if (!detail) {
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--labs-paper)] px-4 py-8">
-        <Card variant="elevated" padding="lg" className="anim-page-in w-full max-w-[440px] rounded-[var(--rad-xl)] text-center">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[var(--err-soft)] text-[var(--err)]">
-            <Icon icon="lucide:link-2-off" width={24} height={24} />
+      <RelayShell
+        busy={false}
+        stageKey="invalid"
+        left={
+          <>
+            <h1 className="text-[32px] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)] sm:text-[36px] sm:leading-[1.222] 2xl:text-[44px] 2xl:leading-[1.182]">
+              链接无效或已过期
+            </h1>
+            <p className="mt-4 max-w-[32ch] text-[16px] leading-[1.5] text-[var(--ink-1)]">
+              该跨端授权链接不存在、已过期或已完成登录
+            </p>
+          </>
+        }
+        right={
+          <div className="flex flex-1 flex-col justify-between">
+            <div className="flex items-start gap-3.5 rounded-[20px] bg-[var(--err-soft)]/75 p-5 text-[var(--err)]">
+              <Icon icon="lucide:link-2-off" width={22} height={22} className="mt-0.5 shrink-0" />
+              <p className="text-[14px] leading-relaxed text-[var(--ink-1)]">
+                {error || '请在原浏览器重新生成跨端接力链接后重试。'}
+              </p>
+            </div>
+            <div className="mt-auto flex justify-end pt-8">
+              <Link href="/login">
+                <Button variant="primary" shape="pill" className="h-10 min-w-[104px] px-6">
+                  返回登录页
+                </Button>
+              </Link>
+            </div>
           </div>
-          <h1 className="text-[20px] font-semibold text-[var(--ink-1)]">链接无效或已过期</h1>
-          <p className="mt-2 mb-6 text-[13.5px] text-[var(--ink-2)]">
-            {error || '该跨端授权链接不存在、已过期或已完成登录，请在原浏览器重新生成。'}
-          </p>
-          <Link href="/login">
-            <Button variant="primary" shape="pill" fullWidth>
-              返回登录页
-            </Button>
-          </Link>
-        </Card>
-      </div>
+        }
+      />
     );
   }
 
@@ -298,301 +395,354 @@ function RelayConfirmContent() {
   const activeProviderMetas = filterActiveSocialProviders(detail.active_providers || []);
 
   // 终态视图（已确认、已消费、已拒绝、已过期）
-  if (detail.status === 'approved' || detail.status === 'consumed' || detail.status === 'denied' || detail.status === 'expired') {
+  if (
+    detail.status === 'approved' ||
+    detail.status === 'consumed' ||
+    detail.status === 'denied' ||
+    detail.status === 'expired'
+  ) {
     const isOk = detail.status === 'approved' || detail.status === 'consumed';
     const isDenied = detail.status === 'denied';
+    const heading = isOk
+      ? '已确认授权登录'
+      : isDenied
+        ? '已拒绝本次登录请求'
+        : '跨端登录链接已过期';
+    const bodyText = isOk
+      ? '原浏览器将在数秒内自动完成登录，您可以安全关闭此页面。'
+      : isDenied
+        ? '已拦截并作废本次请求。如非您本人操作，建议及时检查账号安全。'
+        : '该授权链接超过 5 分钟有效期已自动失效，请回到原设备重新生成。';
+
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--labs-paper)] px-4 py-8">
-        <Card variant="elevated" padding="lg" className="anim-page-in w-full max-w-[440px] rounded-[var(--rad-xl)] text-center">
-          <div
-            className={
-              isOk
-                ? 'mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[var(--ok-soft)] text-[var(--ok)]'
-                : 'mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[var(--err-soft)] text-[var(--err)]'
-            }
-          >
-            <Icon
-              icon={isOk ? 'lucide:check-circle-2' : isDenied ? 'lucide:shield-off' : 'lucide:clock-alert'}
-              width={26}
-              height={26}
-            />
+      <RelayShell
+        busy={false}
+        stageKey={`done-${detail.status}`}
+        left={
+          <>
+            <h1 className="text-[32px] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)] sm:text-[36px] sm:leading-[1.222] 2xl:text-[44px] 2xl:leading-[1.182]">
+              {heading}
+            </h1>
+            <p className="mt-4 max-w-[32ch] text-[16px] leading-[1.5] text-[var(--ink-1)]">
+              {isOk ? '跨端身份接力已完成' : isDenied ? '已保护您的账号安全' : '请重新发起登录接力'}
+            </p>
+          </>
+        }
+        right={
+          <div className="flex flex-1 flex-col justify-between">
+            <div
+              className={cn(
+                'flex items-start gap-3.5 rounded-[20px] p-5',
+                isOk
+                  ? 'bg-[var(--ok-soft)]/75 text-[var(--ok)]'
+                  : 'bg-[var(--err-soft)]/75 text-[var(--err)]',
+              )}
+            >
+              <Icon
+                icon={isOk ? 'lucide:check-circle-2' : isDenied ? 'lucide:shield-off' : 'lucide:clock-alert'}
+                width={24}
+                height={24}
+                className="mt-0.5 shrink-0"
+              />
+              <p className="text-[14px] leading-relaxed text-[var(--ink-1)]">{bodyText}</p>
+            </div>
+            <div className="mt-auto flex justify-end pt-8">
+              <Link href="/">
+                <Button variant="secondary" shape="pill" className="h-10 min-w-[112px] px-6">
+                  返回账号中心
+                </Button>
+              </Link>
+            </div>
           </div>
-          <h1 className="text-[20px] font-semibold text-[var(--ink-1)]">
-            {isOk
-              ? '已确认授权登录'
-              : isDenied
-                ? '已拒绝本次登录请求'
-                : '跨端登录链接已过期'}
-          </h1>
-          <p className="mt-2 mb-6 text-[13.5px] leading-relaxed text-[var(--ink-2)]">
-            {isOk
-              ? '原浏览器将在数秒内自动完成登录，您可以安全关闭此页面。'
-              : isDenied
-                ? '已拦截并作废本次请求。如非您本人操作，建议及时检查账号安全。'
-                : '该授权链接超过 5 分钟有效期已自动失效，请回到原设备重新生成。'}
-          </p>
-          <Link href="/">
-            <Button variant="secondary" shape="pill" fullWidth>
-              返回账号中心
-            </Button>
-          </Link>
-        </Card>
-      </div>
+        }
+      />
     );
   }
 
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--labs-paper)] px-4 py-8">
-      <Card variant="elevated" padding="lg" className="anim-page-in w-full max-w-[440px] rounded-[var(--rad-xl)]">
-        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-[var(--rad-md)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)]">
-          {providerMeta.icon}
-        </div>
-
-        <h1 className="text-center text-[22px] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
-          {detail.status === 'awaiting_confirm' ? '确认登录到此设备' : '跨端身份授权'}
-        </h1>
-        <p className="mt-1.5 mb-5 text-center text-[13.5px] text-[var(--ink-2)]">
-          {detail.status === 'awaiting_confirm'
-            ? '身份核验已完成，请仔细核对来源设备并完成二次确认'
-            : '请先验证您的身份，随后经二次确认即可放行原浏览器登录'}
-        </p>
-
-        {error && (
-          <div className="mb-4 flex items-center gap-2 rounded-[var(--rad-sm)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[13px] text-[var(--err)]">
-            <Icon icon="lucide:alert-circle" width={16} height={16} className="shrink-0" />
-            <span>{error}</span>
+    <RelayShell
+      busy={submitting}
+      stageKey={detail.status}
+      left={
+        <>
+          <div className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-sunken)]/70">
+            {providerMeta.icon}
           </div>
-        )}
+          <h1 className="text-[32px] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)] sm:text-[36px] sm:leading-[1.222] 2xl:text-[44px] 2xl:leading-[1.182]">
+            {detail.status === 'awaiting_confirm' ? '确认登录到此设备' : '跨端身份授权'}
+          </h1>
+          <p className="mt-4 max-w-[34ch] text-[15.5px] leading-[1.55] text-[var(--ink-1)]">
+            {detail.status === 'awaiting_confirm'
+              ? '身份核验已完成，请仔细核对左侧来源设备信息并完成二次确认'
+              : '请先验证您的身份，随后经二次确认即可放行原浏览器登录'}
+          </p>
 
-        {/* 来源设备核对面板 */}
-        <div className="mb-4 rounded-[var(--rad-lg-inner)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-3.5 text-[13px]">
-          <div className="mb-2 flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ink-3)]">
-            <Icon icon="lucide:monitor-smartphone" width={14} height={14} />
-            <span>发起登录的请求端信息</span>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-[var(--ink-3)]">客户端设备</span>
-              <span className="truncate font-medium text-[var(--ink-1)]">{requesterDeviceText}</span>
+          {/* 来源设备核对面板（置于左栏方便大屏对照右侧操作区） */}
+          <div className="mt-6 rounded-[20px] bg-[var(--bg-sunken)]/70 p-4 text-[13px]">
+            <div className="mb-2.5 flex items-center gap-1.5 text-[12px] font-medium text-[var(--ink-3)]">
+              <Icon icon="lucide:monitor-smartphone" width={14} height={14} />
+              <span>发起登录的请求端信息</span>
             </div>
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-[var(--ink-3)]">IP 与归属地</span>
-              <span className="tnum truncate font-mono text-[12px] text-[var(--ink-2)]">
-                {requesterPlaceText}
-              </span>
-            </div>
-            {detail.status === 'awaiting_confirm' && detail.auth_provider && (
+            <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-3">
-                <span className="text-[var(--ink-3)]">认证方式</span>
-                <span className="font-medium text-[var(--ink-1)]">{providerMeta.name}</span>
+                <span className="shrink-0 text-[var(--ink-3)]">客户端设备</span>
+                <span className="truncate font-medium text-[var(--ink-1)]">{requesterDeviceText}</span>
               </div>
-            )}
-          </div>
-        </div>
-
-        {detail.status === 'awaiting_confirm' ? (
-          detail.can_confirm ? (
-            <div className="flex flex-col gap-4">
-              {detail.target_user && (
-                <div className="flex items-center gap-3 rounded-[var(--rad-lg-inner)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5">
-                  <Avatar
-                    src={detail.target_user.avatar_url}
-                    name={detail.target_user.display_name || detail.target_user.username}
-                    size="md"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[14px] font-semibold text-[var(--ink-1)]">
-                      {detail.target_user.display_name || detail.target_user.username}
-                    </div>
-                    <div className="truncate text-[12px] text-[var(--ink-3)]">
-                      @{detail.target_user.username}（即将登录该账号）
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* 防钓鱼警示区 */}
-              <div className="flex items-start gap-2.5 rounded-[var(--rad-sm)] border border-[var(--warn)]/35 bg-[var(--warn-soft)] px-3.5 py-3 text-[12.5px] leading-relaxed text-[var(--warn)]">
-                <Icon icon="lucide:shield-alert" width={16} height={16} className="mt-0.5 shrink-0" />
-                <span>
-                  安全提示：请务必确认是您本人正在另一台设备上登录。如该链接由陌生人或可疑客服转发，请立即点击下方「拒绝登录」。
+              <div className="flex items-center justify-between gap-3">
+                <span className="shrink-0 text-[var(--ink-3)]">IP 与归属地</span>
+                <span className="tnum truncate font-mono text-[12px] text-[var(--ink-2)]">
+                  {requesterPlaceText}
                 </span>
               </div>
+              {detail.status === 'awaiting_confirm' && detail.auth_provider && (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="shrink-0 text-[var(--ink-3)]">认证方式</span>
+                  <span className="font-medium text-[var(--ink-1)]">{providerMeta.name}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      }
+      right={
+        <div className="flex flex-1 flex-col">
+          {error && (
+            <div
+              role="alert"
+              className="mb-4 flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[13px] text-[var(--err)]"
+            >
+              <Icon icon="lucide:alert-circle" width={16} height={16} className="shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
 
-              <div className="mt-1 grid grid-cols-2 gap-3">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  shape="pill"
-                  fullWidth
-                  onClick={handleDeny}
-                  disabled={submitting}
-                >
-                  拒绝登录
-                </Button>
-                <Button
-                  type="button"
-                  variant="primary"
-                  shape="pill"
-                  fullWidth
-                  onClick={handleApprove}
-                  loading={submitting}
-                  disabled={submitting || displayRemainingMs > 0}
-                >
-                  {displayRemainingMs > 0 ? `请核对信息 (${cooldownSeconds}s)` : '确认授权登录'}
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-4 text-center">
-              <div className="rounded-[var(--rad-sm)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-3 text-[13px] text-[var(--err)]">
-                当前浏览器未持有该授权会话的确认凭证。请使用刚才完成第三方验证的浏览器页面进行二次确认。
-              </div>
-              <Button type="button" variant="secondary" shape="pill" fullWidth onClick={handleDeny} disabled={submitting}>
-                作废此请求
-              </Button>
-            </div>
-          )
-        ) : (
-          /* pending 阶段：根据配置渠道与当前环境引导用户验证身份 */
-          <div className="flex flex-col gap-3">
-            {detail.provider === 'wechat_mp' ? (
-              isWeChat ? (
-                <Button
-                  type="button"
-                  variant="primary"
-                  shape="pill"
-                  fullWidth
-                  onClick={() => startSocialAuth('wechat_mp')}
-                >
-                  使用微信授权验证身份
-                </Button>
-              ) : (
-                <div className="flex flex-col gap-3">
-                  <div className="rounded-[var(--rad-sm)] border border-[var(--warn)]/30 bg-[var(--warn-soft)] px-3.5 py-3 text-[12.5px] leading-relaxed text-[var(--warn)]">
-                    当前未在微信内置浏览器内。请复制本页链接发送给微信好友或「文件传输助手」，在微信中打开即可直接完成免扫码授权。
+          {detail.status === 'awaiting_confirm' ? (
+            detail.can_confirm ? (
+              <div className="flex flex-1 flex-col justify-between gap-5">
+                <div className="flex flex-col gap-4">
+                  {detail.target_user && (
+                    <div className="flex items-center gap-3.5 rounded-[20px] bg-[var(--bg-sunken)]/70 p-4">
+                      <Avatar
+                        src={detail.target_user.avatar_url}
+                        name={detail.target_user.display_name || detail.target_user.username}
+                        size="md"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[14.5px] font-medium text-[var(--ink-1)]">
+                          {detail.target_user.display_name || detail.target_user.username}
+                        </div>
+                        <div className="truncate text-[12.5px] text-[var(--ink-2)]">
+                          @{detail.target_user.username}（即将登录该账号）
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 防钓鱼警示区 */}
+                  <div className="flex items-start gap-2.5 rounded-[16px] bg-[var(--warn-soft)] px-4 py-3.5 text-[13px] leading-relaxed text-[var(--warn)]">
+                    <Icon icon="lucide:shield-alert" width={17} height={17} className="mt-0.5 shrink-0" />
+                    <span>
+                      安全提示：请务必确认是您本人正在另一台设备上登录。如该链接由陌生人或可疑客服转发，请立即点击下方「拒绝登录」。
+                    </span>
                   </div>
+                </div>
+
+                <div className="mt-auto grid grid-cols-2 gap-3.5 pt-6">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    shape="pill"
+                    fullWidth
+                    onClick={() => void handleDeny()}
+                    disabled={submitting}
+                    className="h-11"
+                  >
+                    拒绝登录
+                  </Button>
                   <Button
                     type="button"
                     variant="primary"
                     shape="pill"
                     fullWidth
-                    onClick={handleCopyCurrentLink}
-                    icon={<Icon icon={copiedUrl ? 'lucide:check' : 'lucide:copy'} width={15} height={15} />}
+                    onClick={() => void handleApprove()}
+                    loading={submitting}
+                    disabled={submitting || displayRemainingMs > 0}
+                    className="h-11"
                   >
-                    {copiedUrl ? '已复制，去微信粘贴打开' : '一键复制当前链接到微信打开'}
+                    {displayRemainingMs > 0 ? `请核对信息 (${cooldownSeconds}s)` : '确认授权登录'}
                   </Button>
                 </div>
-              )
-            ) : detail.provider !== 'any' ? (
-              <Button
-                type="button"
-                variant="primary"
-                shape="pill"
-                fullWidth
-                onClick={() => startSocialAuth(detail.provider)}
-                icon={providerMeta.icon}
-              >
-                使用 {providerMeta.name} 验证身份
-              </Button>
+              </div>
             ) : (
-              /* 通用模式 any */
-              <>
-                {detail.current_user ? (
-                  <div className="flex flex-col gap-3 rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5">
-                    <div className="flex items-center gap-3">
-                      <Avatar
-                        src={detail.current_user.avatar_url}
-                        name={detail.current_user.display_name || detail.current_user.username}
-                        size="md"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[14px] font-semibold text-[var(--ink-1)]">
-                          {detail.current_user.display_name || detail.current_user.username}
-                        </div>
-                        <div className="truncate text-[12px] text-[var(--ink-3)]">
-                          @{detail.current_user.username} · 当前已登录
-                        </div>
-                      </div>
-                    </div>
+              <div className="flex flex-1 flex-col justify-between gap-4">
+                <div className="rounded-[16px] border border-[var(--err)]/25 bg-[var(--err-soft)] px-4 py-3.5 text-[13.5px] leading-relaxed text-[var(--err)]">
+                  当前浏览器未持有该授权会话的确认凭证。请使用刚才完成第三方验证的浏览器页面进行二次确认。
+                </div>
+                <div className="mt-auto flex justify-end pt-6">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    shape="pill"
+                    onClick={() => void handleDeny()}
+                    disabled={submitting}
+                    className="h-10 px-6"
+                  >
+                    作废此请求
+                  </Button>
+                </div>
+              </div>
+            )
+          ) : (
+            /* pending 阶段：根据配置渠道与当前环境引导用户验证身份 */
+            <div className="flex flex-1 flex-col justify-between gap-4">
+              <div className="flex flex-col gap-3.5">
+                {detail.provider === 'wechat_mp' ? (
+                  isWeChat ? (
                     <Button
                       type="button"
                       variant="primary"
                       shape="pill"
                       fullWidth
-                      loading={submitting}
-                      onClick={handlePrepareWithCurrentSession}
+                      onClick={() => startSocialAuth('wechat_mp')}
+                      className="h-11"
                     >
-                      使用当前账号继续（需二次确认）
+                      使用微信授权验证身份
                     </Button>
-                  </div>
-                ) : (
+                  ) : (
+                    <div className="flex flex-col gap-3.5">
+                      <div className="rounded-[16px] bg-[var(--warn-soft)] px-4 py-3.5 text-[13px] leading-relaxed text-[var(--warn)]">
+                        当前未在微信内置浏览器内。请复制本页链接发送给微信好友或「文件传输助手」，在微信中打开即可直接完成免扫码授权。
+                      </div>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        shape="pill"
+                        fullWidth
+                        onClick={() => void handleCopyCurrentLink()}
+                        className="h-11"
+                        icon={<Icon icon={copiedUrl ? 'lucide:check' : 'lucide:copy'} width={15} height={15} />}
+                      >
+                        {copiedUrl ? '已复制，去微信粘贴打开' : '一键复制当前链接到微信打开'}
+                      </Button>
+                    </div>
+                  )
+                ) : detail.provider !== 'any' ? (
                   <Button
                     type="button"
                     variant="primary"
                     shape="pill"
                     fullWidth
-                    onClick={() => {
-                      router.push(`/login?redirect=${encodeURIComponent('/auth/relay?id=' + detail.id)}`);
-                    }}
+                    onClick={() => startSocialAuth(detail.provider)}
+                    className="h-11"
+                    icon={providerMeta.icon}
                   >
-                    使用账号密码登录并授权
+                    使用 {providerMeta.name} 验证身份
+                  </Button>
+                ) : (
+                  /* 通用模式 any */
+                  <>
+                    {detail.current_user ? (
+                      <div className="flex flex-col gap-3.5 rounded-[20px] bg-[var(--bg-sunken)]/70 p-4">
+                        <div className="flex items-center gap-3">
+                          <Avatar
+                            src={detail.current_user.avatar_url}
+                            name={detail.current_user.display_name || detail.current_user.username}
+                            size="md"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[14.5px] font-medium text-[var(--ink-1)]">
+                              {detail.current_user.display_name || detail.current_user.username}
+                            </div>
+                            <div className="truncate text-[12.5px] text-[var(--ink-2)]">
+                              @{detail.current_user.username} · 当前已登录
+                            </div>
+                          </div>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="primary"
+                          shape="pill"
+                          fullWidth
+                          loading={submitting}
+                          onClick={() => void handlePrepareWithCurrentSession()}
+                          className="h-11"
+                        >
+                          使用当前账号继续（需二次确认）
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="primary"
+                        shape="pill"
+                        fullWidth
+                        className="h-11"
+                        onClick={() => {
+                          router.push(
+                            `/login?redirect=${encodeURIComponent('/auth/relay?id=' + detail.id)}`,
+                          );
+                        }}
+                      >
+                        使用账号密码登录并授权
+                      </Button>
+                    )}
+
+                    {activeProviderMetas.length > 0 && (
+                      <div className="pt-2">
+                        <div className="mb-2.5 text-center text-[12px] text-[var(--ink-3)]">
+                          或选择第三方账号验证身份
+                        </div>
+                        <div className="flex flex-wrap justify-center gap-2">
+                          {activeProviderMetas.map((p) => (
+                            <Button
+                              key={p.key}
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => startSocialAuth(p.key)}
+                              icon={p.icon}
+                            >
+                              {p.name}
+                            </Button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {detail.provider !== 'any' && detail.current_user && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    shape="pill"
+                    fullWidth
+                    loading={submitting}
+                    onClick={() => void handlePrepareWithCurrentSession()}
+                    className="h-10"
+                  >
+                    改用当前已登录账号 ({detail.current_user.display_name || detail.current_user.username}) 继续
                   </Button>
                 )}
+              </div>
 
-                {activeProviderMetas.length > 0 && (
-                  <div className="pt-1">
-                    <div className="mb-2 text-center text-[12px] text-[var(--ink-3)]">
-                      或选择第三方账号验证身份
-                    </div>
-                    <div className="flex flex-wrap justify-center gap-2">
-                      {activeProviderMetas.map((p) => (
-                        <Button
-                          key={p.key}
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => startSocialAuth(p.key)}
-                          icon={p.icon}
-                        >
-                          {p.name}
-                        </Button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-
-            {/* 若指定了具体第三方渠道但当前浏览器恰巧已登录 SSO，仍提供直接以当前账号进入二次确认的快捷入口 */}
-            {detail.provider !== 'any' && detail.current_user && (
-              <Button
-                type="button"
-                variant="secondary"
-                shape="pill"
-                fullWidth
-                loading={submitting}
-                onClick={handlePrepareWithCurrentSession}
-              >
-                改用当前已登录账号 ({detail.current_user.display_name || detail.current_user.username}) 继续
-              </Button>
-            )}
-
-            <Button
-              type="button"
-              variant="ghost"
-              shape="pill"
-              fullWidth
-              onClick={handleDeny}
-              disabled={submitting}
-              className="mt-1 text-[var(--ink-3)]"
-            >
-              非本人操作，拒绝此登录请求
-            </Button>
-          </div>
-        )}
-      </Card>
-    </div>
+              <div className="mt-auto flex justify-end pt-6">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  shape="pill"
+                  onClick={() => void handleDeny()}
+                  disabled={submitting}
+                  className="text-[var(--ink-2)]"
+                >
+                  非本人操作，拒绝此登录请求
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      }
+    />
   );
 }
 
@@ -600,7 +750,7 @@ export default function AuthRelayPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--labs-paper)] px-4">
+        <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)] px-4">
           <Spinner size="lg" />
         </div>
       }

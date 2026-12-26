@@ -10,6 +10,7 @@ import SessionsSkeleton from '@/components/skeleton/SessionsSkeleton';
 import Toast from '@/components/ui/Toast';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Modal from '@/components/ui/Modal';
+import Collapsible from '@/components/ui/Collapsible';
 import Input from '@/components/ui/Input';
 import Pagination from '@/components/ui/Pagination';
 import EmptyState from '@/components/ui/EmptyState';
@@ -493,7 +494,7 @@ export default function SessionsPage() {
         key={session.id}
         padding="md"
         className={cn(
-          session.is_current && 'border-[var(--accent-border)] bg-[var(--bg-surface)]',
+          session.is_current && 'ring-1 ring-[var(--accent-border)] bg-[var(--bg-surface)]',
         )}
       >
         <div className="flex flex-wrap items-center gap-4">
@@ -569,58 +570,51 @@ export default function SessionsPage() {
         </div>
 
         {session.ip_history && session.ip_history.length > 1 && (
-          <div
-            className={cn(
-              'grid transition-[grid-template-rows] duration-200 ease-[var(--ease-out)]',
-              isExpanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]',
-            )}
-          >
-            <div className="overflow-hidden">
-              <div className="mt-4 border-t border-[var(--border-hairline)] pt-4">
-                <div className="mb-3 flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ink-2)]">
-                  <Icon icon="lucide:route" width={14} height={14} className="text-[var(--accent)]" />
-                  <span>会话网络漂移记录</span>
-                </div>
-                <div className="flex flex-col">
-                  {session.ip_history.map((hist, index) => (
-                    <div key={index} className="flex min-h-[36px] gap-3">
-                      <div className="flex w-4 shrink-0 flex-col items-center">
-                        <div
-                          className={cn(
-                            'h-1.5 w-0.5',
-                            index === 0 ? 'bg-transparent' : 'bg-[var(--border-hairline)]',
-                          )}
-                        />
-                        <div
-                          className={cn(
-                            'h-2 w-2 shrink-0 rounded-full',
-                            index === 0 ? 'bg-[var(--accent)]' : 'bg-[var(--ink-3)]',
-                          )}
-                        />
-                        <div
-                          className={cn(
-                            'w-0.5 flex-1',
-                            index === session.ip_history!.length - 1
-                              ? 'bg-transparent'
-                              : 'bg-[var(--border-hairline)]',
-                          )}
-                        />
-                      </div>
-                      <div className="tnum flex flex-1 flex-wrap items-center gap-2 pb-2 text-[12px]">
-                        <span className="font-mono font-semibold text-[var(--ink-1)]">
-                          {hist.ip_address}
-                        </span>
-                        <span className="text-[var(--ink-2)]">{hist.location || '未知归属地'}</span>
-                        <span className="ml-auto font-mono text-[11px] text-[var(--ink-3)]">
-                          {formatTime(hist.created_at)}
-                        </span>
-                      </div>
+          <Collapsible open={isExpanded}>
+            <div className="mt-4 border-t border-[var(--border-hairline)] pt-4">
+              <div className="mb-3 flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ink-2)]">
+                <Icon icon="lucide:route" width={14} height={14} className="text-[var(--accent)]" />
+                <span>会话网络漂移记录</span>
+              </div>
+              <div className="flex flex-col">
+                {session.ip_history.map((hist, index) => (
+                  <div key={index} className="flex min-h-[36px] gap-3">
+                    <div className="flex w-4 shrink-0 flex-col items-center">
+                      <div
+                        className={cn(
+                          'h-1.5 w-0.5',
+                          index === 0 ? 'bg-transparent' : 'bg-[var(--border-hairline)]',
+                        )}
+                      />
+                      <div
+                        className={cn(
+                          'h-2 w-2 shrink-0 rounded-full',
+                          index === 0 ? 'bg-[var(--accent)]' : 'bg-[var(--ink-3)]',
+                        )}
+                      />
+                      <div
+                        className={cn(
+                          'w-0.5 flex-1',
+                          index === session.ip_history!.length - 1
+                            ? 'bg-transparent'
+                            : 'bg-[var(--border-hairline)]',
+                        )}
+                      />
                     </div>
-                  ))}
-                </div>
+                    <div className="tnum flex flex-1 flex-wrap items-center gap-2 pb-2 text-[12px]">
+                      <span className="font-mono font-semibold text-[var(--ink-1)]">
+                        {hist.ip_address}
+                      </span>
+                      <span className="text-[var(--ink-2)]">{hist.location || '未知归属地'}</span>
+                      <span className="ml-auto font-mono text-[11px] text-[var(--ink-3)]">
+                        {formatTime(hist.created_at)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
-          </div>
+          </Collapsible>
         )}
       </Card>
     );
@@ -640,7 +634,7 @@ export default function SessionsPage() {
         <LinksModule
           title="相关操作"
           links={[
-            { href: '/profile', icon: 'lucide:key-round', hue: 'accent', label: <span>管理<strong>通行密钥</strong>与 2FA</span> },
+            { href: '/security', icon: 'lucide:key-round', hue: 'accent', label: <span>管理<strong>通行密钥</strong>与 2FA</span> },
             { href: '/authorized-apps', icon: 'lucide:link', hue: 'accent', label: <span>管理<strong>应用授权</strong></span> },
             { href: '/logs', icon: 'lucide:scroll-text', hue: 'accent', label: <span>查看<strong>安全日志</strong></span> },
           ]}
@@ -649,10 +643,10 @@ export default function SessionsPage() {
       </ModulesPortal>
 
       <PageHeadPortal>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-1">
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-[clamp(22px,2.2vw,28px)] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
+              <h1 className="text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
                 活动会话与设备
               </h1>
               <Badge variant="success">{totalActive} 个活跃会话</Badge>

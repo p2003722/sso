@@ -5,6 +5,8 @@ import {
   isCustomAppScheme,
   preparePostAuthRedirectUrl,
   isIMEComposingEvent,
+  buildAuthQuerySuffix,
+  buildLoginBackHref,
 } from '../src/lib/utils';
 import { formatAuditActionLabel, formatAuditMetadataEntries } from '../src/lib/audit-labels';
 
@@ -101,6 +103,24 @@ describe('isCustomAppScheme 与 preparePostAuthRedirectUrl 跳转判定', () => 
       url: '/home',
       hardNavigate: false,
     });
+  });
+
+  it('buildLoginBackHref 与 buildAuthQuerySuffix 完整保留合法 redirect 并拦截外部地址', () => {
+    expect(buildLoginBackHref({})).toBe('/login');
+    expect(buildLoginBackHref({ redirect: '/orders', addAccount: true })).toBe(
+      '/login?add_account=1&redirect=%2Forders',
+    );
+    expect(buildLoginBackHref({ redirect: 'https://evil.com/x', addAccount: false })).toBe('/login');
+    expect(buildLoginBackHref({ redirect: '//evil.com/x', addAccount: true })).toBe(
+      '/login?add_account=1',
+    );
+    expect(
+      buildAuthQuerySuffix({
+        redirect: '/api/oauth/authorize?client_id=demo',
+        addAccount: true,
+        extra: { account: 'alice_m1', empty: '   ' },
+      }),
+    ).toBe('add_account=1&redirect=%2Fapi%2Foauth%2Fauthorize%3Fclient_id%3Ddemo&account=alice_m1');
   });
 });
 

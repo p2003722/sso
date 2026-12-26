@@ -279,14 +279,14 @@ export default function LogsPage() {
           links={[
             { href: '/sessions', icon: 'lucide:monitor', hue: 'accent', label: <span>管理<strong>活跃会话</strong></span> },
             { href: '/authorized-apps', icon: 'lucide:link', hue: 'accent', label: <span>管理<strong>应用授权</strong></span> },
-            { href: '/profile', icon: 'lucide:key-round', hue: 'accent', label: <span>管理<strong>通行密钥</strong>与 2FA</span> },
+            { href: '/security', icon: 'lucide:key-round', hue: 'accent', label: <span>管理<strong>通行密钥</strong>与 2FA</span> },
           ]}
         />
       </ModulesPortal>
 
       <PageHeadPortal>
-        <div className="border-b border-[var(--border-hairline)] pb-4">
-          <h1 className="text-[clamp(22px,2.2vw,28px)] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
+        <div className="pb-1">
+          <h1 className="text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
             安全日志
           </h1>
           <p className="mt-1 text-[14px] text-[var(--ink-2)]">

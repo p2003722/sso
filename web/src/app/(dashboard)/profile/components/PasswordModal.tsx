@@ -4,6 +4,8 @@ import { useState } from 'react';
 import Modal from '@/components/ui/Modal';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
+import PasswordStrength from '@/components/ui/PasswordStrength';
+import { validatePasswordPolicy } from '@/lib/password';
 
 interface PasswordModalProps {
   isOpen: boolean;
@@ -20,6 +22,17 @@ export default function PasswordModal({ isOpen, onClose, hasPassword, showToast,
   const [passwordError, setPasswordError] = useState('');
   const [passwordSubmitting, setPasswordSubmitting] = useState(false);
 
+  const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
+  if (isOpen !== prevIsOpen) {
+    setPrevIsOpen(isOpen);
+    if (isOpen) {
+      setOldPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPasswordError('');
+    }
+  }
+
   const handleUpdatePassword = async () => {
     setPasswordError('');
 
@@ -27,12 +40,9 @@ export default function PasswordModal({ isOpen, onClose, hasPassword, showToast,
       setPasswordError('请输入当前密码');
       return;
     }
-    if (!newPassword) {
-      setPasswordError('请输入新密码');
-      return;
-    }
-    if (newPassword.length < 8) {
-      setPasswordError('密码长度至少为 8 位');
+    const policyErr = validatePasswordPolicy(newPassword);
+    if (policyErr) {
+      setPasswordError(policyErr);
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -45,11 +55,12 @@ export default function PasswordModal({ isOpen, onClose, hasPassword, showToast,
       const res = await fetch('/api/user/password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setPasswordError(data.message || '操作失败');
+        setPasswordError(data.error || data.message || '操作失败');
         return;
       }
       showToast(hasPassword ? '密码修改成功' : '密码设置成功', 'success');
@@ -76,7 +87,7 @@ export default function PasswordModal({ isOpen, onClose, hasPassword, showToast,
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          handleUpdatePassword();
+          void handleUpdatePassword();
         }}
         className="flex flex-col gap-4"
       >
@@ -104,18 +115,24 @@ export default function PasswordModal({ isOpen, onClose, hasPassword, showToast,
           />
         )}
 
-        <Input
-          label="新密码"
-          name="new-password"
-          type="password"
-          autoComplete="new-password"
-          enterKeyHint="next"
-          placeholder="密码长度至少为 8 位"
-          value={newPassword}
-          onChange={(e) => setNewPassword(e.target.value)}
-          required
-          autoFocus={!hasPassword}
-        />
+        <div className="flex flex-col gap-2">
+          <Input
+            label="新密码"
+            name="new-password"
+            type="password"
+            autoComplete="new-password"
+            enterKeyHint="next"
+            placeholder="至少 8 位，包含大小写字母、数字或特殊字符"
+            value={newPassword}
+            onChange={(e) => {
+              setNewPassword(e.target.value);
+              if (passwordError) setPasswordError('');
+            }}
+            required
+            autoFocus={!hasPassword}
+          />
+          <PasswordStrength password={newPassword} />
+        </div>
 
         <Input
           label="确认新密码"

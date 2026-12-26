@@ -129,15 +129,15 @@ export default function AuthorizedAppsPage() {
           title="相关操作"
           links={[
             { href: '/sessions', icon: 'lucide:monitor', hue: 'accent', label: <span>管理<strong>活跃会话</strong></span> },
-            { href: '/profile', icon: 'lucide:key-round', hue: 'accent', label: <span>管理<strong>通行密钥</strong>与 2FA</span> },
+            { href: '/security', icon: 'lucide:key-round', hue: 'accent', label: <span>管理<strong>通行密钥</strong>与 2FA</span> },
           ]}
         />
         <ActivityModule />
       </ModulesPortal>
 
       <PageHeadPortal>
-        <div className="border-b border-[var(--border-hairline)] pb-4">
-          <h1 className="text-[clamp(22px,2.2vw,28px)] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
+        <div className="pb-1">
+          <h1 className="text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
             应用授权管理
           </h1>
           <p className="mt-1 text-[14px] text-[var(--ink-2)]">

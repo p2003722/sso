@@ -12,6 +12,7 @@ import ThemeToggle from '@/components/ui/ThemeToggle';
 import Toast from '@/components/ui/Toast';
 import AccountPopover from '@/components/layout/AccountPopover';
 import { HeadSlot, ModulesSlot } from '@/components/layout/ModulesContext';
+import { useAnimatedOpen } from '@/hooks/useAnimatedOpen';
 import { cn } from '@/lib/utils';
 
 interface NavItem {
@@ -182,6 +183,7 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
     logoutAllAccounts,
   } = useAuth();
   const collapsed = useSyncExternalStore(subscribeRail, getRailSnapshot, getServerRailSnapshot);
+  const expandBtn = useAnimatedOpen(collapsed, 150);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [counts, setCounts] = useState<{ ownerId?: string; sessions?: number; users?: number }>({});
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
@@ -463,13 +465,19 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
       <div className="flex min-h-[calc(100dvh-3.5rem)] min-w-0 flex-1 flex-col bg-[var(--bg-canvas)] md:min-h-[100dvh]">
         <header className="sticky top-0 z-30 hidden h-16 shrink-0 items-center justify-between gap-4 bg-[var(--bg-canvas)]/92 px-6 backdrop-blur-md md:flex lg:px-8">
           <div className="flex min-w-0 flex-1 items-center gap-3">
-            {collapsed && (
+            {expandBtn.rendered && (
               <button
                 type="button"
                 onClick={toggleRailStorage}
                 aria-label="展开侧边栏"
                 title="展开侧边栏"
-                className="anim-fade-in inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
+                data-state={expandBtn.state}
+                className={cn(
+                  'inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-[opacity,transform,background-color,color] duration-150 ease-[cubic-bezier(0.2,0,0,1)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]',
+                  expandBtn.state === 'open'
+                    ? 'scale-100 opacity-100'
+                    : 'pointer-events-none scale-90 opacity-0',
+                )}
               >
                 <Icon icon="lucide:panel-left-open" width={17} height={17} />
               </button>

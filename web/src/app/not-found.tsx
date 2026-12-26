@@ -18,7 +18,7 @@ export default function NotFound() {
   };
 
   return (
-    <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[var(--labs-paper)] px-6 py-12 text-center">
+    <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[var(--bg-canvas)] px-6 py-12 text-center">
       <BrandMark size={40} className="mb-6" />
 
       <div className="tnum font-mono-cn text-[clamp(4rem,10vw,6.5rem)] font-bold leading-none tracking-[-0.04em] text-[var(--ink-1)]">

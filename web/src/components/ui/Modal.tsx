@@ -1,6 +1,6 @@
 'use client';
 
-import { type ReactNode, useRef, useEffect } from 'react';
+import { type ReactNode, useRef, useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Icon } from '@iconify/react';
 import { cn } from '@/lib/utils';
@@ -21,11 +21,15 @@ const SIZE_CLASSES: Record<'sm' | 'md' | 'lg', string> = {
   lg: 'sm:max-w-[840px]',
 };
 
+function isEmptyNode(node: ReactNode): boolean {
+  return node === null || node === undefined || node === false || node === '';
+}
+
 /**
  * 统一弹窗（Radix Dialog Primitives）：
  * - Portal 渲染 + 必备 Title & Description（无障碍兜底）
- * - 光学外圆角 --rad-lg (22px) + 1px 内高光 + 漫反射浮层阴影
- * - 窄屏 (≤640px) 平滑切换为底部抽屉
+ * - 打开态实时同步内容，关闭退场期间保留上一帧快照避免 {item && ...} 闪空塌陷
+ * - 光学外圆角 28px + 漫反射浮层阴影；窄屏 (≤640px) 平滑切换为底部抽屉
  */
 export default function Modal({
   open,
@@ -37,12 +41,48 @@ export default function Modal({
   preventCloseOnOverlayClick = false,
 }: ModalProps) {
   const contentRef = useRef<HTMLDivElement>(null);
+  const [snapshot, setSnapshot] = useState<{
+    title?: string;
+    description?: string;
+    children: ReactNode;
+  }>(() => ({
+    title,
+    description,
+    children,
+  }));
 
   useEffect(() => {
     if (!open) {
       contentRef.current?.classList.remove('anim-modal-shake');
+      return;
     }
-  }, [open]);
+    if (isEmptyNode(children) && !title) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setSnapshot((prev) => {
+        if (
+          prev.title === title &&
+          prev.description === description &&
+          prev.children === children
+        ) {
+          return prev;
+        }
+        return {
+          title: title ?? prev.title,
+          description,
+          children: isEmptyNode(children) ? prev.children : children,
+        };
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, title, description, children]);
+
+  const displayTitle = open ? title : (title || snapshot.title);
+  const displayDescription = open ? description : (description || snapshot.description);
+  const displayChildren = open ? children : (isEmptyNode(children) ? snapshot.children : children);
 
   return (
     <Dialog.Root open={open} onOpenChange={(isOpen) => { if (!isOpen) onClose(); }}>
@@ -75,10 +115,10 @@ export default function Modal({
             SIZE_CLASSES[size],
           )}
         >
-          {title ? (
+          {displayTitle ? (
             <div className="flex shrink-0 items-center justify-between gap-4 px-6 pb-2 pt-6">
               <Dialog.Title className="text-[19px] font-medium tracking-[-0.01em] text-[var(--ink-1)]">
-                {title}
+                {displayTitle}
               </Dialog.Title>
               <Dialog.Close asChild>
                 <button
@@ -94,18 +134,23 @@ export default function Modal({
             <Dialog.Title className="sr-only">对话框</Dialog.Title>
           )}
 
-          {description ? (
+          {displayDescription ? (
             <Dialog.Description className="px-6 pt-1 text-[13.5px] leading-relaxed text-[var(--ink-2)]">
-              {description}
+              {displayDescription}
             </Dialog.Description>
           ) : (
             <Dialog.Description className="sr-only">
-              {title ? `${title}操作面板` : '操作面板'}
+              {displayTitle ? `${displayTitle}操作面板` : '操作面板'}
             </Dialog.Description>
           )}
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-[calc(24px+env(safe-area-inset-bottom,0px))] pt-4 sm:pb-6">
-            {children}
+          <div
+            className={cn(
+              'min-h-0 flex-1 overflow-y-auto px-6 pb-[calc(24px+env(safe-area-inset-bottom,0px))] pt-4 sm:pb-6',
+              !open && 'pointer-events-none',
+            )}
+          >
+            {displayChildren}
           </div>
         </Dialog.Content>
       </Dialog.Portal>

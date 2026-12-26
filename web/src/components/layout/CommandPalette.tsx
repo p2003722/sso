@@ -29,7 +29,7 @@ interface CommandPaletteProps {
 export default function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const router = useRouter();
   const pathname = usePathname() || '/home';
-  const { user, accounts, maxAccounts, isAdmin, switchAccount, logout } = useAuth();
+  const { user, accounts, maxAccounts, isAdmin, switchAccount, logoutAccount } = useAuth();
   const [query, setQuery] = useState('');
   const [sel, setSel] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -150,11 +150,15 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
       hint: '账号',
       icon: 'lucide:log-out',
       run: () => {
-        logout().then(() => router.replace('/login'));
+        void logoutAccount().then((res) => {
+          if (res.remainingCount === 0) {
+            router.replace('/login');
+          }
+        });
       },
     });
     return list;
-  }, [router, pathname, user?.id, accounts, maxAccounts, isAdmin, switchAccount, logout]);
+  }, [router, pathname, user?.id, accounts, maxAccounts, isAdmin, switchAccount, logoutAccount]);
 
   const view = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -203,7 +207,7 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
             e.preventDefault();
             inputRef.current?.focus();
           }}
-          className="anim-palette fixed left-1/2 top-[14vh] z-[1001] w-[92vw] max-w-[540px] -translate-x-1/2 overflow-hidden rounded-[var(--rad-lg)] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] shadow-[var(--shadow-overlay)] outline-none"
+          className="anim-palette fixed left-1/2 top-[14vh] z-[1001] w-[92vw] max-w-[540px] -translate-x-1/2 overflow-hidden rounded-[24px] bg-[var(--bg-surface)] shadow-[var(--shadow-overlay)] outline-none dark:ring-1 dark:ring-white/[0.08]"
         >
           <Dialog.Title className="sr-only">全局命令面板</Dialog.Title>
           <Dialog.Description className="sr-only">

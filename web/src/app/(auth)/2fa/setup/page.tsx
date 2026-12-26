@@ -6,26 +6,36 @@ import { Icon } from '@iconify/react';
 import { QRCodeSVG } from 'qrcode.react';
 import M3TextField from '@/components/ui/M3TextField';
 import Button from '@/components/ui/Button';
-import Skeleton from '@/components/ui/Skeleton';
 import {
   useAuthCard,
   waitMinTransition,
   delayMs,
   AuthTransitionLink,
 } from '@/contexts/AuthCardContext';
-import { validateRedirect, navigateAfterAuth, cn } from '@/lib/utils';
+import { buildLoginBackHref, validateRedirect, navigateAfterAuth, cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
 import { useWebOTP } from '@/hooks/useWebOTP';
+
+interface AccountSummary {
+  label: string;
+  displayName: string;
+  avatarUrl: string;
+}
 
 function Forced2FASetupForm() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const { refreshUser } = useAuth();
-  const { setBusy, setHeaderOverride } = useAuthCard();
+  const { setBusy, claimNavigationBusy, setHeaderOverride, navigateWithTransition } = useAuthCard();
 
   const [userId] = useState(() => searchParams.get('user_id') || '');
   const [tempToken] = useState(() => searchParams.get('temp_token') || '');
+  const [rawRedirect] = useState(() => searchParams.get('redirect') || '');
+  const [isAddAccount] = useState(
+    () => searchParams.get('add_account') === '1' || searchParams.get('add_account') === 'true',
+  );
   const [redirectUrl] = useState(() => validateRedirect(searchParams.get('redirect')));
+  const loginBackHref = buildLoginBackHref({ redirect: rawRedirect, addAccount: isAddAccount });
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -57,6 +67,11 @@ function Forced2FASetupForm() {
   const [availableMethods, setAvailableMethods] = useState<string[]>([]);
   const [maskedPhone, setMaskedPhone] = useState('');
   const [maskedEmail, setMaskedEmail] = useState('');
+  const [accountInfo, setAccountInfo] = useState<AccountSummary>({
+    label: '',
+    displayName: '',
+    avatarUrl: '',
+  });
 
   const [bindMode, setBindMode] = useState<'totp' | 'phone' | 'email'>('totp');
   const [inputTarget, setInputTarget] = useState('');
@@ -86,6 +101,10 @@ function Forced2FASetupForm() {
       return;
     }
 
+    // 首帧接管跨页延续的顶部流光进度条，避免加载验证方式前闪断
+    claimNavigationBusy();
+    let active = true;
+
     fetch(
       `/api/auth/2fa/methods?user_id=${encodeURIComponent(userId)}&temp_token=${encodeURIComponent(tempToken)}`,
     )
@@ -94,51 +113,82 @@ function Forced2FASetupForm() {
         return res.json();
       })
       .then((data) => {
+        if (!active) return;
         setAvailableMethods(data.methods || []);
         setMaskedPhone(data.masked_phone || '');
         setMaskedEmail(data.masked_email || '');
+        setAccountInfo({
+          label: typeof data.account_label === 'string' ? data.account_label : '',
+          displayName: typeof data.display_name === 'string' ? data.display_name : '',
+          avatarUrl: typeof data.avatar_url === 'string' ? data.avatar_url : '',
+        });
         setStep(0);
         setInitLoading(false);
+        setBusy(false);
       })
       .catch((err) => {
+        if (!active) return;
         setError(err instanceof Error ? err.message : '获取两步验证配置失败，请刷新页面重试');
         setInitLoading(false);
+        setBusy(false);
       });
-  }, [userId, tempToken]);
+
+    return () => {
+      active = false;
+    };
+  }, [claimNavigationBusy, setBusy, userId, tempToken]);
 
   useEffect(() => {
+    const accountChip = accountInfo.label
+      ? {
+          label: accountInfo.label,
+          name: accountInfo.displayName || accountInfo.label,
+          avatarUrl: accountInfo.avatarUrl,
+          onClick: () => void navigateWithTransition(loginBackHref, 'backward', 900),
+        }
+      : null;
+
     if (step === 0) {
       setHeaderOverride({
         title: '配置两步验证',
         subtitle: '当前策略要求启用两步验证以保障您的账号安全',
-        accountChip: null,
+        accountChip,
       });
     } else if (step === 1 && bindMode === 'phone') {
       setHeaderOverride({
         title: '绑定安全手机',
         subtitle: '绑定并验证手机号码作为两步验证通道',
-        accountChip: null,
+        accountChip,
       });
     } else if (step === 1 && bindMode === 'email') {
       setHeaderOverride({
         title: '绑定安全邮箱',
         subtitle: '绑定并验证电子邮箱作为两步验证通道',
-        accountChip: null,
+        accountChip,
       });
     } else if (step === 1 && bindMode === 'totp') {
       setHeaderOverride({
         title: '绑定验证器',
         subtitle: '使用身份验证器 App 扫描二维码并妥善保存备份恢复码',
-        accountChip: null,
+        accountChip,
       });
     } else {
       setHeaderOverride({
         title: '确认绑定',
         subtitle: '请输入身份验证器 App 生成的 6 位动态验证码',
-        accountChip: null,
+        accountChip,
       });
     }
-  }, [bindMode, setHeaderOverride, step]);
+  }, [
+    accountInfo.avatarUrl,
+    accountInfo.displayName,
+    accountInfo.label,
+    bindMode,
+    loginBackHref,
+    navigateWithTransition,
+    setHeaderOverride,
+    step,
+  ]);
 
   const animateStep = async (nextStep: 0 | 1 | 2, dir: 'forward' | 'backward' = 'forward') => {
     setError('');
@@ -341,13 +391,7 @@ function Forced2FASetupForm() {
   };
 
   if (initLoading) {
-    return (
-      <div className="flex flex-1 flex-col justify-center gap-3 py-10">
-        <Skeleton variant="text" width="100%" height="56px" />
-        <Skeleton variant="text" width="100%" height="56px" />
-        <Skeleton variant="text" width="75%" height="20px" />
-      </div>
-    );
+    return <div className="flex-1" />;
   }
 
   const stepAnimClass = exiting
@@ -460,7 +504,7 @@ function Forced2FASetupForm() {
 
             <div className="mt-auto flex items-center justify-end pt-8">
               <AuthTransitionLink
-                href="/login"
+                href={loginBackHref}
                 direction="backward"
                 className="rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
               >

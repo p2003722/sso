@@ -6,14 +6,18 @@ import * as TabsPrimitive from '@radix-ui/react-tabs';
 import { Icon } from '@iconify/react';
 import M3TextField from '@/components/ui/M3TextField';
 import Button from '@/components/ui/Button';
+import PasswordStrength from '@/components/ui/PasswordStrength';
 import Spinner from '@/components/ui/Spinner';
 import RegisterAvatarPicker, { type RegisterAvatarMode } from '@/components/auth/RegisterAvatarPicker';
+import { validatePasswordPolicy } from '@/lib/password';
+import { useAuth } from '@/hooks/useAuth';
 import {
   useAuthCard,
   waitMinTransition,
   AuthTransitionLink,
 } from '@/contexts/AuthCardContext';
 import {
+  buildLoginBackHref,
   validateRedirect,
   navigateAfterAuth,
   formatWebAuthnError,
@@ -56,26 +60,34 @@ function getProviderName(providerKey: string) {
 function SocialBindContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
+  const { refreshUser } = useAuth();
   const { setBusy, setHeaderOverride } = useAuthCard();
 
   const [tempToken] = useState(() => searchParams.get('temp_token') || '');
   const [providerParam] = useState(() => searchParams.get('provider') || '');
+  const [rawRedirect] = useState(() => searchParams.get('redirect') || '');
+  const [isAddAccount] = useState(
+    () => searchParams.get('add_account') === '1' || searchParams.get('add_account') === 'true',
+  );
   const [redirect] = useState(() => validateRedirect(searchParams.get('redirect')));
+  const loginBackHref = buildLoginBackHref({ redirect: rawRedirect, addAccount: isAddAccount });
   const isFromMiniApp = searchParams.get('from') === 'miniapp';
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const script = document.createElement('script');
-      script.src = 'https://res.wx.qq.com/open/js/jweixin-1.6.0.js';
-      script.async = true;
-      document.body.appendChild(script);
-      return () => {
-        if (document.body.contains(script)) {
-          document.body.removeChild(script);
-        }
-      };
-    }
-  }, []);
+    if (typeof window === 'undefined') return;
+    const isWeChatEnv =
+      isFromMiniApp || /MicroMessenger|miniProgram/i.test(window.navigator.userAgent);
+    if (!isWeChatEnv) return;
+    const script = document.createElement('script');
+    script.src = 'https://res.wx.qq.com/open/js/jweixin-1.6.0.js';
+    script.async = true;
+    document.body.appendChild(script);
+    return () => {
+      if (document.body.contains(script)) {
+        document.body.removeChild(script);
+      }
+    };
+  }, [isFromMiniApp]);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -140,7 +152,7 @@ function SocialBindContent() {
   const regPwdRef = useRef<HTMLInputElement>(null);
   const regConfirmRef = useRef<HTMLInputElement>(null);
 
-  const handleSuccessComplete = (msg: string) => {
+  const handleSuccessComplete = async (msg: string) => {
     const wx = typeof window !== 'undefined' ? (window as WeChatMiniProgramWindow).wx : undefined;
     if ((wx && wx.miniProgram) || isFromMiniApp) {
       setSuccess(msg + ' 正在返回微信小程序…');
@@ -153,6 +165,7 @@ function SocialBindContent() {
         }
       }, 500);
     } else {
+      await refreshUser();
       setSuccess(msg + ' 即将跳转…');
       window.setTimeout(() => {
         navigateAfterAuth(router, redirect, { fromLogin: true });
@@ -237,9 +250,11 @@ function SocialBindContent() {
       const res = await fetch('/api/auth/2fa/send-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
-          target: selectedMethod === 'phone' ? maskedPhone : maskedEmail,
-          type: selectedMethod === 'phone' ? '2fa_sms' : '2fa_email',
+          user_id: twoFactorUserId,
+          temp_token: twoFactorTempToken,
+          method: selectedMethod,
         }),
       });
       const data = await res.json();
@@ -329,7 +344,7 @@ function SocialBindContent() {
       if (!confirmRes.ok) throw new Error(data.error || '验证通行密钥失败');
 
       setBusy(false);
-      handleSuccessComplete('通行密钥验证成功，绑定已完成！');
+      await handleSuccessComplete('通行密钥验证成功，绑定已完成！');
     } catch (err: unknown) {
       devError('通行密钥绑定失败:', err);
       setError(formatWebAuthnError(err));
@@ -438,7 +453,7 @@ function SocialBindContent() {
       }
 
       setBusy(false);
-      handleSuccessComplete('账号绑定成功！');
+      await handleSuccessComplete('账号绑定成功！');
     } catch (err) {
       setError(err instanceof Error ? err.message : '绑定已有账号失败，请重试');
       setBusy(false);
@@ -458,7 +473,8 @@ function SocialBindContent() {
     if (!username.trim()) nextErrors.username = '请输入用户名';
     else if (usernameAvailable === false) nextErrors.username = '用户名已被占用';
     if (!displayName.trim()) nextErrors.displayName = '请输入显示昵称';
-    if (regPassword.length < 8) nextErrors.password = '密码至少 8 个字符';
+    const passwordError = validatePasswordPolicy(regPassword);
+    if (passwordError) nextErrors.password = passwordError;
     if (regPassword !== regConfirmPassword) nextErrors.confirm = '两次输入的密码不一致';
 
     if (Object.keys(nextErrors).length > 0) {
@@ -498,7 +514,7 @@ function SocialBindContent() {
       if (!res.ok) throw new Error(data.error || '创建账户失败');
 
       setBusy(false);
-      handleSuccessComplete('新账户创建并关联成功！');
+      await handleSuccessComplete('新账户创建并关联成功！');
     } catch (err) {
       setError(err instanceof Error ? err.message : '注册并关联新账号失败，请重试');
       setBusy(false);
@@ -673,7 +689,7 @@ function SocialBindContent() {
                         }}
                         autoFocus
                       />
-                      <div className="flex items-start gap-2.5">
+                                <div className="flex items-start gap-2.5">
                         <div className="min-w-0 flex-1">
                           <M3TextField
                             ref={bindCodeRef}
@@ -727,7 +743,7 @@ function SocialBindContent() {
                         }}
                         autoFocus
                       />
-                      <div className="flex items-start gap-2.5">
+                                <div className="flex items-start gap-2.5">
                         <div className="min-w-0 flex-1">
                           <M3TextField
                             ref={bindCodeRef}
@@ -764,7 +780,7 @@ function SocialBindContent() {
 
                 <div className="mt-auto flex flex-wrap items-center justify-end gap-5 pt-8">
                   <AuthTransitionLink
-                    href="/login"
+                    href={loginBackHref}
                     direction="backward"
                     className="rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
                   >
@@ -792,7 +808,7 @@ function SocialBindContent() {
 
                 <div className="mt-auto flex flex-wrap items-center justify-end gap-5 pt-8">
                   <AuthTransitionLink
-                    href="/login"
+                    href={loginBackHref}
                     direction="backward"
                     className="rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
                   >
@@ -884,40 +900,43 @@ function SocialBindContent() {
                   />
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <M3TextField
-                    ref={regPwdRef}
-                    label="登录密码"
-                    name="new-password"
-                    type="password"
-                    autoComplete="new-password"
-                    enterKeyHint="next"
-                    placeholder="至少 8 个字符"
-                    value={regPassword}
-                    error={regErrors.password}
-                    onChange={(e) => {
-                      setRegPassword(e.target.value);
-                      if (regErrors.password) {
-                        setRegErrors((prev) => ({ ...prev, password: undefined }));
-                      }
-                    }}
-                  />
-                  <M3TextField
-                    ref={regConfirmRef}
-                    label="确认密码"
-                    name="confirm-password"
-                    type="password"
-                    autoComplete="new-password"
-                    enterKeyHint="done"
-                    value={regConfirmPassword}
-                    error={regErrors.confirm}
-                    onChange={(e) => {
-                      setRegConfirmPassword(e.target.value);
-                      if (regErrors.confirm) {
-                        setRegErrors((prev) => ({ ...prev, confirm: undefined }));
-                      }
-                    }}
-                  />
+                <div className="flex flex-col gap-2">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <M3TextField
+                      ref={regPwdRef}
+                      label="登录密码"
+                      name="new-password"
+                      type="password"
+                      autoComplete="new-password"
+                      enterKeyHint="next"
+                      placeholder="至少 8 个字符"
+                      value={regPassword}
+                      error={regErrors.password}
+                      onChange={(e) => {
+                        setRegPassword(e.target.value);
+                        if (regErrors.password) {
+                          setRegErrors((prev) => ({ ...prev, password: undefined }));
+                        }
+                      }}
+                    />
+                    <M3TextField
+                      ref={regConfirmRef}
+                      label="确认密码"
+                      name="confirm-password"
+                      type="password"
+                      autoComplete="new-password"
+                      enterKeyHint="done"
+                      value={regConfirmPassword}
+                      error={regErrors.confirm}
+                      onChange={(e) => {
+                        setRegConfirmPassword(e.target.value);
+                        if (regErrors.confirm) {
+                          setRegErrors((prev) => ({ ...prev, confirm: undefined }));
+                        }
+                      }}
+                    />
+                  </div>
+                  <PasswordStrength password={regPassword} hidePolicyHint={Boolean(regErrors.password)} />
                 </div>
 
                 <RegisterAvatarPicker
@@ -937,7 +956,7 @@ function SocialBindContent() {
 
               <div className="mt-auto flex flex-wrap items-center justify-end gap-5 pt-8">
                 <AuthTransitionLink
-                  href="/login"
+                  href={loginBackHref}
                   direction="backward"
                   className="rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
                 >
@@ -981,6 +1000,15 @@ function SocialBindContent() {
                   </button>
                 ))}
               </div>
+            )}
+
+            {selectedMethod !== 'totp' && (maskedPhone || maskedEmail) && (
+              <p className="text-[13.5px] leading-relaxed text-[var(--ink-2)]">
+                验证码将发送至{' '}
+                <span className="tnum font-medium text-[var(--ink-1)]">
+                  {selectedMethod === 'phone' ? maskedPhone : maskedEmail}
+                </span>
+              </p>
             )}
 
             <div className="flex items-start gap-2.5">

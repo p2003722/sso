@@ -6,7 +6,7 @@ import Card from '@/components/ui/Card';
 export default function SessionsSkeleton() {
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-4">
+      <div className="flex items-center justify-between pb-1">
         <div>
           <Skeleton variant="text" width="120px" height="28px" />
           <Skeleton variant="text" width="200px" height="14px" className="mt-2" />

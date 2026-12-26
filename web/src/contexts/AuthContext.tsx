@@ -19,7 +19,11 @@ const PUBLIC_AUTH_PATH_PREFIXES = [
   '/register',
   '/forgot-password',
   '/reset-password',
+  '/2fa',
+  '/social-bind',
+  '/recover-account',
   '/auth/relay',
+  '/auth/callback',
   '/passkey-prompt',
 ];
 

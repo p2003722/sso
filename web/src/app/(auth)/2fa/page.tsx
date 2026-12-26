@@ -16,6 +16,7 @@ import {
   formatWebAuthnError,
   base64UrlToBuffer,
   bufferToBase64Url,
+  buildLoginBackHref,
   devError,
   cn,
 } from '@/lib/utils';
@@ -39,6 +40,9 @@ function TwoFactorForm() {
 
   const userId = searchParams.get('user_id') || '';
   const tempToken = searchParams.get('temp_token') || '';
+  const rawRedirect = searchParams.get('redirect') || '';
+  const isAddAccount = searchParams.get('add_account') === '1' || searchParams.get('add_account') === 'true';
+  const loginBackHref = buildLoginBackHref({ redirect: rawRedirect, addAccount: isAddAccount });
   const redirectUrl = validateRedirect(searchParams.get('redirect'));
 
   const [code, setCode] = useState('');
@@ -138,7 +142,7 @@ function TwoFactorForm() {
           label: accountInfo.label,
           name: accountInfo.displayName || accountInfo.label,
           avatarUrl: accountInfo.avatarUrl,
-          onClick: () => void navigateWithTransition('/login', 'backward', 900),
+          onClick: () => void navigateWithTransition(loginBackHref, 'backward', 900),
         }
       : null;
 
@@ -172,6 +176,7 @@ function TwoFactorForm() {
     accountInfo.label,
     error,
     isBackupMode,
+    loginBackHref,
     maskedEmail,
     maskedPhone,
     methodsLoaded,
@@ -535,7 +540,7 @@ function TwoFactorForm() {
               <button
                 type="button"
                 disabled={loading}
-                onClick={() => void navigateWithTransition('/login', 'backward', 900)}
+                onClick={() => void navigateWithTransition(loginBackHref, 'backward', 900)}
                 className="flex w-full cursor-pointer items-start gap-4 rounded-[4px] px-2 py-4 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75 disabled:pointer-events-none disabled:opacity-50"
               >
                 <Icon

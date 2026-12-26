@@ -14,13 +14,16 @@ import {
   AuthTransitionLink,
 } from '@/contexts/AuthCardContext';
 import { useWebOTP } from '@/hooks/useWebOTP';
-import { cn } from '@/lib/utils';
+import { buildLoginBackHref, cn } from '@/lib/utils';
 
 type StepDirection = 'forward' | 'backward';
 
 function ForgotPasswordContent() {
   const searchParams = useSearchParams();
   const initialAccount = (searchParams.get('account') || searchParams.get('identifier') || '').trim();
+  const rawRedirect = searchParams.get('redirect') || '';
+  const isAddAccount = searchParams.get('add_account') === '1' || searchParams.get('add_account') === 'true';
+  const loginBackHref = buildLoginBackHref({ redirect: rawRedirect, addAccount: isAddAccount });
   const { setBusy, claimNavigationBusy, setHeaderOverride } = useAuthCard();
 
   const [mode, setMode] = useState<'self' | 'admin_code'>('self');
@@ -527,7 +530,7 @@ function ForgotPasswordContent() {
 
             <div className="mt-auto flex flex-wrap items-center justify-end gap-5 pt-8">
               <AuthTransitionLink
-                href="/login"
+                href={loginBackHref}
                 direction="backward"
                 className="rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
               >
@@ -875,7 +878,7 @@ function ForgotPasswordContent() {
 
             <div className="mt-auto flex justify-end pt-8">
               <AuthTransitionLink
-                href="/login"
+                href={loginBackHref}
                 direction="backward"
                 className="inline-flex h-10 min-w-[88px] items-center justify-center rounded-full bg-[var(--ink-btn)] px-6 text-[14px] font-medium text-[var(--on-ink-btn)] transition hover:bg-[var(--accent-hover)] hover:shadow-[0_1px_2px_rgb(0_0_0/0.28),0_1px_3px_1px_rgb(0_0_0/0.14)]"
               >

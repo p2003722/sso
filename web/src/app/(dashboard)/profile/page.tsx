@@ -439,7 +439,7 @@ export default function ProfilePage() {
           type="button"
           disabled={uploadingAvatar}
           onClick={() => document.getElementById('profile-avatar-upload')?.click()}
-          className="m3-seg-item flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left hover:bg-[var(--bg-surface)]/85"
+          className="m3-seg-item flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left hover:bg-[var(--bg-hover)]/45"
         >
           <Icon icon="lucide:camera" width={20} height={20} className="shrink-0 text-[var(--ink-2)]" />
           <div className="min-w-0 flex-1">

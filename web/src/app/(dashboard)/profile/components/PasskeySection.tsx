@@ -547,7 +547,7 @@ export default function PasskeySection({
                         shape="rounded"
                         disabled={passkeyRegCountdown > 0 || sendingPasskeyRegCode || registeringPasskey}
                         onClick={handleSendPasskeyRegCode}
-                        className="tnum h-10 min-w-[104px] shrink-0 whitespace-nowrap"
+                        className="tnum h-11 min-w-[104px] shrink-0 whitespace-nowrap rounded-[8px]"
                       >
                         {sendingPasskeyRegCode ? <Spinner size="sm" /> : passkeyRegCountdown > 0 ? `${passkeyRegCountdown}s` : '获取验证码'}
                       </Button>
@@ -573,7 +573,7 @@ export default function PasskeySection({
               variant="primary"
               onClick={() => handleAddPasskey()}
               loading={registeringPasskey}
-              className="h-10 shrink-0 whitespace-nowrap"
+              className="h-11 shrink-0 whitespace-nowrap"
             >
               绑定此设备
             </Button>
@@ -677,7 +677,7 @@ export default function PasskeySection({
                       shape="rounded"
                       disabled={passkeyUnbindCountdown > 0 || sendingPasskeyUnbindCode || passkeyUnbindLoading}
                       onClick={handleSendPasskeyUnbindCode}
-                      className="tnum h-10 min-w-[104px] shrink-0 whitespace-nowrap"
+                      className="tnum h-11 min-w-[104px] shrink-0 whitespace-nowrap rounded-[8px]"
                     >
                       {sendingPasskeyUnbindCode ? <Spinner size="sm" /> : passkeyUnbindCountdown > 0 ? `${passkeyUnbindCountdown}s` : '获取验证码'}
                     </Button>

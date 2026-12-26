@@ -421,7 +421,7 @@ export default function CancelAccountModal({
                 shape="rounded"
                 onClick={handleSendCancelCode}
                 disabled={cancelCountdown > 0 || sendingCancelCode}
-                className="tnum h-10 shrink-0 whitespace-nowrap"
+                className="tnum h-11 shrink-0 whitespace-nowrap rounded-[8px]"
               >
                 {sendingCancelCode ? <Spinner size="sm" /> : cancelCountdown > 0 ? `${cancelCountdown}s` : '获取验证码'}
               </Button>

@@ -140,18 +140,19 @@ function ConsentContent() {
   const useNativeFormRedirect = !isMiniapp && Boolean(consent?.redirect_uri) && !isCustomSchemeRedirect;
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const script = document.createElement('script');
-      script.src = 'https://res.wx.qq.com/open/js/jweixin-1.6.0.js';
-      script.async = true;
-      document.body.appendChild(script);
-      return () => {
-        if (document.body.contains(script)) {
-          document.body.removeChild(script);
-        }
-      };
-    }
-  }, []);
+    if (typeof window === 'undefined') return;
+    const isWeChatEnv = isMiniappHint || /MicroMessenger|miniProgram/i.test(window.navigator.userAgent);
+    if (!isWeChatEnv) return;
+    const script = document.createElement('script');
+    script.src = 'https://res.wx.qq.com/open/js/jweixin-1.6.0.js';
+    script.async = true;
+    document.body.appendChild(script);
+    return () => {
+      if (document.body.contains(script)) {
+        document.body.removeChild(script);
+      }
+    };
+  }, [isMiniappHint]);
 
   const loadConsentInfo = useCallback(async () => {
     if (!hasAuthParams) return;

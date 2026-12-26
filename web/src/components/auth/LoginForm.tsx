@@ -23,6 +23,7 @@ import {
   formatWebAuthnError,
   base64UrlToBuffer,
   bufferToBase64Url,
+  buildAuthQuerySuffix,
   devError,
 } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
@@ -52,11 +53,17 @@ const getWebAuthnSupported = () =>
   Boolean(navigator.credentials?.get);
 const getServerWebAuthnSupported = () => false;
 
-const buildForgotPasswordHref = (account?: string) => {
-  const trimmed = (account || '').trim();
-  return trimmed
-    ? `/forgot-password?account=${encodeURIComponent(trimmed)}`
-    : '/forgot-password';
+const buildForgotPasswordHref = (
+  account?: string,
+  rawRedirect?: string,
+  addAccount?: boolean,
+) => {
+  const query = buildAuthQuerySuffix({
+    redirect: rawRedirect,
+    addAccount,
+    extra: { account: account?.trim() || undefined },
+  });
+  return query ? `/forgot-password?${query}` : '/forgot-password';
 };
 
 /**
@@ -98,6 +105,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
   const seamlessParam = searchParams.get('seamless');
   const modeParam = searchParams.get('mode');
+  const rawRedirectParam = searchParams.get('redirect') || searchParams.get('return_to') || '';
   const isAddAccount = searchParams.get('add_account') === '1' || searchParams.get('add_account') === 'true';
   const isSeamlessMode =
     seamlessParam === 'wechat' ||
@@ -267,11 +275,16 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
             .catch(() => {});
         }
         if (confirmRes.status === 409 && data.error === 'account_pending_deletion') {
-          const redirect = searchParams.get('redirect') || '';
-          const redirectQuery = redirect ? `&redirect=${encodeURIComponent(redirect)}` : '';
-          router.push(
-            `/recover-account?user_id=${encodeURIComponent(data.user_id || '')}&username=${encodeURIComponent(data.username || '')}&temp_token=${encodeURIComponent(data.temp_token || '')}${redirectQuery}`,
-          );
+          const query = buildAuthQuerySuffix({
+            redirect: rawRedirectParam,
+            addAccount: isAddAccount,
+            extra: {
+              user_id: data.user_id || '',
+              username: data.username || '',
+              temp_token: data.temp_token || '',
+            },
+          });
+          router.push(`/recover-account?${query}`);
           return;
         }
         throw new Error(data.error || '验证免密登录凭证失败');
@@ -282,7 +295,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       }
       navigateAfterAuth(router, getRedirectUrl(), { fromLogin: true });
     },
-    [getRedirectUrl, refreshUser, router, searchParams],
+    [getRedirectUrl, isAddAccount, rawRedirectParam, refreshUser, router],
   );
 
   const submitPasskeyAssertionRef = useRef(submitPasskeyAssertion);
@@ -629,27 +642,44 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
       if (!res.ok) {
         if (res.status === 409 && data.error === 'account_pending_deletion') {
-          const redirect = searchParams.get('redirect') || '';
-          const redirectQuery = redirect ? `&redirect=${encodeURIComponent(redirect)}` : '';
-          router.push(
-            `/recover-account?user_id=${encodeURIComponent(data.user_id || '')}&username=${encodeURIComponent(body.email || body.target || '')}&temp_token=${encodeURIComponent(data.temp_token || '')}${redirectQuery}`,
-          );
+          const query = buildAuthQuerySuffix({
+            redirect: rawRedirectParam,
+            addAccount: isAddAccount,
+            extra: {
+              user_id: data.user_id || '',
+              username: body.email || body.target || '',
+              temp_token: data.temp_token || '',
+            },
+          });
+          router.push(`/recover-account?${query}`);
           return;
         }
         throw new Error(data.error || data.message || '登录失败');
       }
 
       if (data.requires_2fa) {
-        router.push(
-          `/2fa?user_id=${data.user_id}&temp_token=${data.temp_token}&redirect=${encodeURIComponent(getRedirectUrl())}`,
-        );
+        const query = buildAuthQuerySuffix({
+          redirect: getRedirectUrl(),
+          addAccount: isAddAccount,
+          extra: {
+            user_id: data.user_id,
+            temp_token: data.temp_token,
+          },
+        });
+        router.push(`/2fa?${query}`);
         return;
       }
 
       if (data.requires_2fa_setup) {
-        router.push(
-          `/2fa/setup?user_id=${data.user_id}&temp_token=${data.temp_token}&redirect=${encodeURIComponent(getRedirectUrl())}`,
-        );
+        const query = buildAuthQuerySuffix({
+          redirect: getRedirectUrl(),
+          addAccount: isAddAccount,
+          extra: {
+            user_id: data.user_id,
+            temp_token: data.temp_token,
+          },
+        });
+        router.push(`/2fa/setup?${query}`);
         return;
       }
 
@@ -765,7 +795,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
               <div className="mt-2.5 flex items-center">
                 <AuthTransitionLink
-                  href={buildForgotPasswordHref(identifierInput)}
+                  href={buildForgotPasswordHref(identifierInput, rawRedirectParam, isAddAccount)}
                   direction="forward"
                   className="g-inline-link text-[14px]"
                 >
@@ -917,6 +947,8 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 <AuthTransitionLink
                   href={buildForgotPasswordHref(
                     identified?.display_label || identified?.identifier || identifierInput,
+                    rawRedirectParam,
+                    isAddAccount,
                   )}
                   direction="forward"
                   className="g-inline-link text-[14px]"
@@ -1178,6 +1210,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         onClose={() => setRelayModalOpen(false)}
         activeProviders={activeProviders}
         redirectUrl={getRedirectUrl()}
+        addAccount={isAddAccount}
       />
     </div>
   );

@@ -108,6 +108,53 @@ export function validateRedirect(redirect: string | null): string {
   return redirect;
 }
 
+/**
+ * 构建认证子页查询串（保留合法站内 redirect 与 add_account=1，排除恶意外部地址）。
+ */
+export function buildAuthQuerySuffix(params: {
+  redirect?: string | null;
+  addAccount?: boolean;
+  extra?: Record<string, string | null | undefined>;
+}): string {
+  const qs = new URLSearchParams();
+  if (params.addAccount) {
+    qs.set('add_account', '1');
+  }
+  const rawRedirect = (params.redirect || '').trim();
+  if (rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')) {
+    try {
+      const parsed = new URL(rawRedirect, 'http://localhost');
+      if (parsed.origin === 'http://localhost') {
+        qs.set('redirect', rawRedirect);
+      }
+    } catch {
+      // 忽略非法 redirect
+    }
+  }
+  if (params.extra) {
+    for (const [k, v] of Object.entries(params.extra)) {
+      if (v && v.trim()) {
+        qs.set(k, v.trim());
+      }
+    }
+  }
+  return qs.toString();
+}
+
+/**
+ * 统一构建认证子页返回登录页的地址，确保不丢失 redirect 与 add_account=1。
+ */
+export function buildLoginBackHref(params: {
+  redirect?: string | null;
+  addAccount?: boolean;
+}): string {
+  const query = buildAuthQuerySuffix({
+    redirect: params.redirect,
+    addAccount: params.addAccount,
+  });
+  return query ? `/login?${query}` : '/login';
+}
+
 const DISALLOWED_OR_WEB_SCHEMES = new Set([
   'http',
   'https',

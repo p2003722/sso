@@ -1206,9 +1206,9 @@ export default function AdminUsersPage() {
 
       {/* Header Banner */}
       <PageHeadPortal>
-        <div className="border-b border-[var(--border-hairline)] pb-4">
+        <div className="pb-1">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-[clamp(22px,2.2vw,28px)] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
+            <h1 className="text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
               用户资产与安全控制台
             </h1>
             <Badge variant="success">共 {total} 位用户</Badge>

@@ -9,6 +9,7 @@ import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
 import Modal from '@/components/ui/Modal';
+import Collapsible from '@/components/ui/Collapsible';
 import Badge, { type BadgeVariant } from '@/components/ui/Badge';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Spinner from '@/components/ui/Spinner';
@@ -328,6 +329,22 @@ export default function AdminSettingsPage() {
     config: null,
     wechatMpConfig: null,
   });
+  const [editSnapshot, setEditSnapshot] = useState<{
+    config: SocialConfig | null;
+    wechatMpConfig: SocialConfig | null;
+  }>({ config: null, wechatMpConfig: null });
+
+  if (
+    editModal.open &&
+    editModal.config &&
+    (editSnapshot.config !== editModal.config ||
+      editSnapshot.wechatMpConfig !== editModal.wechatMpConfig)
+  ) {
+    setEditSnapshot({
+      config: editModal.config,
+      wechatMpConfig: editModal.wechatMpConfig,
+    });
+  }
 
   // Toast
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -827,9 +844,9 @@ export default function AdminSettingsPage() {
 
       {/* Header */}
       <PageHeadPortal>
-        <div className="border-b border-[var(--border-hairline)] pb-4">
+        <div className="pb-1">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-[clamp(22px,2.2vw,28px)] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
+            <h1 className="text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
               系统策略与生态配置
             </h1>
             <Badge variant="success">系统治理</Badge>
@@ -2016,18 +2033,33 @@ export default function AdminSettingsPage() {
         </div>
       )}
 
-      {/* Edit Provider Configuration Modal */}
-      {editModal.open && editModal.config && (() => {
-        const isWechatCombined = editModal.wechatMpConfig !== null;
-        const activeConfig = (!isWechatCombined || wechatTab === 'wechat') ? editModal.config : editModal.wechatMpConfig!;
+      {/* Edit Provider Configuration Modal（保留快照确保关闭时播放完整退场动画） */}
+      {(() => {
+        const displayConfig = editModal.config ?? editSnapshot.config;
+        const displayWechatMpConfig = editModal.config
+          ? editModal.wechatMpConfig
+          : editSnapshot.wechatMpConfig;
+        const isWechatCombined = displayWechatMpConfig !== null;
+        const activeConfig = displayConfig
+          ? !isWechatCombined || wechatTab === 'wechat'
+            ? displayConfig
+            : displayWechatMpConfig!
+          : null;
 
         return (
           <Modal
-            open={editModal.open}
+            open={editModal.open && Boolean(displayConfig)}
             onClose={() => setEditModal({ open: false, config: null, wechatMpConfig: null })}
-            title={isWechatCombined ? '配置 微信' : `配置 ${providerMetadata[editModal.config.provider]?.name || editModal.config.provider}`}
+            title={
+              displayConfig
+                ? isWechatCombined
+                  ? '配置 微信'
+                  : `配置 ${providerMetadata[displayConfig.provider]?.name || displayConfig.provider}`
+                : '配置第三方登录'
+            }
             preventCloseOnOverlayClick={true}
           >
+            {activeConfig && (
             <form onSubmit={handleSaveConfig} autoComplete="off">
               <div className="flex flex-col gap-4">
                 {isWechatCombined && (
@@ -2055,12 +2087,12 @@ export default function AdminSettingsPage() {
                   </Button>
                 </div>
 
-                {showHelp && (
+                <Collapsible open={showHelp}>
                   <div className="rounded-[var(--rad-sm)] border border-[var(--border-hairline)] border-l-[3px] border-l-[var(--accent)] bg-[var(--bg-sunken)] px-4 py-3 text-[13px] leading-relaxed">
                     <h4 className="mb-1.5 font-semibold text-[var(--ink-1)]">配置步骤指南：</h4>
                     {getHelpContent(activeConfig.provider)}
                   </div>
-                )}
+                </Collapsible>
 
                 <Input
                   label={activeConfig.provider === 'wechat_mp' ? 'AppID (服务号应用 ID)' : 'Client ID (应用 ID)'}
@@ -2212,6 +2244,7 @@ export default function AdminSettingsPage() {
                 </div>
               </div>
             </form>
+            )}
           </Modal>
         );
       })()}

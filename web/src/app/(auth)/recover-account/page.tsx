@@ -11,7 +11,7 @@ import {
   waitMinTransition,
   AuthTransitionLink,
 } from '@/contexts/AuthCardContext';
-import { validateRedirect, navigateAfterAuth } from '@/lib/utils';
+import { buildLoginBackHref, validateRedirect, navigateAfterAuth } from '@/lib/utils';
 
 function RecoverAccountContent() {
   const router = useRouter();
@@ -23,6 +23,8 @@ function RecoverAccountContent() {
   const username = searchParams.get('username') || '';
   const tempToken = searchParams.get('temp_token') || '';
   const redirect = searchParams.get('redirect') || '';
+  const isAddAccount = searchParams.get('add_account') === '1' || searchParams.get('add_account') === 'true';
+  const loginBackHref = buildLoginBackHref({ redirect, addAccount: isAddAccount });
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(() => {
@@ -125,7 +127,7 @@ function RecoverAccountContent() {
       {!success && (
         <div className="mt-auto flex flex-wrap items-center justify-end gap-5 pt-8">
           <AuthTransitionLink
-            href="/login"
+            href={loginBackHref}
             direction="backward"
             className="rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
           >
