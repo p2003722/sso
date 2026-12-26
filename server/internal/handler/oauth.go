@@ -292,8 +292,11 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// 刚刚从登录/注册页完成认证回跳时携带 from_login=1，直接跳过「选择账号」与 prompt=login 重登
+	fromLogin := r.URL.Query().Get("from_login") == "1"
+
 	// 携带 prompt=login 时剥离 login token 后强制引导添加/重登账号，防止回调死循环
-	if promptLogin && user != nil && effectiveScope == service.SessionTypePortal {
+	if promptLogin && !fromLogin && user != nil && effectiveScope == service.SessionTypePortal {
 		cleanQ := r.URL.Query()
 		remaining := make([]string, 0, len(promptTokens))
 		for _, tok := range promptTokens {
@@ -321,7 +324,7 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 	if effectiveScope == service.SessionTypePortal {
 		validAccountCount = countValidPortalAccounts(r, h.cfg, h.authService)
 	}
-	needAccountPicker := effectiveScope == service.SessionTypePortal && (promptSelectAccount || validAccountCount >= 2)
+	needAccountPicker := !fromLogin && effectiveScope == service.SessionTypePortal && (promptSelectAccount || validAccountCount >= 2)
 
 	if !needAccountPicker && !promptConsent && hasConsent && scopesCovered(consent.GrantedScopes, scope) {
 		// User has already granted these scopes, proceed to create code directly
@@ -429,6 +432,8 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 	consentQuery := r.URL.Query()
 	if needAccountPicker {
 		consentQuery.Set("step", "select_account")
+	} else if fromLogin {
+		consentQuery.Del("step")
 	}
 	consentURL := fmt.Sprintf("%s/consent?%s", frontendURL, consentQuery.Encode())
 	http.Redirect(w, r, consentURL, http.StatusFound)

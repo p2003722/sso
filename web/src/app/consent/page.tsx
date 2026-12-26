@@ -108,12 +108,14 @@ function ConsentContent() {
   const clientId = searchParams.get('client_id');
   const queryError = searchParams.get('error');
   const stepParam = searchParams.get('step') || '';
+  const isFromLogin = searchParams.get('from_login') === '1';
   const promptParam = (searchParams.get('prompt') || '').toLowerCase();
   const hasAuthParams = Boolean(clientId || consentToken);
 
   const isMiniappHint = fromParam === 'miniapp' || consentToken.length > 0;
   const shouldStartOnPicker =
     !isMiniappHint &&
+    !isFromLogin &&
     (stepParam === 'select_account' || promptParam.split(/\s+/).includes('select_account'));
 
   const [step, setStep] = useState<ConsentStep>(shouldStartOnPicker ? 'select_account' : 'confirm');
@@ -228,6 +230,7 @@ function ConsentContent() {
     if (stepBusy || loading || switchingAccount) return;
     const cleanParams = new URLSearchParams(searchParams.toString());
     cleanParams.delete('step');
+    cleanParams.delete('from_login');
     const authRedirect = `/api/oauth/authorize${cleanParams.toString() ? `?${cleanParams.toString()}` : ''}`;
     window.location.href = `/login?add_account=1&redirect=${encodeURIComponent(authRedirect)}`;
   };

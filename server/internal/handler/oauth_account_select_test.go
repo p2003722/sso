@@ -138,4 +138,31 @@ func TestOAuthAuthorizeAccountSelectionAndPrompt(t *testing.T) {
 	if !infoResp.Data.AlreadyConsented {
 		t.Fatalf("期望 already_consented=true，实际为 false")
 	}
+
+	// 6. 双账号槽位下携带 from_login=1 且活跃账号（Bob）已授权 -> 跳过选号屏，直接静默签发 code
+	fromLoginSilentRec := doJSONWithJar(t, r, jar, http.MethodGet, baseAuthPath+"&from_login=1", nil)
+	if fromLoginSilentRec.Code != http.StatusFound {
+		t.Fatalf("期望 from_login=1 且已授权返回 302，实际为 %d", fromLoginSilentRec.Code)
+	}
+	fromLoginSilentLoc := fromLoginSilentRec.Header().Get("Location")
+	if !strings.HasPrefix(fromLoginSilentLoc, "http://localhost:8090/auth/callback") || !strings.Contains(fromLoginSilentLoc, "code=") {
+		t.Fatalf("期望刚登录已授权账号跳过选号直接签发 code，实际重定向为 %s", fromLoginSilentLoc)
+	}
+
+	// 7. 登录第三个未授权新账号（Charlie）并携带 from_login=1 -> 跳过选号屏，直接进入授权确认页（不含 step=select_account）
+	charlie := createSwitcherTestUser(t, env, "charlie_sel", "charlie_sel@example.com", "user")
+	if rec := doJSONWithJar(t, r, jar, http.MethodPost, "/api/auth/login", map[string]string{
+		"email":    charlie.Username,
+		"password": "Passw0rd!234",
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("登录 Charlie 失败: %d %s", rec.Code, rec.Body.String())
+	}
+	fromLoginConsentRec := doJSONWithJar(t, r, jar, http.MethodGet, baseAuthPath+"&from_login=1&step=select_account", nil)
+	if fromLoginConsentRec.Code != http.StatusFound {
+		t.Fatalf("期望刚登录未授权新账号返回 302，实际为 %d", fromLoginConsentRec.Code)
+	}
+	fromLoginConsentLoc := fromLoginConsentRec.Header().Get("Location")
+	if !strings.Contains(fromLoginConsentLoc, "/consent?") || strings.Contains(fromLoginConsentLoc, "step=select_account") {
+		t.Fatalf("期望刚登录未授权新账号直达授权确认页且不含 step=select_account，实际为 %s", fromLoginConsentLoc)
+	}
 }
