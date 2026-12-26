@@ -394,7 +394,7 @@ func (h *PasskeyHandler) LoginConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 按会话类型分流写入 Cookie（独立应用授权流绝不覆写门户 sso_session）
-	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
+	setFlowSessionCookie(w, r, h.db, h.cfg, session, h.authService.GetSessionExpiry())
 
 	h.authService.LogAudit(user.ID, "login_passkey", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 		"credential_id": base64.URLEncoding.EncodeToString(credential.ID),
@@ -739,7 +739,7 @@ func (h *PasskeyHandler) Login2FAConfirm(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Set session cookie（独立应用流不覆写门户 sso_session）
-	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
+	setFlowSessionCookie(w, r, h.db, h.cfg, session, h.authService.GetSessionExpiry())
 
 	h.authService.LogAudit(user.ID, "login_2fa_passkey", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 		"credential_id": base64.URLEncoding.EncodeToString(credential.ID),
@@ -878,7 +878,7 @@ func (h *PasskeyHandler) BindSocialConfirm(w http.ResponseWriter, r *http.Reques
 	_ = h.authService.DeleteTempSocialLogin(tempToken)
 
 	// Set session cookie（独立应用流不覆写门户 sso_session）
-	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
+	setFlowSessionCookie(w, r, h.db, h.cfg, session, h.authService.GetSessionExpiry())
 
 	h.authService.LogAudit(user.ID, "social_bind_passkey", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 		"credential_id": base64.URLEncoding.EncodeToString(credential.ID),

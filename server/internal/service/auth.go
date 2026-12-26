@@ -979,6 +979,45 @@ func (s *AuthService) ValidateSession(sessionToken string, currentIP, deviceID s
 	return &user, &session, extended, nil
 }
 
+// PeekPortalSession 只读校验门户会话令牌是否有效且归属当前设备（不修改活跃时间或 IP，不写审计，供多账号槽位展示与切换前核验）。
+func (s *AuthService) PeekPortalSession(sessionToken, deviceID string) (*database.User, *database.Session, error) {
+	if strings.TrimSpace(sessionToken) == "" {
+		return nil, nil, fmt.Errorf("empty session token")
+	}
+	tokenHash := hashToken(sessionToken)
+
+	var session database.Session
+	err := s.db.Where("token_hash = ? AND expires_at > ?", tokenHash, time.Now()).First(&session).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil, fmt.Errorf("invalid or expired session")
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("find session: %w", err)
+	}
+
+	// 严禁将独立应用会话（session_type='app'）纳入浏览器门户多账号槽位
+	if session.SessionType == SessionTypeApp {
+		return nil, nil, fmt.Errorf("app session cannot be used as portal session")
+	}
+
+	if session.DeviceID != "" && deviceID != "" && session.DeviceID != deviceID {
+		return nil, nil, errors.New("session_hijacked")
+	}
+
+	var user database.User
+	if err := s.db.First(&user, "id = ?", session.UserID).Error; err != nil {
+		return nil, nil, fmt.Errorf("find user: %w", err)
+	}
+	if !user.IsActive {
+		return nil, nil, ErrUserDisabled
+	}
+	if user.DeletionScheduledAt != nil {
+		return nil, nil, fmt.Errorf("account is pending deletion")
+	}
+
+	return &user, &session, nil
+}
+
 // loadActiveSession 查询未过期的会话记录。
 func (s *AuthService) loadActiveSession(sessionID string) (*database.Session, error) {
 	var session database.Session

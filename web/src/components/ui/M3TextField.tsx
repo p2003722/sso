@@ -204,7 +204,7 @@ const M3TextField = forwardRef<HTMLInputElement, M3TextFieldProps>(function M3Te
         <p
           id={errorId}
           role="alert"
-          className="mt-1.5 flex items-center gap-1.5 pl-0 text-[12px] leading-[1.4] text-[var(--err)]"
+          className="anim-fade-in mt-1.5 flex items-center gap-1.5 pl-0 text-[12px] leading-[1.4] text-[var(--err)]"
         >
           <Icon icon="lucide:alert-circle" width={15} height={15} className="shrink-0" aria-hidden="true" />
           <span>{error}</span>

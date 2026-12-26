@@ -540,7 +540,7 @@ export default function AdminLogsPage() {
   }
 
   return (
-    <div className="anim-page-in flex flex-col gap-5">
+    <div className="flex flex-col gap-5">
       {/* Header Banner */}
       <PageHeadPortal>
         <div className="border-b border-[var(--border-hairline)] pb-4">

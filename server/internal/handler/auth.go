@@ -171,7 +171,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 按会话类型分流写入 Cookie（独立应用授权流绝不覆写 sso_session）
-	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
+	setFlowSessionCookie(w, r, h.db, h.cfg, session, h.authService.GetSessionExpiry())
 
 	h.authService.LogAudit(loggedInUser.ID, "login", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 		"auto_login":   true,
@@ -274,7 +274,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 按会话类型分流写入 Cookie（独立应用授权流绝不覆写 sso_session）
-	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
+	setFlowSessionCookie(w, r, h.db, h.cfg, session, h.authService.GetSessionExpiry())
 
 	h.authService.LogAudit(user.ID, "login", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 		"device_id":    deviceID,
@@ -428,7 +428,7 @@ func (h *AuthHandler) LoginWithCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
+	setFlowSessionCookie(w, r, h.db, h.cfg, session, h.authService.GetSessionExpiry())
 
 	h.authService.LogAudit(user.ID, "login_code", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 		"type":         req.Type,
@@ -699,8 +699,15 @@ func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 仅在门户登出场景下清除浏览器全局门户 sso_session Cookie
+	// 仅在门户登出场景下清除浏览器全局门户 sso_session Cookie，并从多账号槽位移除该令牌
 	if clearPortalCookie {
+		rawPortalToken := ""
+		if portalCookie, err := r.Cookie("sso_session"); err == nil && strings.TrimSpace(portalCookie.Value) != "" {
+			rawPortalToken = strings.TrimSpace(portalCookie.Value)
+		}
+		if rawPortalToken != "" {
+			removeTokenFromAccountSlots(w, r, h.cfg, rawPortalToken, h.authService.GetSessionExpiry())
+		}
 		cookieSecure := true
 		cookieSameSite := http.SameSiteNoneMode
 		if isLocalhost(r) {
@@ -1070,7 +1077,7 @@ func (h *AuthHandler) RecoverAccount(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Set session cookie（独立应用流不覆写门户 sso_session）
-	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
+	setFlowSessionCookie(w, r, h.db, h.cfg, session, h.authService.GetSessionExpiry())
 
 	h.authService.LogAudit(user.ID, "recover_account", ExtractIP(r), r.UserAgent(), nil)
 
@@ -1338,7 +1345,7 @@ func (h *AuthHandler) Verify2FA(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Set session cookie（独立应用流不覆写门户 sso_session）
-	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
+	setFlowSessionCookie(w, r, h.db, h.cfg, session, h.authService.GetSessionExpiry())
 
 	h.authService.LogAudit(user.ID, "login_2fa", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 		"device_id":    deviceID,
@@ -1462,7 +1469,7 @@ func (h *AuthHandler) Confirm2FASetup(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Set session cookie（独立应用流不覆写门户 sso_session）
-		setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
+		setFlowSessionCookie(w, r, h.db, h.cfg, session, h.authService.GetSessionExpiry())
 
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"message":       "两步验证已启用并登录成功",
@@ -1585,7 +1592,7 @@ func (h *AuthHandler) ConfirmPhone2FASetup(w http.ResponseWriter, r *http.Reques
 			return
 		}
 
-		setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
+		setFlowSessionCookie(w, r, h.db, h.cfg, session, h.authService.GetSessionExpiry())
 
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"message":       "手机绑定成功并登录成功",
@@ -1708,7 +1715,7 @@ func (h *AuthHandler) ConfirmEmail2FASetup(w http.ResponseWriter, r *http.Reques
 			return
 		}
 
-		setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
+		setFlowSessionCookie(w, r, h.db, h.cfg, session, h.authService.GetSessionExpiry())
 
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"message":       "邮箱绑定成功并登录成功",
@@ -2004,7 +2011,7 @@ func (h *AuthHandler) Enable2FA(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Token 生成失败"})
 			return
 		}
-		setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
+		setFlowSessionCookie(w, r, h.db, h.cfg, session, h.authService.GetSessionExpiry())
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"message":       "两步验证已启用并登录成功",
 			"user":          user,

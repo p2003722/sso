@@ -267,7 +267,7 @@ export default function OrdersPage() {
   const ready = Boolean(statusInfo?.enabled && statusInfo?.configured);
 
   return (
-    <div className="anim-page-in flex flex-col gap-5">
+    <div className="flex flex-col gap-5">
       {toast && (
         <Toast
           message={toast.message}

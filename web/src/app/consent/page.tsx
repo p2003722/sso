@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, Suspense } from 'react';
+import { useState, useEffect, useCallback, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import Button from '@/components/ui/Button';
@@ -10,6 +10,14 @@ import { BrandMark } from '@/components/ui/BrandMark';
 import { GoogleProgressBar } from '@/components/ui/GoogleProgressBar';
 import Spinner from '@/components/ui/Spinner';
 import ThemeToggle from '@/components/ui/ThemeToggle';
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+} from '@/components/ui/DropdownMenu';
 import { useAuth } from '@/hooks/useAuth';
 import { cn, devError, isCustomAppScheme } from '@/lib/utils';
 import type { WeChatMiniProgramWindow } from '@/types';
@@ -92,7 +100,7 @@ function buildScopeItems(scopes: string[], user: UserInfo | null) {
 
 function ConsentContent() {
   const searchParams = useSearchParams();
-  const { user: authUser } = useAuth();
+  const { user: authUser, accounts, maxAccounts, switchingAccount, switchAccount } = useAuth();
   const consentToken = searchParams.get('consent_token') || '';
   const fromParam = searchParams.get('from') || '';
   const clientId = searchParams.get('client_id');
@@ -127,30 +135,54 @@ function ConsentContent() {
     }
   }, []);
 
+  const loadConsentInfo = useCallback(async () => {
+    if (!hasAuthParams) return;
+    try {
+      const res = await fetch(`/api/oauth/consent?${searchParams.toString()}`, {
+        credentials: 'include',
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        throw new Error(data.error || '获取授权信息失败');
+      }
+      if (data.data) {
+        setConsent(data.data);
+        setError(null);
+      }
+    } catch (err: unknown) {
+      devError('获取授权信息失败:', err);
+      setError(err instanceof Error ? err.message : '获取授权信息失败，请返回重试');
+    } finally {
+      setFetchingInfo(false);
+    }
+  }, [hasAuthParams, searchParams]);
+
   useEffect(() => {
     if (!hasAuthParams) {
       return;
     }
-    fetch(`/api/oauth/consent?${searchParams.toString()}`, {
-      credentials: 'include',
-    })
-      .then(async (res) => {
-        const data = await res.json();
-        if (!res.ok || data.error) {
-          throw new Error(data.error || '获取授权信息失败');
-        }
-        if (data.data) {
-          setConsent(data.data);
-        }
-      })
-      .catch((err: unknown) => {
-        devError('获取授权信息失败:', err);
-        setError(err instanceof Error ? err.message : '获取授权信息失败，请返回重试');
-      })
-      .finally(() => {
-        setFetchingInfo(false);
-      });
-  }, [searchParams, hasAuthParams]);
+    const timer = window.setTimeout(() => {
+      void loadConsentInfo();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [hasAuthParams, loadConsentInfo]);
+
+  const handleConsentSwitchAccount = async (targetUserId: string) => {
+    if (switchingAccount) return;
+    setFetchingInfo(true);
+    try {
+      await switchAccount(targetUserId);
+      await loadConsentInfo();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : '切换账号失败，请重试');
+      setFetchingInfo(false);
+    }
+  };
+
+  const handleConsentAddAccount = () => {
+    const authRedirect = `/api/oauth/authorize?${searchParams.toString()}`;
+    window.location.href = `/login?add_account=1&redirect=${encodeURIComponent(authRedirect)}`;
+  };
 
   const handleApprove = async () => {
     if (!consent) return;
@@ -255,13 +287,17 @@ function ConsentContent() {
         }
       : null);
 
+  const otherAccounts = accounts.filter(
+    (acc) => acc.user_id !== (displayUser?.id || authUser?.id) && !acc.is_active,
+  );
+  const canAddMore = accounts.length < maxAccounts;
   const appName = consent?.app_name || '应用';
   const rawScopes = consent?.scopes || ['openid', 'profile', 'email'];
   const hasExtendedScope = rawScopes.some(
     (s) => !['openid', 'profile', 'email'].includes(s),
   );
   const scopeItems = buildScopeItems(rawScopes, displayUser);
-  const isBusy = fetchingInfo || loading;
+  const isBusy = fetchingInfo || loading || switchingAccount;
 
   return (
     <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-8 sm:px-6">
@@ -296,17 +332,87 @@ function ConsentContent() {
 
             {displayUser && (
               <div className="mt-5">
-                <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] py-1 pl-1.5 pr-3 text-[13.5px] font-medium text-[var(--ink-1)]">
-                  <Avatar
-                    src={displayUser.avatar_url}
-                    name={displayUser.name || displayUser.preferred_username || '用户'}
-                    size="sm"
-                    className="!h-5 !w-5 !text-[10px]"
-                  />
-                  <span className="max-w-[230px] truncate">
-                    {displayUser.email || displayUser.preferred_username || '已登录账号'}
-                  </span>
-                </div>
+                {isMiniapp ? (
+                  <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] py-1 pl-1.5 pr-3 text-[13.5px] font-medium text-[var(--ink-1)]">
+                    <Avatar
+                      src={displayUser.avatar_url}
+                      name={displayUser.name || displayUser.preferred_username || '用户'}
+                      size="sm"
+                      className="!h-5 !w-5 !text-[10px]"
+                    />
+                    <span className="max-w-[230px] truncate">
+                      {displayUser.email || displayUser.preferred_username || '已登录账号'}
+                    </span>
+                  </div>
+                ) : (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        aria-label="切换授权账号"
+                        className="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] py-1 pl-1.5 pr-3 text-[13.5px] font-medium text-[var(--ink-1)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        <Avatar
+                          src={displayUser.avatar_url}
+                          name={displayUser.name || displayUser.preferred_username || '用户'}
+                          size="sm"
+                          className="!h-5 !w-5 !text-[10px]"
+                        />
+                        <span className="max-w-[220px] truncate">
+                          {displayUser.email || displayUser.preferred_username || '已登录账号'}
+                        </span>
+                        <Icon
+                          icon="lucide:chevron-down"
+                          width={14}
+                          height={14}
+                          className="shrink-0 text-[var(--ink-2)]"
+                        />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" sideOffset={8} className="w-[280px]">
+                      {otherAccounts.length > 0 && (
+                        <>
+                          <DropdownMenuLabel>切换到其他已登录账号</DropdownMenuLabel>
+                          {otherAccounts.map((acc) => {
+                            const accName = acc.display_name || acc.username;
+                            return (
+                              <DropdownMenuItem
+                                key={acc.user_id}
+                                onSelect={() => void handleConsentSwitchAccount(acc.user_id)}
+                                className="py-2"
+                              >
+                                <Avatar
+                                  src={acc.avatar_url}
+                                  name={accName}
+                                  size="sm"
+                                  className="!h-7 !w-7 shrink-0 !text-[11px]"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate text-[13px] font-medium text-[var(--ink-1)]">
+                                    {accName}
+                                  </div>
+                                  <div className="truncate text-[11.5px] text-[var(--ink-3)]">
+                                    {acc.email || `@${acc.username}`}
+                                  </div>
+                                </div>
+                              </DropdownMenuItem>
+                            );
+                          })}
+                          <DropdownMenuSeparator />
+                        </>
+                      )}
+                      <DropdownMenuItem
+                        disabled={!canAddMore}
+                        onSelect={handleConsentAddAccount}
+                        className="py-2"
+                      >
+                        <Icon icon="lucide:plus" width={15} height={15} className="text-[var(--accent)]" />
+                        <span>{canAddMore ? '使用其他账号登录' : `已达账号上限（${maxAccounts} 个）`}</span>
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
               </div>
             )}
           </div>

@@ -212,9 +212,9 @@ func buildSessionCreateOptions(app *database.Application, clientPlatform string,
 }
 
 // setFlowSessionCookie 按会话类型分流写入 Cookie：
-// - portal：写浏览器全局门户 sso_session；
-// - app：仅写短时 sso_app_auth 流态 Cookie，绝不覆写、绝不占用 sso_session。
-func setFlowSessionCookie(w http.ResponseWriter, r *http.Request, session *database.Session, portalExpiry time.Duration) {
+// - portal：写浏览器全局门户 sso_session 并同步维护 sso_accounts 多账号槽位；
+// - app：仅写短时 sso_app_auth 流态 Cookie，绝不覆写、绝不占用 sso_session 或 sso_accounts。
+func setFlowSessionCookie(w http.ResponseWriter, r *http.Request, db *gorm.DB, cfg *config.Config, session *database.Session, portalExpiry time.Duration) {
 	if session == nil {
 		return
 	}
@@ -222,5 +222,5 @@ func setFlowSessionCookie(w http.ResponseWriter, r *http.Request, session *datab
 		setAppAuthSessionCookie(w, r, session.TokenHash)
 		return
 	}
-	setSessionCookie(w, r, session.TokenHash, portalExpiry)
+	rememberPortalSessionInSlots(w, r, db, cfg, session, portalExpiry)
 }

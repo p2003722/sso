@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { useRouter } from 'next/navigation';
+import { useRouter, usePathname } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import { useAuth } from '@/hooks/useAuth';
 import { toggleTheme } from '@/lib/theme';
@@ -28,7 +28,8 @@ interface CommandPaletteProps {
  */
 export default function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const router = useRouter();
-  const { isAdmin, logout } = useAuth();
+  const pathname = usePathname() || '/home';
+  const { user, accounts, maxAccounts, isAdmin, switchAccount, logout } = useAuth();
   const [query, setQuery] = useState('');
   const [sel, setSel] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -119,9 +120,33 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
         { id: 'admin-settings', label: '前往：系统设置', hint: '管理', icon: 'lucide:settings', run: go('/admin/settings') },
       );
     }
+    const otherAccounts = accounts.filter((acc) => acc.user_id !== user?.id && !acc.is_active);
+    for (const acc of otherAccounts) {
+      const accName = acc.display_name || acc.username;
+      list.push({
+        id: `switch-${acc.user_id}`,
+        label: `切换账号：${accName}`,
+        hint: acc.email || `@${acc.username}`,
+        keywords: `切换 账号 ${accName} ${acc.username} ${acc.email || ''}`,
+        icon: 'lucide:user-round',
+        run: () => {
+          void switchAccount(acc.user_id);
+        },
+      });
+    }
+    if (accounts.length < maxAccounts) {
+      list.push({
+        id: 'add-account',
+        label: '添加其他账号',
+        hint: '账号',
+        keywords: '添加 切换 多账号 登录 其他',
+        icon: 'lucide:plus',
+        run: () => router.push(`/login?add_account=1&redirect=${encodeURIComponent(pathname)}`),
+      });
+    }
     list.push({
       id: 'logout',
-      label: '退出登录',
+      label: '退出当前账号',
       hint: '账号',
       icon: 'lucide:log-out',
       run: () => {
@@ -129,7 +154,7 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
       },
     });
     return list;
-  }, [router, isAdmin, logout]);
+  }, [router, pathname, user?.id, accounts, maxAccounts, isAdmin, switchAccount, logout]);
 
   const view = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -178,7 +203,7 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
             e.preventDefault();
             inputRef.current?.focus();
           }}
-          className="anim-popover fixed left-1/2 top-[14vh] z-[1001] w-[92vw] max-w-[540px] -translate-x-1/2 overflow-hidden rounded-[var(--rad-lg)] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] shadow-[var(--shadow-overlay)] outline-none"
+          className="anim-palette fixed left-1/2 top-[14vh] z-[1001] w-[92vw] max-w-[540px] -translate-x-1/2 overflow-hidden rounded-[var(--rad-lg)] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] shadow-[var(--shadow-overlay)] outline-none"
         >
           <Dialog.Title className="sr-only">全局命令面板</Dialog.Title>
           <Dialog.Description className="sr-only">

@@ -16,6 +16,17 @@ export interface User {
   last_login_at?: string;
 }
 
+// ── Account Switcher Slot ─────────────────────────────────────
+export interface AccountSlot {
+  user_id: string;
+  username: string;
+  display_name?: string;
+  email?: string;
+  avatar_url?: string;
+  role: 'user' | 'admin';
+  is_active: boolean;
+}
+
 // ── Session ───────────────────────────────────────────────────
 export interface Session {
   id: string;

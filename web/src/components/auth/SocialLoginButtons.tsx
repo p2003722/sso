@@ -36,11 +36,16 @@ export default function SocialLoginButtons({ activeProviders }: SocialLoginButto
     }
 
     let redirect = '';
+    let addAccount = '';
     if (typeof window !== 'undefined') {
       const searchParams = new URLSearchParams(window.location.search);
       redirect = searchParams.get('redirect') || searchParams.get('return_to') || '';
+      addAccount = searchParams.get('add_account') || '';
     }
-    const query = redirect ? `?redirect=${encodeURIComponent(redirect)}` : '';
+    const qs = new URLSearchParams();
+    if (redirect) qs.set('redirect', redirect);
+    if (addAccount === '1' || addAccount === 'true') qs.set('add_account', '1');
+    const query = qs.toString() ? `?${qs.toString()}` : '';
     window.location.assign(`/api/social/${targetProvider}/authorize${query}`);
   };
 

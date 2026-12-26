@@ -169,12 +169,16 @@ func (h *SocialHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Generate state token for CSRF protection
+	// 当 add_account=1 时禁止自动绑定到当前已登录账号，确保作为「添加其他账号」独立登录
+	isAddAccount := r.URL.Query().Get("add_account") == "1" || strings.EqualFold(r.URL.Query().Get("add_account"), "true")
 	stateUUID := uuid.New().String()
 	var loggedInUserID string
-	if cookie, err := r.Cookie("sso_session"); err == nil && cookie.Value != "" {
-		deviceID := h.getOrSetDeviceID(w, r)
-		if u, _, _, err := h.authService.ValidateSession(cookie.Value, ExtractIP(r), deviceID); err == nil {
-			loggedInUserID = u.ID
+	if !isAddAccount {
+		if cookie, err := r.Cookie("sso_session"); err == nil && cookie.Value != "" {
+			deviceID := h.getOrSetDeviceID(w, r)
+			if u, _, _, err := h.authService.ValidateSession(cookie.Value, ExtractIP(r), deviceID); err == nil {
+				loggedInUserID = u.ID
+			}
 		}
 	}
 	state := stateUUID + ":" + loggedInUserID
@@ -301,6 +305,22 @@ func (h *SocialHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 		Value:    seamlessValue,
 		Path:     "/",
 		MaxAge:   seamlessMaxAge,
+		HttpOnly: true,
+		SameSite: cookieSameSite,
+		Secure:   cookieSecure,
+	})
+
+	addAccountVal := ""
+	addAccountMaxAge := -1
+	if isAddAccount {
+		addAccountVal = "1"
+		addAccountMaxAge = 600
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     "social_add_account",
+		Value:    addAccountVal,
+		Path:     "/",
+		MaxAge:   addAccountMaxAge,
 		HttpOnly: true,
 		SameSite: cookieSameSite,
 		Secure:   cookieSecure,
@@ -483,7 +503,21 @@ func (h *SocialHandler) Callback(w http.ResponseWriter, r *http.Request) {
 	flowApp, flowPlatform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, socialRedirectHint)
 	sessOpts := buildSessionCreateOptions(flowApp, flowPlatform, isAppFlow)
 
-	if currentUser == nil && !isAppFlow {
+	isSocialAddAccount := false
+	if addCookie, err := r.Cookie("social_add_account"); err == nil && addCookie.Value == "1" {
+		isSocialAddAccount = true
+	}
+	if isSocialAddAccount {
+		http.SetCookie(w, &http.Cookie{
+			Name:     "social_add_account",
+			Value:    "",
+			Path:     "/",
+			MaxAge:   -1,
+			HttpOnly: true,
+		})
+	}
+
+	if currentUser == nil && !isAppFlow && !isSocialAddAccount {
 		if cookie, err := r.Cookie("sso_session"); err == nil && cookie.Value != "" {
 			deviceID := h.getOrSetDeviceID(w, r)
 			if u, _, _, err := h.authService.ValidateSession(cookie.Value, ExtractIP(r), deviceID); err == nil {
@@ -608,7 +642,7 @@ func (h *SocialHandler) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 按会话类型分流写入 Cookie（独立应用授权流绝不覆写门户 sso_session）
-	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
+	setFlowSessionCookie(w, r, h.db, h.cfg, session, h.authService.GetSessionExpiry())
 
 	action := "social_login"
 	if currentUser != nil {
@@ -700,6 +734,13 @@ func (h *SocialHandler) redirectToFrontend(w http.ResponseWriter, r *http.Reques
 	})
 	http.SetCookie(w, &http.Cookie{
 		Name:     "social_seamless",
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+	})
+	http.SetCookie(w, &http.Cookie{
+		Name:     "social_add_account",
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
@@ -947,7 +988,7 @@ func (h *SocialHandler) BindExist(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Set session cookie（独立应用流不覆写门户 sso_session）
-	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
+	setFlowSessionCookie(w, r, h.db, h.cfg, session, h.authService.GetSessionExpiry())
 
 	h.authService.LogAudit(user.ID, "social_bind_exist", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 		"provider":     provider,
@@ -1042,7 +1083,7 @@ func (h *SocialHandler) BindNew(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Set session cookie（独立应用流不覆写门户 sso_session）
-	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
+	setFlowSessionCookie(w, r, h.db, h.cfg, session, h.authService.GetSessionExpiry())
 
 	h.authService.LogAudit(user.ID, "social_bind_new", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 		"provider":     provider,

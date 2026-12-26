@@ -18,6 +18,7 @@ import Skeleton from '@/components/ui/Skeleton';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
 import Modal from '@/components/ui/Modal';
+import Collapsible from '@/components/ui/Collapsible';
 import Select from '@/components/ui/Select';
 import { Icon } from '@iconify/react';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
@@ -1190,7 +1191,7 @@ export default function AdminUsersPage() {
   }
 
   return (
-    <div className="anim-page-in flex flex-col gap-5">
+    <div className="flex flex-col gap-5">
       <ModulesPortal>
         <InfoModule
           title="用户管理提示"
@@ -2146,7 +2147,12 @@ export default function AdminUsersPage() {
                               }}
                               className="mt-1 inline-flex cursor-pointer items-center gap-0.5 border-0 bg-transparent p-0 font-sans text-[11px] font-medium text-[var(--accent)] hover:underline"
                             >
-                              <Icon icon={isExpanded ? 'lucide:chevron-up' : 'lucide:chevron-down'} width={12} height={12} />
+                              <Icon
+                                icon="lucide:chevron-down"
+                                width={12}
+                                height={12}
+                                className={`transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`}
+                              />
                               {isExpanded ? '收起轨迹' : `IP 轨迹 (${session.ip_history.length})`}
                             </button>
                           )}
@@ -2209,67 +2215,74 @@ export default function AdminUsersPage() {
                     </tr>
 
                     {/* Collapsible IP History Timeline Row */}
-                    {isExpanded && session.ip_history && (
+                    {session.ip_history && session.ip_history.length > 1 && (
                       <tr className="bg-[var(--bg-sunken)]">
-                        <td colSpan={4} className="px-4 py-3">
-                          <div className="mb-2.5 flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ink-2)]">
-                            <Icon icon="lucide:route" width={13} height={13} />
-                            <span>该会话的 IP 漂移轨迹</span>
-                          </div>
-                          <div className="flex flex-col">
-                            {session.ip_history.map((hist, index) => (
-                              <div key={index} className="flex min-h-[40px] gap-3">
-                                <div className="flex w-4 shrink-0 flex-col items-center">
-                                  <div
-                                    className={`h-2 w-0.5 ${
-                                      index === 0 ? 'bg-transparent' : 'bg-[var(--border-hairline)]'
-                                    }`}
-                                  />
-                                  <div
-                                    className={`h-2.5 w-2.5 shrink-0 rounded-full border-2 ${
-                                      index === 0
-                                        ? 'border-[var(--accent)] bg-[var(--accent)]'
-                                        : 'border-[var(--border-strong)] bg-[var(--bg-surface)]'
-                                    }`}
-                                  />
-                                  <div
-                                    className={`w-0.5 flex-1 ${
-                                      index === session.ip_history!.length - 1
-                                        ? 'bg-transparent'
-                                        : 'bg-[var(--border-hairline)]'
-                                    }`}
-                                  />
-                                </div>
-                                <div
-                                  className={`flex-1 text-[11.5px] ${
-                                    index === session.ip_history!.length - 1 ? 'pb-0' : 'pb-3'
-                                  }`}
-                                >
-                                  <div className="flex flex-wrap items-center gap-2 leading-snug">
-                                    <span className="tnum font-mono font-medium text-[var(--ink-1)]">
-                                      {hist.ip_address}
-                                    </span>
-                                    <span className="text-[11px] text-[var(--ink-3)]">
-                                      {hist.location || '未知归属地'}
-                                    </span>
-                                    {index === 0 && (
-                                      <Badge variant="primary" dot={false}>
-                                        最新活跃
-                                      </Badge>
-                                    )}
-                                    {index === session.ip_history!.length - 1 && (
-                                      <Badge variant="default" dot={false}>
-                                        登录初始
-                                      </Badge>
-                                    )}
-                                  </div>
-                                  <div className="tnum mt-1 font-mono text-[10.5px] text-[var(--ink-3)]">
-                                    记录时间: {new Date(hist.created_at).toLocaleString('zh-CN')}
-                                  </div>
-                                </div>
+                        <td
+                          colSpan={4}
+                          className={`p-0 ${isExpanded ? 'border-t border-[var(--border-hairline)]' : 'border-0'}`}
+                        >
+                          <Collapsible open={Boolean(isExpanded)}>
+                            <div className="px-4 py-3">
+                              <div className="mb-2.5 flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ink-2)]">
+                                <Icon icon="lucide:route" width={13} height={13} />
+                                <span>该会话的 IP 漂移轨迹</span>
                               </div>
-                            ))}
-                          </div>
+                              <div className="flex flex-col">
+                                {session.ip_history.map((hist, index) => (
+                                  <div key={index} className="flex min-h-[40px] gap-3">
+                                    <div className="flex w-4 shrink-0 flex-col items-center">
+                                      <div
+                                        className={`h-2 w-0.5 ${
+                                          index === 0 ? 'bg-transparent' : 'bg-[var(--border-hairline)]'
+                                        }`}
+                                      />
+                                      <div
+                                        className={`h-2.5 w-2.5 shrink-0 rounded-full border-2 ${
+                                          index === 0
+                                            ? 'border-[var(--accent)] bg-[var(--accent)]'
+                                            : 'border-[var(--border-strong)] bg-[var(--bg-surface)]'
+                                        }`}
+                                      />
+                                      <div
+                                        className={`w-0.5 flex-1 ${
+                                          index === session.ip_history!.length - 1
+                                            ? 'bg-transparent'
+                                            : 'bg-[var(--border-hairline)]'
+                                        }`}
+                                      />
+                                    </div>
+                                    <div
+                                      className={`flex-1 text-[11.5px] ${
+                                        index === session.ip_history!.length - 1 ? 'pb-0' : 'pb-3'
+                                      }`}
+                                    >
+                                      <div className="flex flex-wrap items-center gap-2 leading-snug">
+                                        <span className="tnum font-mono font-medium text-[var(--ink-1)]">
+                                          {hist.ip_address}
+                                        </span>
+                                        <span className="text-[11px] text-[var(--ink-3)]">
+                                          {hist.location || '未知归属地'}
+                                        </span>
+                                        {index === 0 && (
+                                          <Badge variant="primary" dot={false}>
+                                            最新活跃
+                                          </Badge>
+                                        )}
+                                        {index === session.ip_history!.length - 1 && (
+                                          <Badge variant="default" dot={false}>
+                                            登录初始
+                                          </Badge>
+                                        )}
+                                      </div>
+                                      <div className="tnum mt-1 font-mono text-[10.5px] text-[var(--ink-3)]">
+                                        记录时间: {new Date(hist.created_at).toLocaleString('zh-CN')}
+                                      </div>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          </Collapsible>
                         </td>
                       </tr>
                     )}

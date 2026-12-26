@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Icon } from '@iconify/react';
 import Modal from '@/components/ui/Modal';
+import Collapsible from '@/components/ui/Collapsible';
 import Avatar from '@/components/ui/Avatar';
 import Badge, { type BadgeVariant } from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';
@@ -104,6 +105,16 @@ export default function AuditLogDetailModal({
   hideUserSection = false,
 }: AuditLogDetailModalProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [rawOpen, setRawOpen] = useState(false);
+  const [displayLog, setDisplayLog] = useState<AuditLogDetailRecord | null>(log);
+  if (log && log !== displayLog) {
+    setDisplayLog(log);
+  }
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) setRawOpen(false);
+  }
 
   const handleCopy = async (key: string, value: string) => {
     try {
@@ -117,7 +128,7 @@ export default function AuditLogDetailModal({
     }
   };
 
-  if (!log) {
+  if (!displayLog) {
     return (
       <Modal open={open} onClose={onClose} title="日志详情" size="md">
         <div className="py-6 text-center text-[13px] text-[var(--ink-3)]">暂无日志详情</div>
@@ -125,13 +136,14 @@ export default function AuditLogDetailModal({
     );
   }
 
-  const actionLabel = formatAuditActionLabel(log.action, log.metadata);
-  const metadataEntries = formatAuditMetadataEntries(log.metadata);
-  const hasRawMetadata = Boolean(log.metadata && log.metadata !== '{}');
-  const prettyJSON = hasRawMetadata ? formatPrettyJSON(log.metadata) : '';
-  const friendlyUA = formatUA(log.user_agent || '');
+  const activeLog = displayLog;
+  const actionLabel = formatAuditActionLabel(activeLog.action, activeLog.metadata);
+  const metadataEntries = formatAuditMetadataEntries(activeLog.metadata);
+  const hasRawMetadata = Boolean(activeLog.metadata && activeLog.metadata !== '{}');
+  const prettyJSON = hasRawMetadata ? formatPrettyJSON(activeLog.metadata) : '';
+  const friendlyUA = formatUA(activeLog.user_agent || '');
   const actorName =
-    log.user?.display_name || log.user?.username || (log.user_id ? '未知用户' : '系统自动触发');
+    activeLog.user?.display_name || activeLog.user?.username || (activeLog.user_id ? '未知用户' : '系统自动触发');
 
   return (
     <Modal open={open} onClose={onClose} title="日志详情" size="md">
@@ -141,7 +153,7 @@ export default function AuditLogDetailModal({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Badge variant={badgeVariant}>{actionLabel}</Badge>
             <span className="tnum font-mono text-[12px] text-[var(--ink-3)]">
-              {formatFullTime(log.created_at)}
+              {formatFullTime(activeLog.created_at)}
             </span>
           </div>
           {description && (
@@ -152,10 +164,10 @@ export default function AuditLogDetailModal({
           <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-[var(--border-hairline)] pt-2.5 text-[12px] text-[var(--ink-3)]">
             <span>日志 ID：</span>
             <span className="min-w-0 break-all font-mono text-[11.5px] text-[var(--ink-2)]">
-              {log.id}
+              {activeLog.id}
             </span>
             <CopyButton
-              text={log.id}
+              text={activeLog.id}
               label="复制"
               copiedKey={copiedKey}
               itemKey="log_id"
@@ -171,26 +183,26 @@ export default function AuditLogDetailModal({
               <div className="grid grid-cols-1 gap-1.5 py-3 sm:grid-cols-[112px_minmax(0,1fr)] sm:items-center">
                 <div className="text-[12.5px] font-medium text-[var(--ink-3)]">操作主体</div>
                 <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-                  <Avatar src={log.user?.avatar_url} name={actorName} size="sm" />
+                  <Avatar src={activeLog.user?.avatar_url} name={actorName} size="sm" />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <span className="font-medium text-[var(--ink-1)] break-words">{actorName}</span>
-                      {log.user?.username && log.user?.display_name !== log.user?.username && (
+                      {activeLog.user?.username && activeLog.user?.display_name !== activeLog.user?.username && (
                         <span className="font-mono text-[12px] text-[var(--ink-3)]">
-                          @{log.user.username}
+                          @{activeLog.user.username}
                         </span>
                       )}
                     </div>
-                    {log.user?.email && (
-                      <div className="text-[12px] text-[var(--ink-3)] break-all">{log.user.email}</div>
+                    {activeLog.user?.email && (
+                      <div className="text-[12px] text-[var(--ink-3)] break-all">{activeLog.user.email}</div>
                     )}
-                    {log.user_id && (
+                    {activeLog.user_id && (
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
                         <span className="break-all font-mono text-[11px] text-[var(--ink-3)]">
-                          ID: {log.user_id}
+                          ID: {activeLog.user_id}
                         </span>
                         <CopyButton
-                          text={log.user_id}
+                          text={activeLog.user_id}
                           label="复制 ID"
                           copiedKey={copiedKey}
                           itemKey="user_id"
@@ -207,16 +219,16 @@ export default function AuditLogDetailModal({
               <div className="text-[12.5px] font-medium text-[var(--ink-3)]">源 IP 与地点</div>
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <span className="tnum font-mono text-[13px] font-medium text-[var(--ink-1)] break-all">
-                  {log.ip_address || '—'}
+                  {activeLog.ip_address || '—'}
                 </span>
-                {log.location && (
+                {activeLog.location && (
                   <Badge variant="default" dot={false}>
-                    {log.location}
+                    {activeLog.location}
                   </Badge>
                 )}
-                {log.ip_address && (
+                {activeLog.ip_address && (
                   <CopyButton
-                    text={log.ip_address}
+                    text={activeLog.ip_address}
                     label="复制 IP"
                     copiedKey={copiedKey}
                     itemKey="ip_address"
@@ -231,9 +243,9 @@ export default function AuditLogDetailModal({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium leading-6 text-[var(--ink-1)]">{friendlyUA}</span>
-                  {log.user_agent && (
+                  {activeLog.user_agent && (
                     <CopyButton
-                      text={log.user_agent}
+                      text={activeLog.user_agent}
                       label="复制 UA"
                       copiedKey={copiedKey}
                       itemKey="user_agent"
@@ -241,9 +253,9 @@ export default function AuditLogDetailModal({
                     />
                   )}
                 </div>
-                {log.user_agent && (
+                {activeLog.user_agent && (
                   <div className="mt-1 break-all font-mono text-[11.5px] leading-relaxed text-[var(--ink-3)]">
-                    {log.user_agent}
+                    {activeLog.user_agent}
                   </div>
                 )}
               </div>
@@ -294,36 +306,45 @@ export default function AuditLogDetailModal({
           </section>
         )}
 
-        {/* 可折叠原始 JSON */}
+        {/* 可平滑展开/收起的原始 JSON */}
         {hasRawMetadata && (
-          <details className="group rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)]/50">
-            <summary className="flex cursor-pointer select-none items-center justify-between gap-2 px-4 py-2.5 text-[12.5px] font-medium text-[var(--ink-2)] list-none [&::-webkit-details-marker]:hidden">
+          <div className="rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)]/50">
+            <button
+              type="button"
+              aria-expanded={rawOpen}
+              onClick={() => setRawOpen((prev) => !prev)}
+              className="flex w-full cursor-pointer select-none items-center justify-between gap-2 px-4 py-2.5 text-left text-[12.5px] font-medium text-[var(--ink-2)] transition-colors hover:text-[var(--ink-1)]"
+            >
               <span className="inline-flex items-center gap-1.5">
                 <Icon
                   icon="lucide:chevron-right"
                   width={14}
                   height={14}
-                  className="transition-transform duration-150 group-open:rotate-90"
+                  className={rawOpen ? 'rotate-90 transition-transform duration-200' : 'transition-transform duration-200'}
                 />
                 <span>原始元数据 (JSON)</span>
               </span>
-              <span className="text-[11px] text-[var(--ink-3)]">点击展开</span>
-            </summary>
-            <div className="border-t border-[var(--border-hairline)] p-3">
-              <div className="mb-2 flex justify-end">
-                <CopyButton
-                  text={prettyJSON}
-                  label="复制 JSON"
-                  copiedKey={copiedKey}
-                  itemKey="raw_json"
-                  onCopy={handleCopy}
-                />
+              <span className="text-[11px] text-[var(--ink-3)]">
+                {rawOpen ? '点击收起' : '点击展开'}
+              </span>
+            </button>
+            <Collapsible open={rawOpen}>
+              <div className="border-t border-[var(--border-hairline)] p-3">
+                <div className="mb-2 flex justify-end">
+                  <CopyButton
+                    text={prettyJSON}
+                    label="复制 JSON"
+                    copiedKey={copiedKey}
+                    itemKey="raw_json"
+                    onCopy={handleCopy}
+                  />
+                </div>
+                <pre className="m-0 whitespace-pre-wrap break-all rounded-[var(--rad-xs)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 font-mono text-[12px] leading-relaxed text-[var(--ink-1)]">
+                  {prettyJSON}
+                </pre>
               </div>
-              <pre className="m-0 whitespace-pre-wrap break-all rounded-[var(--rad-xs)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 font-mono text-[12px] leading-relaxed text-[var(--ink-1)]">
-                {prettyJSON}
-              </pre>
-            </div>
-          </details>
+            </Collapsible>
+          </div>
         )}
 
         <div className="flex justify-end pt-1">

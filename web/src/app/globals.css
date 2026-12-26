@@ -574,17 +574,33 @@
     from { opacity: 0; transform: translateY(6px); }
     to { opacity: 1; transform: translateY(0); }
   }
-  @keyframes dashboardEnter {
-    from { opacity: 0; transform: translateY(8px); }
-    to { opacity: 1; transform: translateY(0); }
+  @keyframes fadeInSoft {
+    from { opacity: 0; }
+    to { opacity: 1; }
   }
   @keyframes popoverIn {
-    from { opacity: 0; transform: scale(0.96) translateY(-4px); }
+    from { opacity: 0; transform: scale(0.95) translateY(-4px); }
     to { opacity: 1; transform: scale(1) translateY(0); }
   }
   @keyframes popoverOut {
     from { opacity: 1; transform: scale(1) translateY(0); }
-    to { opacity: 0; transform: scale(0.96) translateY(-4px); }
+    to { opacity: 0; transform: scale(0.95) translateY(-4px); }
+  }
+  @keyframes paletteIn {
+    from { opacity: 0; transform: translateY(-10px) scale(0.97); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes paletteOut {
+    from { opacity: 1; transform: translateY(0) scale(1); }
+    to { opacity: 0; transform: translateY(-8px) scale(0.97); }
+  }
+  @keyframes toastIn {
+    from { opacity: 0; transform: translateY(14px) scale(0.96); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes toastOut {
+    from { opacity: 1; transform: translateY(0) scale(1); }
+    to { opacity: 0; transform: translateX(18px) scale(0.96); }
   }
   @keyframes modalShakeX {
     0%, 100% { transform: translateX(0); }
@@ -603,9 +619,9 @@
   }
 
   .anim-overlay[data-state="open"] { animation: overlayFadeIn 180ms cubic-bezier(0.2, 0, 0, 1) forwards; }
-  .anim-overlay[data-state="closed"] { animation: overlayFadeOut 150ms cubic-bezier(0.2, 0, 0, 1) forwards; }
+  .anim-overlay[data-state="closed"] { animation: overlayFadeOut 150ms cubic-bezier(0.4, 0, 1, 1) forwards; }
   .anim-modal[data-state="open"] { animation: modalIn 220ms cubic-bezier(0.2, 0, 0, 1) forwards; }
-  .anim-modal[data-state="closed"] { animation: modalOut 160ms cubic-bezier(0.2, 0, 0, 1) forwards; }
+  .anim-modal[data-state="closed"] { animation: modalOut 160ms cubic-bezier(0.4, 0, 1, 1) forwards; }
   .anim-drawer-right[data-state="open"] { animation: drawerIn 260ms var(--ease-drawer) forwards; }
   .anim-drawer-right[data-state="closed"] { animation: drawerOut 200ms var(--ease-drawer) forwards; }
   .anim-drawer-left[data-state="open"] { animation: drawerInLeft 260ms var(--ease-drawer) forwards; }
@@ -617,11 +633,40 @@
   }
 
   .anim-modal-shake { animation: modalShakeX 380ms var(--ease-out) both !important; }
-  .anim-popover { animation: popoverIn 180ms cubic-bezier(0.2, 0, 0, 1) both; }
-  .anim-popover[data-state="open"] { animation: popoverIn 180ms cubic-bezier(0.2, 0, 0, 1) forwards; }
-  .anim-popover[data-state="closed"] { animation: popoverOut 120ms cubic-bezier(0.2, 0, 0, 1) forwards; }
+  .anim-popover[data-side="bottom"] { transform-origin: top center; }
+  .anim-popover[data-side="bottom"][data-align="start"] { transform-origin: top left; }
+  .anim-popover[data-side="bottom"][data-align="end"] { transform-origin: top right; }
+  .anim-popover[data-side="top"] { transform-origin: bottom center; }
+  .anim-popover[data-side="top"][data-align="start"] { transform-origin: bottom left; }
+  .anim-popover[data-side="top"][data-align="end"] { transform-origin: bottom right; }
+  .anim-popover[data-side="left"] { transform-origin: right center; }
+  .anim-popover[data-side="right"] { transform-origin: left center; }
+  .anim-popover[data-state="open"],
+  .anim-popover[data-state="delayed-open"],
+  .anim-popover[data-state="instant-open"] { animation: popoverIn 200ms cubic-bezier(0.2, 0, 0, 1) forwards; }
+  .anim-popover[data-state="closed"] { animation: popoverOut 150ms cubic-bezier(0.4, 0, 1, 1) forwards; }
+  .anim-palette[data-state="open"] { animation: paletteIn 200ms cubic-bezier(0.2, 0, 0, 1) forwards; }
+  .anim-palette[data-state="closed"] { animation: paletteOut 140ms cubic-bezier(0.4, 0, 1, 1) forwards; }
+  .anim-toast[data-state="open"] { animation: toastIn 240ms cubic-bezier(0.2, 0, 0, 1) forwards; }
+  .anim-toast[data-state="closed"] { animation: toastOut 180ms cubic-bezier(0.4, 0, 1, 1) forwards; }
+  .anim-collapsible {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition:
+      grid-template-rows 220ms cubic-bezier(0.2, 0, 0, 1),
+      opacity 180ms cubic-bezier(0.2, 0, 0, 1);
+  }
+  .anim-collapsible[data-state="open"] {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+  .anim-collapsible[data-state="closed"] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+  .anim-fade-in { animation: fadeInSoft 160ms cubic-bezier(0.2, 0, 0, 1) both; }
   .anim-page-in { animation: pageFadeUp 240ms cubic-bezier(0.2, 0, 0, 1) both; }
-  .anim-dashboard-enter { animation: dashboardEnter 240ms cubic-bezier(0.2, 0, 0, 1) both; }
   .anim-spin { animation: spinSlow 0.8s linear infinite; }
 
   .anim-skeleton {
@@ -1333,7 +1378,10 @@
   .anim-step-exit-backward,
   .anim-step-forward,
   .anim-step-backward,
-  .anim-dashboard-enter {
+  .anim-popover,
+  .anim-palette,
+  .anim-toast,
+  .anim-fade-in {
     animation: none !important;
     transform: none !important;
     opacity: 1 !important;

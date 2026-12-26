@@ -306,7 +306,7 @@ export default function AdminAIPage() {
   };
 
   return (
-    <div className="anim-page-in flex flex-col gap-5">
+    <div className="flex flex-col gap-5">
       <ModulesPortal>
         <InfoModule
           title="AI 运维说明"
@@ -351,7 +351,7 @@ export default function AdminAIPage() {
 
       {/* ===== 巡检报告 ===== */}
       {activeTab === 'report' && (
-        <div className="anim-page-in flex flex-col gap-4">
+        <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center gap-3">
             <Select
               className="w-[164px]"
@@ -473,7 +473,7 @@ export default function AdminAIPage() {
 
       {/* ===== AI 助手 ===== */}
       {activeTab === 'assistant' && (
-        <div className="anim-page-in flex flex-col gap-4">
+        <div className="flex flex-col gap-4">
           {llmReady === false && (
             <Card padding="lg" className="py-8 text-center">
               <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--warn-soft)] text-[var(--warn)]">
@@ -589,7 +589,7 @@ export default function AdminAIPage() {
 
       {/* ===== LLM 配置 ===== */}
       {activeTab === 'config' && (
-        <div className="anim-page-in max-w-[560px]">
+        <div className="max-w-[560px]">
           <Card>
             <div className="mb-5 flex items-center justify-between gap-4">
               <div>

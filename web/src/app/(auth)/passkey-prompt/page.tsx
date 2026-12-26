@@ -4,6 +4,7 @@ import { useEffect, useState, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import Button from '@/components/ui/Button';
+import Collapsible from '@/components/ui/Collapsible';
 import { useAuth } from '@/hooks/useAuth';
 import { useAuthCard, delayMs } from '@/contexts/AuthCardContext';
 import {
@@ -350,7 +351,7 @@ function PasskeyPromptContent() {
 
   if (enrolledSuccess) {
     return (
-      <div className="flex flex-1 flex-col justify-between py-2">
+      <div className="anim-step-forward flex flex-1 flex-col justify-between py-2">
         <div className="flex items-start gap-3.5 rounded-[16px] bg-[var(--ok-soft)]/75 p-4 text-[var(--ok)]">
           <Icon icon="lucide:check-circle-2" width={22} height={22} className="mt-0.5 shrink-0" />
           <div className="text-[14px] leading-[1.6] text-[var(--ink-1)]">
@@ -395,16 +396,16 @@ function PasskeyPromptContent() {
           </button>
         </p>
 
-        {showDetails && (
+        <Collapsible open={showDetails}>
           <div className="mt-3 rounded-[12px] bg-[var(--bg-canvas)] px-4 py-3 text-[13px] leading-[1.6] text-[var(--ink-2)]">
             通行密钥的私钥仅保存在本机安全芯片或系统钥匙串中，不会上传到服务器，可有效抵御钓鱼网站与密码泄露。创建后，您可以随时在「安全性与登录」中重命名或移除。
           </div>
-        )}
+        </Collapsible>
 
         {error && (
           <p
             role="alert"
-            className="mt-3 flex items-center gap-1.5 text-[12.5px] leading-[1.45] text-[var(--err)]"
+            className="anim-fade-in mt-3 flex items-center gap-1.5 text-[12.5px] leading-[1.45] text-[var(--err)]"
           >
             <Icon
               icon="lucide:alert-circle"

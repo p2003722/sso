@@ -627,7 +627,7 @@ export default function SessionsPage() {
   };
 
   return (
-    <div className="anim-page-in flex flex-col gap-6">
+    <div className="flex flex-col gap-6">
       <ModulesPortal>
         <InfoModule
           title="会话安全"

@@ -815,7 +815,7 @@ export default function AdminSettingsPage() {
   };
 
   return (
-    <div className="anim-page-in flex flex-col gap-5">
+    <div className="flex flex-col gap-5">
       {/* Toast Notification */}
       {toast && (
         <Toast

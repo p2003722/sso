@@ -1,24 +1,31 @@
 'use client';
 
 import { useState, useEffect, useRef, type FormEvent } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import M3TextField from '@/components/ui/M3TextField';
 import Button from '@/components/ui/Button';
 import PasswordStrength from '@/components/ui/PasswordStrength';
 import RegisterAvatarPicker, { type RegisterAvatarMode } from '@/components/auth/RegisterAvatarPicker';
 import { validatePasswordPolicy } from '@/lib/password';
+import { navigateAfterAuth, validateRedirect } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
 import { useAuthCard, waitMinTransition, AuthTransitionLink } from '@/contexts/AuthCardContext';
 
 export default function RegisterForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { refreshUser } = useAuth();
   const { setBusy } = useAuthCard();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  const isAddAccount = searchParams.get('add_account') === '1' || searchParams.get('add_account') === 'true';
+  const rawRedirect = searchParams.get('redirect') || searchParams.get('return_to') || '';
+  const redirectUrl = validateRedirect(rawRedirect);
+
   useEffect(() => {
+    if (isAddAccount) return;
     let active = true;
     fetch('/api/auth/me', { credentials: 'include' })
       .then((res) => {
@@ -35,7 +42,7 @@ export default function RegisterForm() {
     return () => {
       active = false;
     };
-  }, [router, refreshUser]);
+  }, [router, refreshUser, isAddAccount]);
 
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -166,7 +173,11 @@ export default function RegisterForm() {
       }
 
       await refreshUser();
-      router.replace('/home');
+      if (isAddAccount || rawRedirect) {
+        navigateAfterAuth(router, redirectUrl, { fromLogin: true });
+      } else {
+        router.replace('/home');
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : '注册失败，请重试';
       if (msg.includes('密码')) {
@@ -336,7 +347,12 @@ export default function RegisterForm() {
         {/* Google 统一底栏：右下紧凑并排 */}
         <div className="mt-auto flex flex-wrap items-center justify-end gap-5 pt-8">
           <AuthTransitionLink
-            href="/login"
+            href={(() => {
+              const qs = new URLSearchParams();
+              if (isAddAccount) qs.set('add_account', '1');
+              if (rawRedirect) qs.set('redirect', rawRedirect);
+              return qs.toString() ? `/login?${qs.toString()}` : '/login';
+            })()}
             direction="backward"
             className="rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
           >

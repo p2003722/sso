@@ -264,7 +264,7 @@ export default function LogsPage() {
   }
 
   return (
-    <div className="anim-page-in">
+    <div>
       <ModulesPortal>
         <InfoModule
           title="状态编码说明"

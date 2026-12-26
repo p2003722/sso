@@ -115,7 +115,7 @@ export default function AuthorizedAppsPage() {
   const paginatedApps = paginate(apps, page, pageSize);
 
   return (
-    <div className="anim-page-in">
+    <div>
       <ModulesPortal>
         <InfoModule
           title="授权安全须知"
@@ -240,15 +240,13 @@ export default function AuthorizedAppsPage() {
         </>
       )}
 
-      {confirmModal.open && (
-        <ConfirmDialog
-          open={confirmModal.open}
-          onClose={() => setConfirmModal({ open: false, appToRevoke: null })}
-          title="撤销应用授权"
-          message={`确定要撤销对应用 [${confirmModal.appToRevoke?.app_name}] 的访问授权吗？撤销后，若再次使用该应用登录系统，将需要重新确认授权。`}
-          onConfirm={performRevoke}
-        />
-      )}
+      <ConfirmDialog
+        open={confirmModal.open}
+        onClose={() => setConfirmModal({ open: false, appToRevoke: null })}
+        title="撤销应用授权"
+        message={`确定要撤销对应用 [${confirmModal.appToRevoke?.app_name || ''}] 的访问授权吗？撤销后，若再次使用该应用登录系统，将需要重新确认授权。`}
+        onConfirm={performRevoke}
+      />
 
       {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
     </div>

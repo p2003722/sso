@@ -160,6 +160,12 @@ func New(
 			r.With(authMiddleware.OptionalAuth).Get("/logout", authHandler.Logout)
 			r.With(authMiddleware.OptionalAuth).Post("/logout", authHandler.Logout)
 
+			// 多账号槽位查询、切换与退出（基于 HttpOnly 签名 sso_accounts Cookie）
+			r.With(authMiddleware.OptionalAuth).Get("/accounts", authHandler.ListAccounts)
+			r.With(authRateLimiter.Limit, authMiddleware.OptionalAuth).Post("/accounts/switch", authHandler.SwitchAccount)
+			r.With(authRateLimiter.Limit, authMiddleware.OptionalAuth).Post("/accounts/logout-one", authHandler.LogoutAccount)
+			r.With(authRateLimiter.Limit, authMiddleware.OptionalAuth).Post("/accounts/logout-all", authHandler.LogoutAllAccounts)
+
 			// These require authentication
 			r.Group(func(r chi.Router) {
 				r.Use(authMiddleware.Authenticate)

@@ -67,6 +67,13 @@ export default function DashboardLayout({
     }
   }, [user, loading, router]);
 
+  // 切换活跃账号后若新账号非管理员且当前停留在 /admin 路由，自动回落至账号首页
+  useEffect(() => {
+    if (!loading && user && user.role !== 'admin' && pathname.startsWith('/admin')) {
+      router.replace('/home');
+    }
+  }, [user, loading, pathname, router]);
+
   if (loading || !user) {
     return (
       <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[var(--bg-canvas)]">
@@ -77,7 +84,7 @@ export default function DashboardLayout({
 
   return (
     <ModulesProvider>
-      <WorkspaceShell onOpenPalette={() => setPaletteOpen(true)}>
+      <WorkspaceShell onOpenPalette={() => setPaletteOpen(true)} contentKey={user.id}>
         {children}
       </WorkspaceShell>
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />

@@ -8,8 +8,8 @@ import { Icon } from '@iconify/react';
 import { useAuth } from '@/hooks/useAuth';
 import { api } from '@/lib/api';
 import { BrandMark } from '@/components/ui/BrandMark';
-import { GoogleProgressBar } from '@/components/ui/GoogleProgressBar';
 import ThemeToggle from '@/components/ui/ThemeToggle';
+import Toast from '@/components/ui/Toast';
 import AccountPopover from '@/components/layout/AccountPopover';
 import { HeadSlot, ModulesSlot } from '@/components/layout/ModulesContext';
 import { cn } from '@/lib/utils';
@@ -159,91 +159,126 @@ function toggleRailStorage() {
 
 interface WorkspaceShellProps {
   onOpenPalette: () => void;
+  contentKey?: string;
   children: ReactNode;
 }
 
 /**
  * 控制台统一外壳（Google 2026 M3 Expressive 无缝画布 + 智能三栏）：
- * - 顶栏、侧栏、主画布统一 #f0f4f9 / #0f1012，无生硬竖/横分割线
- * - 侧栏图标采用柔和马卡龙实心圆 + w-fit 淡蓝激活药丸
- * - /home 隐藏顶栏搜索框（改用居中大搜索白胶囊）；其余页在顶栏显示浅灰蓝搜索胶囊
- * - 仅当页面挂载 ModulesPortal 时在 xl 视口下启用右侧 288px 辅助模块栏
+ * - 切页签直切无整页入场动画、无顶部切页进度条，保持高频操作干脆利落
+ * - 右上角集成多账号切换头像弹窗，支持添加/切换/单退/全退账号
  */
-export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShellProps) {
+export default function WorkspaceShell({ onOpenPalette, contentKey, children }: WorkspaceShellProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, isAdmin, logout } = useAuth();
+  const {
+    user,
+    accounts,
+    maxAccounts,
+    switchingAccount,
+    isAdmin,
+    switchAccount,
+    logoutAccount,
+    logoutAllAccounts,
+  } = useAuth();
   const collapsed = useSyncExternalStore(subscribeRail, getRailSnapshot, getServerRailSnapshot);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [routeBusy, setRouteBusy] = useState(false);
-  const [counts, setCounts] = useState<{ sessions?: number; users?: number }>({});
+  const [counts, setCounts] = useState<{ ownerId?: string; sessions?: number; users?: number }>({});
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
 
   const isAccountHome = pathname === '/home';
+  const currentUserId = user?.id;
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setRouteBusy(false), 140);
-    return () => window.clearTimeout(timer);
-  }, [pathname]);
-
-  useEffect(() => {
-    if (!routeBusy) return;
-    const fallback = window.setTimeout(() => setRouteBusy(false), 4000);
-    return () => window.clearTimeout(fallback);
-  }, [routeBusy]);
-
-  useEffect(() => {
+    if (!currentUserId) return;
     let active = true;
     api
       .get<{ sessions?: unknown[] }>('/user/sessions')
       .then((d) => {
         if (active && Array.isArray(d.sessions)) {
-          setCounts((c) => ({ ...c, sessions: d.sessions!.length }));
+          setCounts((c) => ({
+            ownerId: currentUserId,
+            sessions: d.sessions!.length,
+            users: c.ownerId === currentUserId ? c.users : undefined,
+          }));
         }
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, []);
+  }, [currentUserId]);
 
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!currentUserId || !isAdmin) return;
     let active = true;
     api
       .get<{ total?: number }>('/admin/users?page=1&page_size=1')
       .then((d) => {
         if (active && typeof d.total === 'number') {
-          setCounts((c) => ({ ...c, users: d.total }));
+          setCounts((c) => ({
+            ownerId: currentUserId,
+            sessions: c.ownerId === currentUserId ? c.sessions : undefined,
+            users: d.total,
+          }));
         }
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [isAdmin]);
+  }, [currentUserId, isAdmin]);
 
-  const handleLogout = async () => {
+  const activeCounts = counts.ownerId === currentUserId ? counts : {};
+
+  const handleSwitchAccount = async (targetUserId: string) => {
+    try {
+      await switchAccount(targetUserId);
+      setMobileOpen(false);
+      setToast({ message: '已切换活跃账号', type: 'success' });
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : '切换账号失败，请重试',
+        type: 'error',
+      });
+    }
+  };
+
+  const handleLogoutOne = async (targetUserId?: string) => {
+    try {
+      const result = await logoutAccount(targetUserId);
+      if (result.remainingCount === 0) {
+        setMobileOpen(false);
+        router.replace('/login');
+        return;
+      }
+      if (result.switchedToUserId) {
+        setToast({ message: '已退出当前账号并切换至其他已登录账号', type: 'info' });
+      } else {
+        setToast({ message: '已退出该账号', type: 'success' });
+      }
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : '退出账号失败，请重试',
+        type: 'error',
+      });
+    }
+  };
+
+  const handleLogoutAll = async () => {
     setMobileOpen(false);
-    await logout();
+    await logoutAllAccounts();
     router.replace('/login');
   };
 
   const visibleSections = SECTIONS.filter((sec) => !sec.adminOnly || isAdmin);
 
-  const triggerRouteTransition = (href: string) => {
-    if (href !== pathname) {
-      setRouteBusy(true);
-    }
-  };
-
   const renderSidebarBody = (inDrawer: boolean) => (
     <div className="flex h-full w-64 max-w-[84vw] shrink-0 flex-col justify-between bg-[var(--bg-canvas)]">
-      {/* 顶部品牌区（无硬底线） */}
       <div className="flex h-16 shrink-0 items-center justify-between gap-2 px-5">
         <Link
           href="/home"
           onClick={() => {
-            triggerRouteTransition('/home');
             if (inDrawer) setMobileOpen(false);
           }}
           className="flex min-w-0 items-center gap-2.5 text-[var(--ink-1)] transition-opacity hover:opacity-80"
@@ -275,7 +310,6 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
         )}
       </div>
 
-      {/* M3 Expressive 彩色实心圆 + w-fit 激活药丸导航 */}
       <div className="no-scrollbar flex-1 space-y-5 overflow-y-auto px-3 py-2">
         {visibleSections.map((sec, idx) => (
           <div key={sec.title}>
@@ -287,13 +321,12 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
             <nav aria-label={`${sec.title}导航`} className="flex flex-col items-start gap-1">
               {sec.items.map((item) => {
                 const isActive = pathname === item.href;
-                const meta = item.meta ? counts[item.meta] : undefined;
+                const meta = item.meta ? activeCounts[item.meta] : undefined;
                 return (
                   <Link
                     key={item.href}
                     href={item.href}
                     onClick={() => {
-                      triggerRouteTransition(item.href);
                       if (inDrawer) setMobileOpen(false);
                     }}
                     aria-current={isActive ? 'page' : undefined}
@@ -333,7 +366,6 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
         ))}
       </div>
 
-      {/* 极简底部页脚（无厚重灰盒、无 /device 入口） */}
       <div className="px-5 py-4">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--ink-3)]">
           <a
@@ -362,16 +394,10 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
 
   return (
     <div className="flex min-h-[100dvh] w-full flex-col bg-[var(--bg-canvas)] text-[var(--ink-1)] md:flex-row">
-      {/* 路由切换时顶部 4px Google 双层蓝流光进度条 */}
-      <div className="pointer-events-none fixed inset-x-0 top-0 z-50 h-1">
-        <GoogleProgressBar active={routeBusy} label="正在切换页面" />
-      </div>
-
       {/* 移动端粘性顶栏 */}
       <header className="sticky top-0 z-40 flex h-14 shrink-0 items-center justify-between gap-2 bg-[var(--bg-canvas)]/92 px-4 backdrop-blur-md md:hidden">
         <Link
           href="/home"
-          onClick={() => triggerRouteTransition('/home')}
           className="flex min-w-0 shrink-0 items-center gap-2 text-[var(--ink-1)]"
         >
           <BrandMark size={24} />
@@ -390,9 +416,13 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
           <ThemeToggle buttonClassName="h-9 w-9 text-[var(--ink-2)] hover:text-[var(--ink-1)] hover:bg-[var(--bg-hover)]" />
           <AccountPopover
             user={user}
+            accounts={accounts}
+            maxAccounts={maxAccounts}
+            switchingAccount={switchingAccount}
             isAdmin={isAdmin}
-            onLogout={handleLogout}
-            onNavigate={triggerRouteTransition}
+            onSwitchAccount={handleSwitchAccount}
+            onLogoutOne={handleLogoutOne}
+            onLogoutAll={handleLogoutAll}
           />
           <button
             type="button"
@@ -429,7 +459,7 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
         {renderSidebarBody(false)}
       </aside>
 
-      {/* 右侧无缝主区（顶栏与画布同底色，无硬横线） */}
+      {/* 右侧无缝主区 */}
       <div className="flex min-h-[calc(100dvh-3.5rem)] min-w-0 flex-1 flex-col bg-[var(--bg-canvas)] md:min-h-[100dvh]">
         <header className="sticky top-0 z-30 hidden h-16 shrink-0 items-center justify-between gap-4 bg-[var(--bg-canvas)]/92 px-6 backdrop-blur-md md:flex lg:px-8">
           <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -439,7 +469,7 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
                 onClick={toggleRailStorage}
                 aria-label="展开侧边栏"
                 title="展开侧边栏"
-                className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
+                className="anim-fade-in inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
               >
                 <Icon icon="lucide:panel-left-open" width={17} height={17} />
               </button>
@@ -477,25 +507,27 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
             </a>
             <AccountPopover
               user={user}
+              accounts={accounts}
+              maxAccounts={maxAccounts}
+              switchingAccount={switchingAccount}
               isAdmin={isAdmin}
-              onLogout={handleLogout}
-              onNavigate={triggerRouteTransition}
+              onSwitchAccount={handleSwitchAccount}
+              onLogoutOne={handleLogoutOne}
+              onLogoutAll={handleLogoutAll}
             />
           </div>
         </header>
 
-        {/* 智能宽度分级：无 ModulesPortal 时清爽居中单列 (max-w-[780px])；有 ModulesPortal 时 xl 自动三栏 (max-w-[1280px]) */}
         <main className="mx-auto w-full max-w-[780px] min-w-0 flex-1 px-4 pb-10 pt-2 sm:px-6 lg:px-8 has-[.modules-sticky:not(:empty)]:max-w-[1280px]">
           <HeadSlot />
-          <div
-            key={pathname}
-            className="anim-dashboard-enter grid grid-cols-1 gap-6 xl:has-[.modules-sticky:not(:empty)]:grid-cols-[minmax(0,1fr)_288px]"
-          >
-            <div className="@container min-w-0">{children}</div>
+          <div className="grid grid-cols-1 gap-6 xl:has-[.modules-sticky:not(:empty)]:grid-cols-[minmax(0,1fr)_288px]">
+            <div key={contentKey} className="@container min-w-0">{children}</div>
             <ModulesSlot />
           </div>
         </main>
       </div>
+
+      {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
     </div>
   );
 }

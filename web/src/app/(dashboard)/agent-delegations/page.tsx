@@ -52,6 +52,10 @@ export default function AgentDelegationsPage() {
 
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [confirmTarget, setConfirmTarget] = useState<AgentDelegation | null>(null);
+  const [displayTarget, setDisplayTarget] = useState<AgentDelegation | null>(null);
+  if (confirmTarget && confirmTarget !== displayTarget) {
+    setDisplayTarget(confirmTarget);
+  }
   const [code, setCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -129,7 +133,7 @@ export default function AgentDelegationsPage() {
   const paginatedItems = paginate(items, page, pageSize);
 
   return (
-    <div className="anim-page-in max-w-[860px]">
+    <div className="max-w-[860px]">
       <ModulesPortal>
         <InfoModule
           title="Agent 委托安全须知"
@@ -247,15 +251,15 @@ export default function AgentDelegationsPage() {
       )}
 
       <Modal open={!!confirmTarget} onClose={() => setConfirmTarget(null)} title="确认 Agent 委托" size="sm">
-        {confirmTarget && (
+        {displayTarget && (
           <div>
             <p className="mb-4 text-[13.5px] leading-relaxed text-[var(--ink-2)]">
               <strong className="font-semibold text-[var(--ink-1)]">
-                {confirmTarget.app_name || confirmTarget.client_id}
+                {displayTarget.app_name || displayTarget.client_id}
               </strong>{' '}
               请求代表您执行：
               <br />
-              <span className="font-medium text-[var(--ink-1)]">{confirmTarget.action || '—'}</span>
+              <span className="font-medium text-[var(--ink-1)]">{displayTarget.action || '—'}</span>
             </p>
             <Input
               label="确认码"

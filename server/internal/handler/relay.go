@@ -231,7 +231,7 @@ func (h *AuthHandler) ConsumeLoginRelay(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	setFlowSessionCookie(w, r, session, h.authService.GetSessionExpiry())
+	setFlowSessionCookie(w, r, h.db, h.cfg, session, h.authService.GetSessionExpiry())
 
 	h.authService.LogAudit(user.ID, "relay_login", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 		"relay_id":      relay.ID,

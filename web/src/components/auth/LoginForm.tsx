@@ -68,7 +68,7 @@ const buildForgotPasswordHref = (account?: string) => {
 export default function LoginForm({ embedded = false }: { embedded?: boolean }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { refreshUser } = useAuth();
+  const { user, refreshUser } = useAuth();
   const { setBusy, setHeaderOverride } = useAuthCard();
 
   const [step, setStep] = useState<LoginStep>('identifier');
@@ -98,6 +98,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
   const seamlessParam = searchParams.get('seamless');
   const modeParam = searchParams.get('mode');
+  const isAddAccount = searchParams.get('add_account') === '1' || searchParams.get('add_account') === 'true';
   const isSeamlessMode =
     seamlessParam === 'wechat' ||
     seamlessParam === 'true' ||
@@ -124,22 +125,24 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     onCode: (otpCode) => setCode(otpCode),
   });
 
-  // 初始化登录态检查与第三方渠道列表
+  // 初始化登录态检查与第三方渠道列表（add_account=1 模式下允许已登录用户继续添加其他账号）
   useEffect(() => {
     let active = true;
     const redirect = validateRedirect(searchParams.get('redirect') || searchParams.get('return_to'));
-    fetch('/api/auth/me', { credentials: 'include' })
-      .then((res) => {
-        if (!active) return;
-        if (res.ok) {
-          refreshUser().then(() => {
-            if (active) {
-              navigateAfterAuth(router, redirect, { fromLogin: false });
-            }
-          });
-        }
-      })
-      .catch(() => {});
+    if (!isAddAccount) {
+      fetch('/api/auth/me', { credentials: 'include' })
+        .then((res) => {
+          if (!active) return;
+          if (res.ok) {
+            refreshUser().then(() => {
+              if (active) {
+                navigateAfterAuth(router, redirect, { fromLogin: false });
+              }
+            });
+          }
+        })
+        .catch(() => {});
+    }
 
     fetch('/api/social/providers', { credentials: 'include' })
       .then((res) => res.json())
@@ -153,7 +156,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     return () => {
       active = false;
     };
-  }, [router, searchParams, refreshUser]);
+  }, [router, searchParams, refreshUser, isAddAccount]);
 
   const handleSwitchAccount = useCallback(async () => {
     passkeyAbortRef.current?.abort();
@@ -183,7 +186,14 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     }
 
     if (step === 'identifier' || !identified) {
-      setHeaderOverride(null);
+      if (isAddAccount) {
+        setHeaderOverride({
+          title: '添加账号',
+          subtitle: '登录另一个 SSO 账号，可随时在右上角切换',
+        });
+      } else {
+        setHeaderOverride(null);
+      }
       return;
     }
 
@@ -218,6 +228,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     forceShowPasswordLogin,
     handleSwitchAccount,
     identified,
+    isAddAccount,
     isSeamlessMode,
     setHeaderOverride,
     step,
@@ -799,26 +810,46 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
               </p>
             </div>
 
-            <div className="mt-auto flex flex-wrap items-center justify-end gap-5 pt-8">
-              {!embedded && (
-                <AuthTransitionLink
-                  href="/register"
-                  direction="forward"
-                  className="rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+            <div className="mt-auto flex flex-wrap items-center justify-between gap-4 pt-8">
+              {isAddAccount && user && !embedded ? (
+                <button
+                  type="button"
+                  onClick={() => router.replace(getRedirectUrl() || '/home')}
+                  className="-ml-3.5 cursor-pointer rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
                 >
-                  创建账号
-                </AuthTransitionLink>
+                  返回当前账号
+                </button>
+              ) : (
+                <span />
               )}
 
-              <Button
-                type="submit"
-                variant="primary"
-                size="md"
-                disabled={loading}
-                className="h-10 min-w-[88px] px-6"
-              >
-                下一步
-              </Button>
+              <div className="flex flex-wrap items-center justify-end gap-5">
+                {!embedded && (
+                  <AuthTransitionLink
+                    href={(() => {
+                      const qs = new URLSearchParams();
+                      if (isAddAccount) qs.set('add_account', '1');
+                      const rawRedirect = searchParams.get('redirect') || searchParams.get('return_to') || '';
+                      if (rawRedirect) qs.set('redirect', rawRedirect);
+                      return qs.toString() ? `/register?${qs.toString()}` : '/register';
+                    })()}
+                    direction="forward"
+                    className="rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+                  >
+                    创建账号
+                  </AuthTransitionLink>
+                )}
+
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="md"
+                  disabled={loading}
+                  className="h-10 min-w-[88px] px-6"
+                >
+                  下一步
+                </Button>
+              </div>
             </div>
           </form>
         )}

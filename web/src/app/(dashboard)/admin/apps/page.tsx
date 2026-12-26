@@ -1158,7 +1158,7 @@ export default function AdminAppsPage() {
   const paginatedUserLogs = userFilteredLogs.slice((userLogsPage - 1) * userLogsPageSize, userLogsPage * userLogsPageSize);
 
   return (
-    <div className="anim-page-in flex flex-col gap-5">
+    <div className="flex flex-col gap-5">
       {/* Header Banner */}
       <PageHeadPortal>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] pb-4">

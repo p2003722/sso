@@ -102,7 +102,7 @@ const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
         <span
           id={errorId}
           role="alert"
-          className="flex items-center gap-1.5 text-[12px] text-[var(--err)]"
+          className="anim-fade-in flex items-center gap-1.5 text-[12px] text-[var(--err)]"
         >
           <Icon icon="lucide:alert-circle" width={14} height={14} className="shrink-0" aria-hidden="true" />
           <span>{error}</span>
