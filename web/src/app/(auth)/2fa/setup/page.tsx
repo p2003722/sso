@@ -145,12 +145,12 @@ function Forced2FASetupForm() {
     setBindFieldErrors({});
     setBusy(true);
     await delayMs(900);
-    setBusy(false);
     setDirection(dir);
     setExiting(true);
     await delayMs(180);
     setStep(nextStep);
     setExiting(false);
+    setBusy(false);
   };
 
   const initializeTOTP = async () => {
@@ -171,12 +171,12 @@ function Forced2FASetupForm() {
       setSecret(data.secret);
       setKeyUri(data.key_uri);
       setBackupCodes(data.backup_codes || []);
-      setBusy(false);
       setDirection('forward');
       setExiting(true);
       await delayMs(180);
       setStep(1);
       setExiting(false);
+      setBusy(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : '获取验证器配置失败，请刷新重试');
       setBusy(false);

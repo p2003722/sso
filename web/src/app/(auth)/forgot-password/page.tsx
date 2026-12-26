@@ -86,12 +86,12 @@ export default function ForgotPasswordPage() {
       setAdminErrors({});
       setBusy(true);
       await delayMs(waitMs);
-      setBusy(false);
       setDirection(nextDir);
       setExiting(true);
       await delayMs(180);
       setStep(nextStep);
       setExiting(false);
+      setBusy(false);
     },
     [setBusy],
   );
@@ -102,12 +102,12 @@ export default function ForgotPasswordPage() {
       setAdminErrors({});
       setBusy(true);
       await delayMs(900);
-      setBusy(false);
       setDirection(nextMode === 'admin_code' ? 'forward' : 'backward');
       setExiting(true);
       await delayMs(180);
       setMode(nextMode);
       setExiting(false);
+      setBusy(false);
     },
     [setBusy],
   );
@@ -205,12 +205,12 @@ export default function ForgotPasswordPage() {
       setMaskedEmail(data.masked_email || '');
       setSelectedMethod(availableMethods[0]);
 
-      setBusy(false);
       setDirection('forward');
       setExiting(true);
       await delayMs(180);
       setStep(1);
       setExiting(false);
+      setBusy(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : '操作失败，请稍后重试');
       setBusy(false);
@@ -282,12 +282,12 @@ export default function ForgotPasswordPage() {
       }
 
       setResetToken(data.reset_token);
-      setBusy(false);
       setDirection('forward');
       setExiting(true);
       await delayMs(180);
       setStep(3);
       setExiting(false);
+      setBusy(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : '核验失败，请重试');
       setBusy(false);
@@ -338,12 +338,12 @@ export default function ForgotPasswordPage() {
         throw new Error(data.error || '重置密码失败，请重试');
       }
 
-      setBusy(false);
       setDirection('forward');
       setExiting(true);
       await delayMs(180);
       setStep(4);
       setExiting(false);
+      setBusy(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : '重置失败，请重试');
       setBusy(false);
@@ -410,12 +410,12 @@ export default function ForgotPasswordPage() {
         throw new Error(data.error || '重置密码失败，请确认重置码是否正确或已过期');
       }
 
-      setBusy(false);
       setDirection('forward');
       setExiting(true);
       await delayMs(180);
       setStep(4);
       setExiting(false);
+      setBusy(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : '重置失败，请重试');
       setBusy(false);
@@ -462,7 +462,7 @@ export default function ForgotPasswordPage() {
                 <button
                   type="button"
                   onClick={() => void animateMode('admin_code')}
-                  className="cursor-pointer text-[13.5px] font-medium text-[var(--accent)] hover:underline"
+                  className="g-inline-link text-[14px]"
                 >
                   使用管理员重置码
                 </button>

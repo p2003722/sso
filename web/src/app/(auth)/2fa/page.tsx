@@ -126,12 +126,12 @@ function TwoFactorForm() {
     setError('');
     setBusy(true);
     await delayMs(900);
-    setBusy(false);
     setDirection(dir);
     setExiting(true);
     await delayMs(180);
     fn();
     setExiting(false);
+    setBusy(false);
   };
 
   const handlePasskey2FA = async () => {
@@ -468,7 +468,7 @@ function TwoFactorForm() {
                       setCode('');
                     })
                   }
-                  className="cursor-pointer text-[13.5px] font-medium text-[var(--accent)] hover:underline"
+                  className="g-inline-link text-[14px]"
                 >
                   {isBackupMode ? '改用动态验证码' : '使用备份恢复码'}
                 </button>
@@ -476,7 +476,7 @@ function TwoFactorForm() {
                 <AuthTransitionLink
                   href="/login"
                   direction="backward"
-                  className="text-[13.5px] text-[var(--ink-2)] hover:text-[var(--ink-1)]"
+                  className="g-inline-link text-[14px]"
                 >
                   返回登录
                 </AuthTransitionLink>

@@ -7,6 +7,7 @@ import Button from '@/components/ui/Button';
 import Avatar from '@/components/ui/Avatar';
 import AppLogo from '@/components/ui/AppLogo';
 import { BrandMark } from '@/components/ui/BrandMark';
+import { GoogleProgressBar } from '@/components/ui/GoogleProgressBar';
 import Spinner from '@/components/ui/Spinner';
 import ThemeToggle from '@/components/ui/ThemeToggle';
 import { useAuth } from '@/hooks/useAuth';
@@ -264,17 +265,8 @@ function ConsentContent() {
 
   return (
     <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-8 sm:px-6">
-      <main className="anim-page-in relative flex w-full max-w-[1040px] flex-col overflow-hidden rounded-[28px] bg-[var(--bg-surface)] lg:min-h-[384px] dark:ring-1 dark:ring-white/[0.06]">
-        {isBusy && (
-          <div className="g-progress-track" role="progressbar" aria-label="正在处理授权">
-            <div className="g-progress-bar g-progress-primary">
-              <span className="g-progress-inner" />
-            </div>
-            <div className="g-progress-bar g-progress-secondary">
-              <span className="g-progress-inner" />
-            </div>
-          </div>
-        )}
+      <main className="anim-page-in relative flex w-full max-w-[1040px] flex-col overflow-hidden rounded-[28px] bg-[var(--bg-surface)] lg:min-h-[416px] dark:ring-1 dark:ring-white/[0.06]">
+        <GoogleProgressBar active={isBusy} label="正在处理授权" />
 
         {/* Google 顶部协议横线栏 */}
         <div className="flex items-center gap-2.5 border-b border-[var(--border-hairline)] px-7 py-3.5 sm:px-9">
@@ -284,7 +276,7 @@ function ConsentContent() {
 
         <div
           className={cn(
-            'grid flex-1 grid-cols-1 items-stretch gap-8 p-7 transition-opacity duration-150 sm:p-9 lg:grid-cols-2 lg:gap-[76px]',
+            'grid flex-1 grid-cols-1 items-stretch gap-8 p-7 transition-opacity duration-150 sm:p-9 lg:grid-cols-2 lg:gap-12',
             loading && 'pointer-events-none select-none opacity-45',
           )}
         >

@@ -6,6 +6,7 @@ import { Icon } from '@iconify/react';
 import { AuthCardProvider, useAuthCard } from '@/contexts/AuthCardContext';
 import Avatar from '@/components/ui/Avatar';
 import { BrandMark } from '@/components/ui/BrandMark';
+import { GoogleProgressBar } from '@/components/ui/GoogleProgressBar';
 import ThemeToggle from '@/components/ui/ThemeToggle';
 import { cn } from '@/lib/utils';
 
@@ -70,18 +71,9 @@ function AuthCardShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-8 sm:px-6">
-      <main className="anim-page-in relative flex w-full max-w-[1040px] flex-col overflow-hidden rounded-[28px] bg-[var(--bg-surface)] p-7 sm:p-9 lg:min-h-[384px] dark:ring-1 dark:ring-white/[0.06]">
-        {/* Google 原版顶部 4px 双层不确定蓝进度条 */}
-        {busy && (
-          <div className="g-progress-track" role="progressbar" aria-label="正在处理">
-            <div className="g-progress-bar g-progress-primary">
-              <span className="g-progress-inner" />
-            </div>
-            <div className="g-progress-bar g-progress-secondary">
-              <span className="g-progress-inner" />
-            </div>
-          </div>
-        )}
+      <main className="anim-page-in relative flex w-full max-w-[1040px] flex-col overflow-hidden rounded-[28px] bg-[var(--bg-surface)] p-7 sm:p-9 lg:min-h-[416px] dark:ring-1 dark:ring-white/[0.06]">
+        {/* Google 原版顶部 4px 双层不确定蓝进度条（结束时继续滑行并在 250ms 内平滑渐隐） */}
+        <GoogleProgressBar active={busy} label="正在处理" />
 
         <div
           className={cn(
@@ -89,21 +81,21 @@ function AuthCardShell({ children }: { children: React.ReactNode }) {
             busy && 'pointer-events-none select-none opacity-45',
           )}
         >
-          {/* Logo 固定独占顶行（使用官方 /logo.svg），下方双栏随路由统一退场/飞入 */}
+          {/* Logo 固定独占顶行（48px 外盒内缩 40px 图形，对齐 Google 光学等重），下方双栏随路由统一退场/飞入 */}
           <div className="mb-6">
             <Link
               href="/"
               aria-label="返回 SSO 账号介绍页"
-              className="inline-flex rounded-[12px] transition-opacity hover:opacity-85"
+              className="inline-flex h-12 w-12 items-center justify-center rounded-[12px] transition-opacity hover:opacity-85"
             >
-              <BrandMark size={48} />
+              <BrandMark size={40} />
             </Link>
           </div>
 
           <div
             key={pathname}
             className={cn(
-              'grid flex-1 grid-cols-1 items-stretch gap-8 lg:grid-cols-2 lg:gap-[76px]',
+              'grid flex-1 grid-cols-1 items-stretch gap-8 lg:grid-cols-2 lg:gap-12',
               routeAnimClass,
             )}
           >
@@ -155,7 +147,7 @@ function AuthCardShell({ children }: { children: React.ReactNode }) {
               )}
             </div>
 
-            <div className="flex w-full min-w-0 flex-col">{children}</div>
+            <div className="flex w-full min-w-0 flex-col lg:pt-2">{children}</div>
           </div>
         </div>
       </main>

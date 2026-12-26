@@ -157,12 +157,13 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     setPasskeyStatus('idle');
     setBusy(true);
     await delayMs(1600);
-    setBusy(false);
+    // 保持 busy=true，在白幕下顺滑退场，切屏同一帧再触发进度条 250ms 淡出
     setDirection('backward');
     setExiting(true);
     await delayMs(180);
     setStep('identifier');
     setExiting(false);
+    setBusy(false);
   }, [setBusy]);
 
   // 同步认证卡片左栏标题、副文案与账号切换药丸
@@ -395,19 +396,19 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     [setBusy, submitPasskeyAssertion],
   );
 
-  // 带顶部渐变流光进度条与双阶段退场/飞入的切步函数
+  // 带顶部双层进度条与无闪断双阶段退场/飞入的切步函数
   const transitionToStep = useCallback(
-    async (nextStep: LoginStep, nextDirection: StepDirection, ms = 1800) => {
+    async (nextStep: LoginStep, nextDirection: StepDirection, ms = 1600) => {
       setError('');
       setCodeFieldErrors({});
       setBusy(true);
       await delayMs(ms);
-      setBusy(false);
       setDirection(nextDirection);
       setExiting(true);
       await delayMs(180);
       setStep(nextStep);
       setExiting(false);
+      setBusy(false);
       if (nextStep === 'passkey') {
         void handlePasskeyLogin({ fromAuto: true });
       }
@@ -436,7 +437,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
           credentials: 'include',
           body: JSON.stringify({ identifier: trimmed }),
         }),
-        2000,
+        1800,
       );
       const data = await res.json();
       if (!res.ok) {
@@ -456,7 +457,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       setPassword('');
       setCode('');
 
-      setBusy(false);
+      // 保持 busy=true 在白幕下退场，避免旧屏先闪亮回 100% 再飞走
       setDirection('forward');
       setExiting(true);
       await delayMs(180);
@@ -464,14 +465,17 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         setPrevVerifyStep('passkey');
         setStep('passkey');
         setExiting(false);
+        setBusy(false);
         void handlePasskeyLogin({ fromAuto: true });
       } else if (acc.has_password !== false) {
         setPrevVerifyStep('password');
         setStep('password');
         setExiting(false);
+        setBusy(false);
       } else {
         setStep('methods');
         setExiting(false);
+        setBusy(false);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : '查询账号失败，请重试');
@@ -583,7 +587,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
           credentials: 'include',
           body: JSON.stringify(body),
         }),
-        2000,
+        1800,
       );
 
       const data = await res.json();
@@ -708,20 +712,20 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 <AuthTransitionLink
                   href="/forgot-password"
                   direction="forward"
-                  className="text-[13.5px] font-medium text-[var(--accent)] hover:underline"
+                  className="g-inline-link text-[14px]"
                 >
                   忘记密码？
                 </AuthTransitionLink>
               </div>
 
-              <p className="mt-9 text-[13px] leading-[1.6] text-[var(--ink-2)]">
+              <p className="mt-9 text-[14px] leading-[1.45] text-[var(--ink-2)]">
                 {webAuthnSupported ? (
                   <>
                     如非个人设备，请使用无痕模式。也可通过{' '}
                     <button
                       type="button"
                       onClick={() => void handlePasskeyLogin()}
-                      className="cursor-pointer font-medium text-[var(--accent)] hover:underline"
+                      className="g-inline-link text-[14px]"
                     >
                       通行密钥
                     </button>
@@ -729,7 +733,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                     <button
                       type="button"
                       onClick={() => setRelayModalOpen(true)}
-                      className="cursor-pointer font-medium text-[var(--accent)] hover:underline"
+                      className="g-inline-link text-[14px]"
                     >
                       跨端接力
                     </button>
@@ -741,7 +745,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                     <button
                       type="button"
                       onClick={() => setRelayModalOpen(true)}
-                      className="cursor-pointer font-medium text-[var(--accent)] hover:underline"
+                      className="g-inline-link text-[14px]"
                     >
                       跨端接力
                     </button>
@@ -838,7 +842,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 <AuthTransitionLink
                   href="/forgot-password"
                   direction="forward"
-                  className="text-[13.5px] font-medium text-[var(--accent)] hover:underline"
+                  className="g-inline-link text-[14px]"
                 >
                   忘记密码？
                 </AuthTransitionLink>

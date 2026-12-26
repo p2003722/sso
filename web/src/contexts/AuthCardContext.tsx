@@ -107,7 +107,7 @@ export function AuthCardProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const navigateWithTransition = useCallback(
-    async (href: string, dir: AuthTransitionDirection = 'forward', minMs = 1000) => {
+    async (href: string, dir: AuthTransitionDirection = 'forward', minMs = 1200) => {
       if (navigatingRef.current) return;
       const targetPath = href.split('?')[0].split('#')[0] || '/';
       if (targetPath === pathname && !href.includes('?')) return;
@@ -117,7 +117,7 @@ export function AuthCardProvider({ children }: { children: ReactNode }) {
         router.prefetch(href);
         setBusyState(true);
         await delayMs(minMs);
-        setBusyState(false);
+        // 保持 busy=true（白幕与进度条不中断），旧双栏在白幕下顺滑退场后再切路由
         setTransitionDir(dir);
         setHasNavigated(true);
         setRouteExiting(true);
@@ -190,7 +190,7 @@ export interface AuthTransitionLinkProps {
 export function AuthTransitionLink({
   href,
   direction = 'forward',
-  minMs = 1000,
+  minMs = 1200,
   className,
   children,
   onClick,
