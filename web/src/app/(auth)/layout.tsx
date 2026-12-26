@@ -79,8 +79,8 @@ export default function AuthLayout({
         </div>
       </main>
 
-      <footer className="mt-4 flex w-full max-w-[960px] flex-wrap items-center justify-between gap-3 px-2 text-[12px] text-[var(--ink-3)]">
-        <ThemeToggle showLabel placement="top-start" />
+      <footer className="mt-4 flex w-full max-w-[960px] flex-wrap items-center justify-between gap-3 px-1 text-[12px] text-[var(--ink-3)]">
+        <ThemeToggle showLabel placement="top-start" className="-ml-2" />
 
         <div className="flex flex-wrap items-center gap-5">
           <a

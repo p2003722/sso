@@ -465,44 +465,13 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                   className="h-12 rounded-[10px]"
                   required
                 />
-                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[13px]">
+                <div className="-mt-1.5 flex items-center">
                   <Link
                     href="/forgot-password"
-                    className="font-medium text-[var(--accent)] hover:underline"
+                    className="text-[13px] font-medium text-[var(--accent)] hover:underline"
                   >
                     忘记密码？
                   </Link>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-[var(--ink-2)]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('email_code');
-                        setError('');
-                        setCode('');
-                      }}
-                      className="cursor-pointer transition-colors hover:text-[var(--accent)]"
-                    >
-                      邮箱验证码
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('sms_code');
-                        setError('');
-                        setCode('');
-                      }}
-                      className="cursor-pointer transition-colors hover:text-[var(--accent)]"
-                    >
-                      短信验证码
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRelayModalOpen(true)}
-                      className="cursor-pointer transition-colors hover:text-[var(--accent)]"
-                    >
-                      跨端接力
-                    </button>
-                  </div>
                 </div>
               </>
             )}
@@ -630,7 +599,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 {!embedded ? (
                   <Link
                     href="/register"
-                    className="rounded-full px-3 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+                    className="-ml-3 rounded-full px-3 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
                   >
                     创建账号
                   </Link>
@@ -644,7 +613,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                       type="button"
                       disabled={loading}
                       onClick={handlePasskeyLogin}
-                      className="inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--contrast-btn)] px-4 text-[13.5px] font-medium text-[var(--on-contrast-btn)] transition hover:opacity-90 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] px-4 text-[13.5px] font-medium text-[var(--ink-1)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Icon icon="lucide:fingerprint" width={16} height={16} />
                       <span>通行密钥</span>
@@ -664,6 +633,48 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
               </div>
             )}
           </form>
+
+          {/* 次级验证方式规整到底部细线区，文字左缘与表单严格共线 */}
+          <div className="mt-6 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-t border-[var(--border-hairline)] pt-4 text-[12.5px] text-[var(--ink-3)]">
+            <span className="mr-0.5">其他方式</span>
+            {activeTab !== 'email_code' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('email_code');
+                  setError('');
+                  setCode('');
+                }}
+                className="cursor-pointer text-[var(--ink-2)] transition-colors hover:text-[var(--accent)]"
+              >
+                邮箱验证码
+              </button>
+            )}
+            {activeTab !== 'email_code' && activeTab !== 'sms_code' && (
+              <span aria-hidden="true">·</span>
+            )}
+            {activeTab !== 'sms_code' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('sms_code');
+                  setError('');
+                  setCode('');
+                }}
+                className="cursor-pointer text-[var(--ink-2)] transition-colors hover:text-[var(--accent)]"
+              >
+                短信验证码
+              </button>
+            )}
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => setRelayModalOpen(true)}
+              className="cursor-pointer text-[var(--ink-2)] transition-colors hover:text-[var(--accent)]"
+            >
+              跨端接力
+            </button>
+          </div>
 
           {activeProviders.length > 0 && (
             <>
