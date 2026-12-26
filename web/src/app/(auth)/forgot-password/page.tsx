@@ -1,18 +1,29 @@
 'use client';
 
-import { useState, useEffect, type FormEvent } from 'react';
-import Link from 'next/link';
+import { useState, useEffect, useRef, useCallback, type FormEvent } from 'react';
 import { Icon } from '@iconify/react';
-import Input from '@/components/ui/Input';
+import M3TextField from '@/components/ui/M3TextField';
 import Button from '@/components/ui/Button';
-import Spinner from '@/components/ui/Spinner';
-import SegmentedControl from '@/components/ui/SegmentedControl';
 import PasswordStrength from '@/components/ui/PasswordStrength';
+import {
+  useAuthCard,
+  waitMinTransition,
+  delayMs,
+  AuthTransitionLink,
+} from '@/contexts/AuthCardContext';
 import { useWebOTP } from '@/hooks/useWebOTP';
+import { cn } from '@/lib/utils';
+
+type StepDirection = 'forward' | 'backward';
 
 export default function ForgotPasswordPage() {
+  const { setBusy, setHeaderOverride } = useAuthCard();
+
   const [mode, setMode] = useState<'self' | 'admin_code'>('self');
   const [step, setStep] = useState<0 | 1 | 2 | 3 | 4>(0);
+  const [direction, setDirection] = useState<StepDirection>('forward');
+  const [exiting, setExiting] = useState(false);
+
   const [identifier, setIdentifier] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -29,64 +40,181 @@ export default function ForgotPasswordPage() {
   const [sendingCode, setSendingCode] = useState(false);
   const [smsOtpTrigger, setSmsOtpTrigger] = useState(0);
 
+  const [resetToken, setResetToken] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pwErrors, setPwErrors] = useState<{ password?: string; confirm?: string }>({});
+
+  const [adminIdentifier, setAdminIdentifier] = useState('');
+  const [adminCode, setAdminCode] = useState('');
+  const [adminNewPassword, setAdminNewPassword] = useState('');
+  const [adminConfirmPassword, setAdminConfirmPassword] = useState('');
+  const [adminErrors, setAdminErrors] = useState<{
+    identifier?: string;
+    code?: string;
+    password?: string;
+    confirm?: string;
+  }>({});
+
+  const identifierRef = useRef<HTMLInputElement>(null);
+  const codeRef = useRef<HTMLInputElement>(null);
+  const newPasswordRef = useRef<HTMLInputElement>(null);
+  const confirmPasswordRef = useRef<HTMLInputElement>(null);
+  const adminIdentifierRef = useRef<HTMLInputElement>(null);
+  const adminCodeRef = useRef<HTMLInputElement>(null);
+  const adminPasswordRef = useRef<HTMLInputElement>(null);
+  const adminConfirmRef = useRef<HTMLInputElement>(null);
+
   const { abort: abortWebOtp } = useWebOTP({
     active: step === 2 && selectedMethod === 'phone',
     triggerKey: smsOtpTrigger,
     onCode: (otpCode) => setCode(otpCode),
   });
 
-  const [resetToken, setResetToken] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-
-  const [adminIdentifier, setAdminIdentifier] = useState('');
-  const [adminCode, setAdminCode] = useState('');
-  const [adminNewPassword, setAdminNewPassword] = useState('');
-  const [adminConfirmPassword, setAdminConfirmPassword] = useState('');
-
   useEffect(() => {
-    let timer: NodeJS.Timeout;
+    let timer: ReturnType<typeof setTimeout>;
     if (countdown > 0) {
       timer = setTimeout(() => setCountdown((c) => c - 1), 1000);
     }
     return () => clearTimeout(timer);
   }, [countdown]);
 
+  const animateStep = useCallback(
+    async (nextStep: 0 | 1 | 2 | 3 | 4, nextDir: StepDirection, waitMs = 1200) => {
+      setError('');
+      setPwErrors({});
+      setAdminErrors({});
+      setBusy(true);
+      await delayMs(waitMs);
+      setBusy(false);
+      setDirection(nextDir);
+      setExiting(true);
+      await delayMs(180);
+      setStep(nextStep);
+      setExiting(false);
+    },
+    [setBusy],
+  );
+
+  const animateMode = useCallback(
+    async (nextMode: 'self' | 'admin_code') => {
+      setError('');
+      setAdminErrors({});
+      setBusy(true);
+      await delayMs(900);
+      setBusy(false);
+      setDirection(nextMode === 'admin_code' ? 'forward' : 'backward');
+      setExiting(true);
+      await delayMs(180);
+      setMode(nextMode);
+      setExiting(false);
+    },
+    [setBusy],
+  );
+
+  // 动态同步左栏标题、副标题与账号切换药丸（零右栏重复 h2）
+  useEffect(() => {
+    const chip =
+      step >= 1 && step <= 3 && identifier.trim()
+        ? {
+            label: identifier.trim(),
+            name: identifier.trim(),
+            onClick: () => void animateStep(0, 'backward', 1000),
+          }
+        : null;
+
+    if (step === 0 && mode === 'self') {
+      setHeaderOverride({
+        title: '找回密码',
+        subtitle: '请输入您的用户名、邮箱或手机号',
+        accountChip: null,
+      });
+    } else if (step === 0 && mode === 'admin_code') {
+      setHeaderOverride({
+        title: '管理员重置码',
+        subtitle: '输入账号与管理员提供的一次性重置码以设置新密码',
+        accountChip: null,
+      });
+    } else if (step === 1) {
+      setHeaderOverride({
+        title: '验证身份',
+        subtitle: '选择一种方式确认是您本人在操作',
+        accountChip: chip,
+      });
+    } else if (step === 2) {
+      setHeaderOverride({
+        title: '输入验证码',
+        subtitle:
+          selectedMethod === 'totp'
+            ? '请输入身份验证器 App 显示的 6 位动态验证码'
+            : selectedMethod === 'phone'
+              ? `请输入发送至 ${maskedPhone || '绑定手机'} 的 6 位验证码`
+              : `请输入发送至 ${maskedEmail || '绑定邮箱'} 的 6 位验证码`,
+        accountChip: chip,
+      });
+    } else if (step === 3) {
+      setHeaderOverride({
+        title: '设置新密码',
+        subtitle: '请为您的账号设置新的高强度密码',
+        accountChip: chip,
+      });
+    } else {
+      setHeaderOverride({
+        title: '密码已重置',
+        subtitle: '您现在可以使用新密码登录您的 SSO 账号',
+        accountChip: null,
+      });
+    }
+  }, [animateStep, identifier, maskedEmail, maskedPhone, mode, selectedMethod, setHeaderOverride, step]);
+
   const handleInit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!identifier) {
+    const trimmed = identifier.trim();
+    if (!trimmed) {
       setError('请输入用户名、邮箱或手机号');
+      identifierRef.current?.focus();
       return;
     }
     setError('');
     setLoading(true);
+    setBusy(true);
 
     try {
-      const res = await fetch('/api/auth/forgot-password/init', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier }),
-      });
+      const res = await waitMinTransition(
+        fetch('/api/auth/forgot-password/init', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ identifier: trimmed }),
+        }),
+        2000,
+      );
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || '账号验证失败，请重试');
       }
 
-      setUserId(data.user_id);
-      setTempToken(data.temp_token);
-      setMethods(data.methods || []);
-      setMaskedPhone(data.masked_phone || '');
-      setMaskedEmail(data.masked_email || '');
-
-      const availableMethods = data.methods || [];
+      const availableMethods = (data.methods || []) as string[];
       if (availableMethods.length === 0) {
         throw new Error('该账号未绑定任何验证方式，请联系管理员');
       }
 
+      setUserId(data.user_id);
+      setTempToken(data.temp_token);
+      setMethods(availableMethods);
+      setMaskedPhone(data.masked_phone || '');
+      setMaskedEmail(data.masked_email || '');
       setSelectedMethod(availableMethods[0]);
+
+      setBusy(false);
+      setDirection('forward');
+      setExiting(true);
+      await delayMs(180);
       setStep(1);
+      setExiting(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : '操作失败，请稍后重试');
+      setBusy(false);
+      requestAnimationFrame(() => identifierRef.current?.focus());
     } finally {
       setLoading(false);
     }
@@ -124,33 +252,46 @@ export default function ForgotPasswordPage() {
   const handleVerify = async (e: FormEvent) => {
     e.preventDefault();
     abortWebOtp();
-    if (!code || code.length !== 6) {
+    const cleaned = code.trim();
+    if (!cleaned || cleaned.length !== 6) {
       setError('请输入 6 位验证码');
+      codeRef.current?.focus();
       return;
     }
     setError('');
     setLoading(true);
+    setBusy(true);
 
     try {
-      const res = await fetch('/api/auth/forgot-password/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          user_id: userId,
-          temp_token: tempToken,
-          method: selectedMethod,
-          code,
+      const res = await waitMinTransition(
+        fetch('/api/auth/forgot-password/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            user_id: userId,
+            temp_token: tempToken,
+            method: selectedMethod,
+            code: cleaned,
+          }),
         }),
-      });
+        2000,
+      );
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || '验证码错误，请重试');
       }
 
       setResetToken(data.reset_token);
+      setBusy(false);
+      setDirection('forward');
+      setExiting(true);
+      await delayMs(180);
       setStep(3);
+      setExiting(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : '核验失败，请重试');
+      setBusy(false);
+      requestAnimationFrame(() => codeRef.current?.focus());
     } finally {
       setLoading(false);
     }
@@ -158,34 +299,54 @@ export default function ForgotPasswordPage() {
 
   const handleResetPassword = async (e: FormEvent) => {
     e.preventDefault();
+    const nextErrors: { password?: string; confirm?: string } = {};
     if (newPassword.length < 8) {
-      setError('密码长度不能少于 8 位');
-      return;
+      nextErrors.password = '密码长度不能少于 8 位';
     }
     if (newPassword !== confirmPassword) {
-      setError('两次输入的密码不一致');
+      nextErrors.confirm = '两次输入的密码不一致';
+    }
+    if (nextErrors.password || nextErrors.confirm) {
+      setPwErrors(nextErrors);
+      if (nextErrors.password) {
+        newPasswordRef.current?.focus();
+      } else {
+        confirmPasswordRef.current?.focus();
+      }
       return;
     }
+
     setError('');
+    setPwErrors({});
     setLoading(true);
+    setBusy(true);
 
     try {
-      const res = await fetch('/api/auth/reset-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          token: resetToken,
-          new_password: newPassword,
+      const res = await waitMinTransition(
+        fetch('/api/auth/reset-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token: resetToken,
+            new_password: newPassword,
+          }),
         }),
-      });
+        2000,
+      );
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || '重置密码失败，请重试');
       }
 
+      setBusy(false);
+      setDirection('forward');
+      setExiting(true);
+      await delayMs(180);
       setStep(4);
+      setExiting(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : '重置失败，请重试');
+      setBusy(false);
     } finally {
       setLoading(false);
     }
@@ -197,104 +358,90 @@ export default function ForgotPasswordPage() {
   const handleAdminCodeReset = async (e: FormEvent) => {
     e.preventDefault();
     const cleanedIdentifier = adminIdentifier.trim();
-    const cleaned = adminCode.trim();
+    const cleanedCode = adminCode.trim();
+    const nextErrors: {
+      identifier?: string;
+      code?: string;
+      password?: string;
+      confirm?: string;
+    } = {};
+
     if (!cleanedIdentifier) {
-      setError('请输入您的用户名、已绑定邮箱或手机号以确认账号归属');
-      return;
+      nextErrors.identifier = '请输入用户名、已绑定邮箱或手机号';
     }
-    if (!cleaned) {
-      setError('请输入管理员提供的密码重置码');
-      return;
+    if (!cleanedCode) {
+      nextErrors.code = '请输入管理员提供的密码重置码';
     }
     if (adminNewPassword.length < 8) {
-      setError('密码长度不能少于 8 位');
-      return;
+      nextErrors.password = '密码长度不能少于 8 位';
     }
     if (adminNewPassword !== adminConfirmPassword) {
-      setError('两次输入的密码不一致');
+      nextErrors.confirm = '两次输入的密码不一致';
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setAdminErrors(nextErrors);
+      if (nextErrors.identifier) adminIdentifierRef.current?.focus();
+      else if (nextErrors.code) adminCodeRef.current?.focus();
+      else if (nextErrors.password) adminPasswordRef.current?.focus();
+      else adminConfirmRef.current?.focus();
       return;
     }
+
     setError('');
+    setAdminErrors({});
     setLoading(true);
+    setBusy(true);
 
     try {
-      const res = await fetch('/api/auth/reset-password/code', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          identifier: cleanedIdentifier,
-          code: cleaned,
-          new_password: adminNewPassword,
+      const res = await waitMinTransition(
+        fetch('/api/auth/reset-password/code', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            identifier: cleanedIdentifier,
+            code: cleanedCode,
+            new_password: adminNewPassword,
+          }),
         }),
-      });
+        2000,
+      );
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || '重置密码失败，请确认重置码是否正确或已过期');
       }
 
+      setBusy(false);
+      setDirection('forward');
+      setExiting(true);
+      await delayMs(180);
       setStep(4);
+      setExiting(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : '重置失败，请重试');
+      setBusy(false);
+      requestAnimationFrame(() => adminCodeRef.current?.focus());
     } finally {
       setLoading(false);
     }
   };
 
+  const stepAnimClass = exiting
+    ? direction === 'forward'
+      ? 'anim-step-exit-forward'
+      : 'anim-step-exit-backward'
+    : direction === 'forward'
+      ? 'anim-step-forward'
+      : 'anim-step-backward';
+
   return (
-    <div className="w-full">
-      <h2 className="text-[17px] font-medium leading-[1.35] text-[var(--ink-1)]">
-        {step === 0 && '验证账号'}
-        {step === 1 && '选择核验方式'}
-        {step === 2 && '输入验证码'}
-        {step === 3 && '设置新密码'}
-        {step === 4 && '密码重置成功'}
-      </h2>
-
-      <p className="mt-1.5 mb-6 text-[14.5px] leading-relaxed text-[var(--ink-2)]">
-        {step === 0 &&
-          (mode === 'self'
-            ? '第一步：输入您的账号标识符（用户名 / 邮箱 / 手机号）'
-            : '输入您的账号信息与管理员提供的一次性重置码，确认归属后设置新密码')}
-        {step === 1 && '第二步：请选择用于重置密码的验证方式'}
-        {step === 2 &&
-          (selectedMethod === 'totp'
-            ? '第三步：验证安全验证器 App 显示的 6 位动态验证码'
-            : selectedMethod === 'phone'
-              ? `第三步：验证发送到手机的短信验证码 (${maskedPhone})`
-              : `第三步：验证发送到邮箱的验证码 (${maskedEmail})`)}
-        {step === 3 && '最后一步：请为您的账号设置一个新的密码'}
-        {step === 4 && '您的账号密码已成功重置，现在可以使用新密码重新登录。'}
-      </p>
-
-      {error && step !== 4 && (
-        <div
-          role="alert"
-          className="mb-4 flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[13px] text-[var(--err)]"
-        >
-          <Icon icon="lucide:alert-circle" width={16} height={16} className="shrink-0" aria-hidden="true" />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {step === 0 && (
-        <div className="flex flex-col gap-5">
-          <SegmentedControl
-            options={[
-              { key: 'self' as const, label: '自助找回' },
-              { key: 'admin_code' as const, label: '管理员重置码' },
-            ]}
-            value={mode}
-            onChange={(next) => {
-              setMode(next);
-              setError('');
-            }}
-            size="sm"
-          />
-
-          {mode === 'self' ? (
-            <form onSubmit={handleInit} className="flex flex-col gap-4">
-              <Input
-                label="账号标识符"
+    <div className="flex w-full min-w-0 flex-1 flex-col">
+      <div key={`${step}-${mode}`} className={cn('flex flex-1 flex-col', stepAnimClass)}>
+        {step === 0 && mode === 'self' && (
+          <form onSubmit={handleInit} noValidate className="flex flex-1 flex-col justify-between">
+            <div>
+              <M3TextField
+                ref={identifierRef}
+                label="用户名、邮箱或手机号"
                 name="username"
                 type="text"
                 autoComplete="username"
@@ -302,19 +449,62 @@ export default function ForgotPasswordPage() {
                 autoCapitalize="none"
                 autoCorrect="off"
                 enterKeyHint="next"
-                placeholder="请输入用户名、注册邮箱或手机号"
                 value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                required
+                error={error || undefined}
+                onChange={(e) => {
+                  setIdentifier(e.target.value);
+                  if (error) setError('');
+                }}
                 autoFocus
               />
-              <Button type="submit" variant="primary" fullWidth size="lg" loading={loading} className="mt-1">
+
+              <div className="mt-2.5 flex items-center">
+                <button
+                  type="button"
+                  onClick={() => void animateMode('admin_code')}
+                  className="cursor-pointer text-[13.5px] font-medium text-[var(--accent)] hover:underline"
+                >
+                  使用管理员重置码
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-auto flex flex-wrap items-center justify-end gap-5 pt-8">
+              <AuthTransitionLink
+                href="/login"
+                direction="backward"
+                className="rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+              >
+                返回登录
+              </AuthTransitionLink>
+              <Button
+                type="submit"
+                variant="primary"
+                size="md"
+                disabled={loading}
+                className="h-10 min-w-[88px] px-6"
+              >
                 下一步
               </Button>
-            </form>
-          ) : (
-            <form onSubmit={handleAdminCodeReset} className="flex flex-col gap-4">
-              <Input
+            </div>
+          </form>
+        )}
+
+        {step === 0 && mode === 'admin_code' && (
+          <form onSubmit={handleAdminCodeReset} noValidate className="flex flex-1 flex-col justify-between">
+            <div className="flex flex-col gap-5">
+              {error && (
+                <div
+                  role="alert"
+                  className="flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[13px] text-[var(--err)]"
+                >
+                  <Icon icon="lucide:alert-circle" width={16} height={16} className="shrink-0" aria-hidden="true" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              <M3TextField
+                ref={adminIdentifierRef}
                 label="确认账号"
                 name="username"
                 type="text"
@@ -323,13 +513,18 @@ export default function ForgotPasswordPage() {
                 autoCapitalize="none"
                 autoCorrect="off"
                 enterKeyHint="next"
-                placeholder="请输入用户名、已绑定邮箱或手机号"
                 value={adminIdentifier}
-                onChange={(e) => setAdminIdentifier(e.target.value)}
-                required
+                error={adminErrors.identifier}
+                onChange={(e) => {
+                  setAdminIdentifier(e.target.value);
+                  if (adminErrors.identifier) {
+                    setAdminErrors((prev) => ({ ...prev, identifier: undefined }));
+                  }
+                }}
                 autoFocus
               />
-              <Input
+              <M3TextField
+                ref={adminCodeRef}
                 label="密码重置码"
                 name="reset_code"
                 type="text"
@@ -339,199 +534,282 @@ export default function ForgotPasswordPage() {
                 enterKeyHint="next"
                 placeholder="XXXX-XXXX-XXXX-XXXX"
                 value={adminCode}
-                onChange={(e) => setAdminCode(formatResetCodeInput(e.target.value))}
-                required
-                className="tnum font-mono uppercase tracking-[0.08em]"
+                error={adminErrors.code}
+                onChange={(e) => {
+                  setAdminCode(formatResetCodeInput(e.target.value));
+                  if (adminErrors.code) {
+                    setAdminErrors((prev) => ({ ...prev, code: undefined }));
+                  }
+                }}
+                className="tnum font-mono uppercase tracking-[0.06em]"
               />
               <div className="flex flex-col gap-2">
-                <Input
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <M3TextField
+                    ref={adminPasswordRef}
+                    label="新密码"
+                    name="new-password"
+                    type="password"
+                    autoComplete="new-password"
+                    enterKeyHint="next"
+                    placeholder="至少 8 个字符"
+                    value={adminNewPassword}
+                    error={adminErrors.password}
+                    onChange={(e) => {
+                      setAdminNewPassword(e.target.value);
+                      if (adminErrors.password) {
+                        setAdminErrors((prev) => ({ ...prev, password: undefined }));
+                      }
+                    }}
+                  />
+                  <M3TextField
+                    ref={adminConfirmRef}
+                    label="确认新密码"
+                    name="confirm-password"
+                    type="password"
+                    autoComplete="new-password"
+                    enterKeyHint="done"
+                    value={adminConfirmPassword}
+                    error={adminErrors.confirm}
+                    onChange={(e) => {
+                      setAdminConfirmPassword(e.target.value);
+                      if (adminErrors.confirm) {
+                        setAdminErrors((prev) => ({ ...prev, confirm: undefined }));
+                      }
+                    }}
+                  />
+                </div>
+                <PasswordStrength password={adminNewPassword} />
+              </div>
+            </div>
+
+            <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-8">
+              <button
+                type="button"
+                onClick={() => void animateMode('self')}
+                className="-ml-3.5 cursor-pointer rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+              >
+                改用自助找回
+              </button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="md"
+                disabled={loading}
+                className="h-10 min-w-[88px] px-6"
+              >
+                重置密码
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {step === 1 && (
+          <div className="flex flex-1 flex-col justify-between">
+            <div className="m3-seg-list">
+              {methods.map((method) => {
+                const meta =
+                  method === 'phone'
+                    ? {
+                        icon: 'lucide:smartphone',
+                        title: '短信验证码',
+                        desc: maskedPhone || '向已绑定手机号发送验证码',
+                      }
+                    : method === 'email'
+                      ? {
+                          icon: 'lucide:mail',
+                          title: '邮箱验证码',
+                          desc: maskedEmail || '向已绑定邮箱发送验证码',
+                        }
+                      : {
+                          icon: 'lucide:shield-check',
+                          title: '身份验证器 App',
+                          desc: '输入 6 位离线动态验证码',
+                        };
+
+                return (
+                  <button
+                    key={method}
+                    type="button"
+                    onClick={() => {
+                      setSelectedMethod(method);
+                      setCode('');
+                      void animateStep(2, 'forward', 1200);
+                    }}
+                    className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <Icon icon={meta.icon} width={18} height={18} className="shrink-0 text-[var(--accent)]" />
+                      <div className="min-w-0">
+                        <div className="text-[14px] font-medium text-[var(--ink-1)]">{meta.title}</div>
+                        <div className="truncate text-[12px] text-[var(--ink-3)]">{meta.desc}</div>
+                      </div>
+                    </div>
+                    <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-auto flex items-center pt-8">
+              <button
+                type="button"
+                onClick={() => void animateStep(0, 'backward', 1000)}
+                className="-ml-3.5 cursor-pointer rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+              >
+                上一步
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step === 2 && (
+          <form onSubmit={handleVerify} noValidate className="flex flex-1 flex-col justify-between">
+            <div className="flex items-start gap-2.5">
+              <div className="min-w-0 flex-1">
+                <M3TextField
+                  ref={codeRef}
+                  label={selectedMethod === 'totp' ? '动态验证码' : '6 位验证码'}
+                  name="otp"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
+                  enterKeyHint="done"
+                  value={code}
+                  error={error || undefined}
+                  onChange={(e) => {
+                    setCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                    if (error) setError('');
+                  }}
+                  autoFocus
+                />
+              </div>
+              {selectedMethod !== 'totp' && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={countdown > 0 || sendingCode}
+                  onClick={handleSendCode}
+                  className="tnum h-14 min-w-[108px] shrink-0 rounded-[4px]"
+                >
+                  {sendingCode ? '发送中…' : countdown > 0 ? `${countdown}s` : '获取验证码'}
+                </Button>
+              )}
+            </div>
+
+            <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-8">
+              <button
+                type="button"
+                onClick={() => {
+                  setCode('');
+                  void animateStep(1, 'backward', 1000);
+                }}
+                className="-ml-3.5 cursor-pointer rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+              >
+                尝试其他方式
+              </button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="md"
+                disabled={loading}
+                className="h-10 min-w-[88px] px-6"
+              >
+                下一步
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {step === 3 && (
+          <form onSubmit={handleResetPassword} noValidate className="flex flex-1 flex-col justify-between">
+            <div className="flex flex-col gap-3">
+              {error && (
+                <div
+                  role="alert"
+                  className="mb-1 flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[13px] text-[var(--err)]"
+                >
+                  <Icon icon="lucide:alert-circle" width={16} height={16} className="shrink-0" aria-hidden="true" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <M3TextField
+                  ref={newPasswordRef}
                   label="新密码"
                   name="new-password"
                   type="password"
                   autoComplete="new-password"
                   enterKeyHint="next"
-                  placeholder="请输入新密码（至少 8 位，需含三类字符）"
-                  value={adminNewPassword}
-                  onChange={(e) => setAdminNewPassword(e.target.value)}
-                  required
+                  placeholder="至少 8 个字符"
+                  value={newPassword}
+                  error={pwErrors.password}
+                  onChange={(e) => {
+                    setNewPassword(e.target.value);
+                    if (pwErrors.password) {
+                      setPwErrors((prev) => ({ ...prev, password: undefined }));
+                    }
+                  }}
+                  autoFocus
                 />
-                <PasswordStrength password={adminNewPassword} />
+                <M3TextField
+                  ref={confirmPasswordRef}
+                  label="确认新密码"
+                  name="confirm-password"
+                  type="password"
+                  autoComplete="new-password"
+                  enterKeyHint="done"
+                  value={confirmPassword}
+                  error={pwErrors.confirm}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    if (pwErrors.confirm) {
+                      setPwErrors((prev) => ({ ...prev, confirm: undefined }));
+                    }
+                  }}
+                />
               </div>
-              <Input
-                label="确认新密码"
-                name="confirm-password"
-                type="password"
-                autoComplete="new-password"
-                enterKeyHint="done"
-                placeholder="请再次输入新密码"
-                value={adminConfirmPassword}
-                onChange={(e) => setAdminConfirmPassword(e.target.value)}
-                required
-              />
+              <PasswordStrength password={newPassword} />
+            </div>
+
+            <div className="mt-auto flex justify-end pt-8">
               <Button
                 type="submit"
                 variant="primary"
-                fullWidth
-                size="lg"
-                loading={loading}
-                disabled={!adminIdentifier.trim() || !adminCode.trim() || !adminNewPassword || !adminConfirmPassword || loading}
-                className="mt-1"
+                size="md"
+                disabled={loading}
+                className="h-10 min-w-[88px] px-6"
               >
                 重置密码
               </Button>
-            </form>
-          )}
-
-          <div className="mt-1 text-center text-[13.5px] text-[var(--ink-2)]">
-            想起密码了？{' '}
-            <Link href="/login" className="font-medium text-[var(--accent)] hover:underline">
-              返回登录
-            </Link>
-          </div>
-        </div>
-      )}
-
-      {step === 1 && (
-        <div className="flex flex-col gap-3">
-          {methods.map((method) => {
-            let label = '验证器 App (动态验证码)';
-            if (method === 'phone') label = `短信验证码 (${maskedPhone})`;
-            if (method === 'email') label = `邮箱验证码 (${maskedEmail})`;
-
-            return (
-              <button
-                key={method}
-                type="button"
-                onClick={() => {
-                  setSelectedMethod(method);
-                  setStep(2);
-                }}
-                className="flex w-full cursor-pointer items-center justify-between rounded-[var(--rad-md)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3.5 text-left text-[14px] font-medium text-[var(--ink-1)] shadow-[var(--shadow-ambient)] transition-colors duration-150 hover:border-[var(--border-strong)] hover:bg-[var(--bg-sunken)]"
-              >
-                <span>{label}</span>
-                <Icon icon="lucide:chevron-right" width={16} height={16} className="text-[var(--ink-3)]" />
-              </button>
-            );
-          })}
-          <Button variant="secondary" onClick={() => setStep(0)} fullWidth className="mt-2">
-            上一步
-          </Button>
-        </div>
-      )}
-
-      {step === 2 && (
-        <form onSubmit={handleVerify} className="flex flex-col gap-4">
-          <div className="flex items-end gap-2">
-            <div className="min-w-0 flex-1">
-              <Input
-                label={selectedMethod === 'totp' ? '动态验证码' : '6 位验证码'}
-                name="otp"
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                pattern="[0-9]{6}"
-                enterKeyHint="done"
-                placeholder={selectedMethod === 'totp' ? '请输入 6 位动态验证码' : '请输入收到的 6 位验证码'}
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                maxLength={6}
-                required
-                autoFocus
-              />
             </div>
-            {selectedMethod !== 'totp' && (
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={countdown > 0 || sendingCode}
-                onClick={handleSendCode}
-                className="tnum shrink-0 min-w-[100px]"
+          </form>
+        )}
+
+        {step === 4 && (
+          <div className="flex flex-1 flex-col justify-between py-1">
+            <div className="flex items-start gap-3.5 rounded-[var(--rad-lg)] bg-[var(--ok-soft)]/70 p-4 text-[var(--ok)]">
+              <Icon icon="lucide:check-circle-2" width={22} height={22} className="mt-0.5 shrink-0" />
+              <div className="text-[14px] leading-[1.6] text-[var(--ink-1)]">
+                您的账号密码已成功重置，旧会话已按安全策略刷新。请使用新密码重新登录。
+              </div>
+            </div>
+
+            <div className="mt-auto flex justify-end pt-8">
+              <AuthTransitionLink
+                href="/login"
+                direction="backward"
+                className="inline-flex h-10 min-w-[88px] items-center justify-center rounded-full bg-[var(--ink-btn)] px-6 text-[14px] font-medium text-[var(--on-ink-btn)] transition hover:bg-[var(--accent-hover)] hover:shadow-[0_1px_2px_rgb(0_0_0/0.28),0_1px_3px_1px_rgb(0_0_0/0.14)]"
               >
-                {sendingCode ? <Spinner size="sm" /> : countdown > 0 ? `${countdown}s` : '获取验证码'}
-              </Button>
-            )}
+                前往登录
+              </AuthTransitionLink>
+            </div>
           </div>
-
-          <div className="mt-2 flex gap-2.5">
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => {
-                setError('');
-                setCode('');
-                setStep(1);
-              }}
-              className="flex-1"
-            >
-              上一步
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              loading={loading}
-              disabled={code.length !== 6 || loading}
-              className="flex-1"
-            >
-              核验
-            </Button>
-          </div>
-        </form>
-      )}
-
-      {step === 3 && (
-        <form onSubmit={handleResetPassword} className="flex flex-col gap-4">
-          <div className="flex flex-col gap-2">
-            <Input
-              label="新密码"
-              name="new-password"
-              type="password"
-              autoComplete="new-password"
-              enterKeyHint="next"
-              placeholder="请输入新密码（至少 8 位）"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              required
-              autoFocus
-            />
-            <PasswordStrength password={newPassword} />
-          </div>
-          <Input
-            label="确认新密码"
-            name="confirm-password"
-            type="password"
-            autoComplete="new-password"
-            enterKeyHint="done"
-            placeholder="请再次输入新密码"
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            required
-          />
-          <Button
-            type="submit"
-            variant="primary"
-            fullWidth
-            size="lg"
-            loading={loading}
-            disabled={!newPassword || !confirmPassword || loading}
-            className="mt-1"
-          >
-            重置密码
-          </Button>
-        </form>
-      )}
-
-      {step === 4 && (
-        <div className="mt-2 text-center">
-          <div className="mx-auto mb-6 flex h-14 w-14 items-center justify-center rounded-full bg-[var(--ok-soft)] text-[var(--ok)]">
-            <Icon icon="lucide:check" width={26} height={26} />
-          </div>
-          <Link href="/login">
-            <Button variant="primary" fullWidth size="lg">
-              立即登录
-            </Button>
-          </Link>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

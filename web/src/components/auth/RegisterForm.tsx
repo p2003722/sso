@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect, useRef, type FormEvent } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import M3TextField from '@/components/ui/M3TextField';
@@ -9,7 +8,7 @@ import Button from '@/components/ui/Button';
 import PasswordStrength from '@/components/ui/PasswordStrength';
 import RegisterAvatarPicker, { type RegisterAvatarMode } from '@/components/auth/RegisterAvatarPicker';
 import { useAuth } from '@/hooks/useAuth';
-import { useAuthCard, waitMinTransition } from '@/contexts/AuthCardContext';
+import { useAuthCard, waitMinTransition, AuthTransitionLink } from '@/contexts/AuthCardContext';
 
 export default function RegisterForm() {
   const router = useRouter();
@@ -175,7 +174,7 @@ export default function RegisterForm() {
   };
 
   return (
-    <div className="w-full">
+    <div className="flex w-full flex-1 flex-col">
       {error && (
         <div
           role="alert"
@@ -186,7 +185,8 @@ export default function RegisterForm() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
+      <form onSubmit={handleSubmit} noValidate className="flex flex-1 flex-col justify-between">
+        <div className="flex flex-col gap-5">
         <div className="flex flex-col gap-1">
           <M3TextField
             ref={usernameRef}
@@ -316,22 +316,24 @@ export default function RegisterForm() {
           }}
           disabled={loading}
         />
+        </div>
 
-        {/* Google 黄金底栏：左弱链接、右紧凑短蓝胶囊 */}
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-4">
-          <Link
+        {/* Google 统一底栏：右下紧凑并排 */}
+        <div className="mt-auto flex flex-wrap items-center justify-end gap-5 pt-8">
+          <AuthTransitionLink
             href="/login"
-            className="-ml-3 rounded-full px-3 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+            direction="backward"
+            className="rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
           >
             已有账号？登录
-          </Link>
+          </AuthTransitionLink>
 
           <Button
             type="submit"
             variant="primary"
             size="md"
             disabled={loading || checkingUsername || usernameAvailable === false}
-            className="h-10 px-7"
+            className="h-10 min-w-[88px] px-6"
           >
             注册
           </Button>

@@ -20,27 +20,27 @@ const AUTH_COPY: Record<string, { title: string; subtitle?: string }> = {
   },
   '/forgot-password': {
     title: '找回密码',
-    subtitle: '通过已验证的联系方式或管理员重置码恢复访问。',
+    subtitle: '请输入您的用户名、邮箱或手机号',
   },
   '/reset-password': {
     title: '重置密码',
-    subtitle: '请为你的账号设置一个新的高强度密码。',
+    subtitle: '请为您的账号设置新的高强度密码',
   },
   '/2fa': {
     title: '两步验证',
-    subtitle: '请完成额外的安全验证以确认是你本人。',
+    subtitle: '请完成额外的安全验证以确认是您本人',
   },
   '/2fa/setup': {
     title: '配置两步验证',
-    subtitle: '当前策略要求绑定验证方式以保障账号安全。',
+    subtitle: '当前策略要求绑定验证方式以保障账号安全',
   },
   '/social-bind': {
     title: '关联账号',
-    subtitle: '将第三方身份绑定到已有账号或直接创建新账号。',
+    subtitle: '将第三方身份绑定到已有账号或直接创建新账号',
   },
   '/recover-account': {
     title: '恢复账号',
-    subtitle: '撤销待注销申请并恢复你的统一账号。',
+    subtitle: '撤销待注销申请并恢复您的统一账号',
   },
 };
 
@@ -48,7 +48,7 @@ const COPYRIGHT_TEXT = process.env.NEXT_PUBLIC_COPYRIGHT || '© 2026 SSO Portal'
 
 function AuthCardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() || '/login';
-  const { busy, headerOverride } = useAuthCard();
+  const { busy, headerOverride, transitionDir, routeExiting, hasNavigated } = useAuthCard();
   const defaultCopy =
     Object.entries(AUTH_COPY).find(([prefix]) => pathname.startsWith(prefix))?.[1] ||
     AUTH_COPY['/login'];
@@ -58,9 +58,19 @@ function AuthCardShell({ children }: { children: React.ReactNode }) {
     headerOverride && 'subtitle' in headerOverride ? headerOverride.subtitle : defaultCopy.subtitle;
   const accountChip = headerOverride?.accountChip || null;
 
+  const routeAnimClass = routeExiting
+    ? transitionDir === 'forward'
+      ? 'anim-step-exit-forward'
+      : 'anim-step-exit-backward'
+    : hasNavigated
+      ? transitionDir === 'forward'
+        ? 'anim-step-forward'
+        : 'anim-step-backward'
+      : '';
+
   return (
     <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-8 sm:px-6">
-      <main className="anim-page-in relative w-full max-w-[1040px] overflow-hidden rounded-[28px] bg-[var(--bg-surface)] p-7 sm:p-9 dark:ring-1 dark:ring-white/[0.06]">
+      <main className="anim-page-in relative flex w-full max-w-[1040px] flex-col overflow-hidden rounded-[28px] bg-[var(--bg-surface)] p-7 sm:p-9 lg:min-h-[384px] dark:ring-1 dark:ring-white/[0.06]">
         {/* Google 原版顶部 4px 双层不确定蓝进度条 */}
         {busy && (
           <div className="g-progress-track" role="progressbar" aria-label="正在处理">
@@ -75,68 +85,83 @@ function AuthCardShell({ children }: { children: React.ReactNode }) {
 
         <div
           className={cn(
-            'transition-opacity duration-150',
+            'flex flex-1 flex-col transition-opacity duration-150',
             busy && 'pointer-events-none select-none opacity-45',
           )}
         >
-          {/* Logo 独立独占顶行，确保下方左栏 h1 与右栏输入框顶缘水平齐平 */}
+          {/* Logo 固定独占顶行（使用官方 /logo.svg），下方双栏随路由统一退场/飞入 */}
           <div className="mb-6">
             <Link
               href="/"
               aria-label="返回 SSO 账号介绍页"
               className="inline-flex rounded-[12px] transition-opacity hover:opacity-85"
             >
-              <BrandMark
-                size={44}
-                className="rounded-[12px] !bg-[var(--contrast-btn)] !text-[var(--on-contrast-btn)]"
-              />
+              <BrandMark size={48} />
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-2 lg:gap-12">
+          <div
+            key={pathname}
+            className={cn(
+              'grid flex-1 grid-cols-1 items-stretch gap-8 lg:grid-cols-2 lg:gap-[76px]',
+              routeAnimClass,
+            )}
+          >
             <div className="min-w-0">
-              <h1 className="text-[clamp(28px,3.2vw,36px)] font-normal leading-[1.2] tracking-normal text-[var(--ink-1)]">
+              <h1 className="text-[32px] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)] sm:text-[36px] sm:leading-[1.222] 2xl:text-[44px] 2xl:leading-[1.182]">
                 {title}
               </h1>
               {subtitle && (
-                <p className="mt-4 max-w-[28ch] text-[15px] leading-[1.6] text-[var(--ink-2)]">
+                <p className="mt-4 max-w-[32ch] text-[16px] leading-[1.5] text-[var(--ink-1)]">
                   {subtitle}
                 </p>
               )}
 
               {accountChip && (
                 <div className="mt-4">
-                  <button
-                    type="button"
-                    onClick={accountChip.onClick}
-                    title="点击切换其他账号"
-                    className="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] py-1 pl-1.5 pr-3 text-[13.5px] font-medium text-[var(--ink-1)] transition-colors hover:bg-[var(--bg-hover)]"
-                  >
-                    <Avatar
-                      src={accountChip.avatarUrl}
-                      name={accountChip.name || accountChip.label}
-                      size="sm"
-                      className="!h-5 !w-5 !text-[10px]"
-                    />
-                    <span className="max-w-[220px] truncate">{accountChip.label}</span>
-                    <Icon
-                      icon="lucide:chevron-down"
-                      width={14}
-                      height={14}
-                      className="shrink-0 text-[var(--ink-2)]"
-                    />
-                  </button>
+                  {accountChip.onClick ? (
+                    <button
+                      type="button"
+                      onClick={accountChip.onClick}
+                      title="点击切换其他账号"
+                      className="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] py-1 pl-1.5 pr-3 text-[13.5px] font-medium text-[var(--ink-1)] transition-colors hover:bg-[var(--bg-hover)]"
+                    >
+                      <Avatar
+                        src={accountChip.avatarUrl}
+                        name={accountChip.name || accountChip.label}
+                        size="sm"
+                        className="!h-5 !w-5 !text-[10px]"
+                      />
+                      <span className="max-w-[220px] truncate">{accountChip.label}</span>
+                      <Icon
+                        icon="lucide:chevron-down"
+                        width={14}
+                        height={14}
+                        className="shrink-0 text-[var(--ink-2)]"
+                      />
+                    </button>
+                  ) : (
+                    <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] py-1 pl-1.5 pr-3 text-[13.5px] font-medium text-[var(--ink-1)]">
+                      <Avatar
+                        src={accountChip.avatarUrl}
+                        name={accountChip.name || accountChip.label}
+                        size="sm"
+                        className="!h-5 !w-5 !text-[10px]"
+                      />
+                      <span className="max-w-[240px] truncate">{accountChip.label}</span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
 
-            <div className="w-full min-w-0">{children}</div>
+            <div className="flex w-full min-w-0 flex-col">{children}</div>
           </div>
         </div>
       </main>
 
-      <footer className="mt-4 flex w-full max-w-[1040px] flex-wrap items-center justify-between gap-3 px-1 text-[12px] text-[var(--ink-3)]">
-        <ThemeToggle showLabel placement="top-start" className="-ml-2" />
+      <footer className="mt-4 flex w-full max-w-[1040px] flex-wrap items-center justify-between gap-3 px-4 text-[12px] text-[var(--ink-3)] sm:px-5">
+        <ThemeToggle showLabel placement="top-start" />
 
         <div className="flex flex-wrap items-center gap-5">
           <a
@@ -163,7 +188,7 @@ function AuthCardShell({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * 认证页统一外壳（Google 2026 双栏卡片 + 顶部蓝进度条 + 白幕 + 左栏账号切换药丸）。
+ * 认证页统一外壳（Google 原厂 1040px / 76px 中缝 / 48px 官方 Logo / 双层进度条 / 跨页退场飞入）。
  */
 export default function AuthLayout({
   children,

@@ -83,10 +83,7 @@ export default function IntroHomePage() {
               }}
               className="inline-flex shrink-0 items-center gap-2.5 text-[17px] font-medium tracking-[-0.01em] text-[var(--ink-1)]"
             >
-              <BrandMark
-                size={24}
-                className="rounded-[7px] !bg-[var(--contrast-btn)] !text-[var(--on-contrast-btn)]"
-              />
+              <BrandMark size={26} />
               <span>SSO 账号</span>
             </Link>
 
@@ -181,10 +178,7 @@ export default function IntroHomePage() {
               />
 
               <div className="flex h-[124px] w-[124px] shrink-0 items-center justify-center rounded-full bg-[var(--bg-surface)] shadow-[0_12px_36px_rgb(15_23_42/0.09),0_0_0_1px_rgb(15_23_42/0.05)] dark:bg-[#1e2128] dark:shadow-[0_14px_40px_rgb(0_0_0/0.5),0_0_0_1px_rgb(255_255_255/0.08)]">
-                <BrandMark
-                  size={58}
-                  className="rounded-[18px] !bg-[var(--contrast-btn)] !text-[var(--on-contrast-btn)]"
-                />
+                <BrandMark size={58} />
               </div>
 
               <Icon

@@ -264,7 +264,7 @@ function ConsentContent() {
 
   return (
     <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-8 sm:px-6">
-      <main className="anim-page-in relative w-full max-w-[1040px] overflow-hidden rounded-[28px] bg-[var(--bg-surface)] dark:ring-1 dark:ring-white/[0.06]">
+      <main className="anim-page-in relative flex w-full max-w-[1040px] flex-col overflow-hidden rounded-[28px] bg-[var(--bg-surface)] lg:min-h-[384px] dark:ring-1 dark:ring-white/[0.06]">
         {isBusy && (
           <div className="g-progress-track" role="progressbar" aria-label="正在处理授权">
             <div className="g-progress-bar g-progress-primary">
@@ -276,18 +276,15 @@ function ConsentContent() {
           </div>
         )}
 
-        {/* Google 图 3 / 图 4 顶部协议横线栏 */}
-        <div className="flex items-center gap-2.5 border-b border-[var(--border-hairline)] px-7 py-3.5 sm:px-10">
-          <BrandMark
-            size={20}
-            className="rounded-[6px] !bg-[var(--contrast-btn)] !text-[var(--on-contrast-btn)]"
-          />
+        {/* Google 顶部协议横线栏 */}
+        <div className="flex items-center gap-2.5 border-b border-[var(--border-hairline)] px-7 py-3.5 sm:px-9">
+          <BrandMark size={20} />
           <span className="text-[13.5px] font-medium text-[var(--ink-2)]">使用 SSO 账号登录</span>
         </div>
 
         <div
           className={cn(
-            'grid grid-cols-1 items-start gap-8 p-7 transition-opacity duration-150 sm:p-9 lg:grid-cols-2 lg:gap-12',
+            'grid flex-1 grid-cols-1 items-stretch gap-8 p-7 transition-opacity duration-150 sm:p-9 lg:grid-cols-2 lg:gap-[76px]',
             loading && 'pointer-events-none select-none opacity-45',
           )}
         >
@@ -299,7 +296,7 @@ function ConsentContent() {
               </div>
             )}
 
-            <h1 className="text-[clamp(26px,3vw,34px)] font-normal leading-[1.24] tracking-normal text-[var(--ink-1)]">
+            <h1 className="text-[32px] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)] sm:text-[36px] sm:leading-[1.222] 2xl:text-[44px] 2xl:leading-[1.182]">
               {hasExtendedScope
                 ? `“${appName}”想要访问您的 SSO 账号`
                 : `登录 ${appName}`}
@@ -476,8 +473,8 @@ function ConsentContent() {
         </div>
       </main>
 
-      <footer className="mt-4 flex w-full max-w-[1040px] flex-wrap items-center justify-between gap-3 px-1 text-[12px] text-[var(--ink-3)]">
-        <ThemeToggle showLabel placement="top-start" className="-ml-2" />
+      <footer className="mt-4 flex w-full max-w-[1040px] flex-wrap items-center justify-between gap-3 px-4 text-[12px] text-[var(--ink-3)] sm:px-5">
+        <ThemeToggle showLabel placement="top-start" />
 
         <div className="flex flex-wrap items-center gap-5">
           <a

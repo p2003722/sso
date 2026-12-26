@@ -6,10 +6,12 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
+  type MouseEvent,
   type ReactNode,
 } from 'react';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 
 export interface AuthCardAccountChip {
   label: string;
@@ -24,11 +26,21 @@ export interface AuthCardHeaderOverride {
   accountChip?: AuthCardAccountChip | null;
 }
 
+export type AuthTransitionDirection = 'forward' | 'backward';
+
 interface AuthCardContextValue {
   busy: boolean;
   setBusy: (next: boolean) => void;
   headerOverride: AuthCardHeaderOverride | null;
   setHeaderOverride: (next: AuthCardHeaderOverride | null) => void;
+  transitionDir: AuthTransitionDirection;
+  routeExiting: boolean;
+  hasNavigated: boolean;
+  navigateWithTransition: (
+    href: string,
+    dir?: AuthTransitionDirection,
+    minMs?: number,
+  ) => Promise<void>;
 }
 
 const AuthCardContext = createContext<AuthCardContextValue>({
@@ -36,16 +48,55 @@ const AuthCardContext = createContext<AuthCardContextValue>({
   setBusy: () => {},
   headerOverride: null,
   setHeaderOverride: () => {},
+  transitionDir: 'forward',
+  routeExiting: false,
+  hasNavigated: false,
+  navigateWithTransition: async () => {},
 });
 
 /**
- * 认证卡片共享状态：联动顶部 4px 蓝进度条、半透明白幕及左栏动态标题/账号切换药丸。
- * 路由切换时自动重置，避免残留上一步状态。
+ * 简单延时（用于进度条与退场/飞入节奏）。
+ */
+export function delayMs(ms = 1800): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+/**
+ * 保底过渡时长助手：即使本地接口 10ms 返回，也让顶部 4px Google 双层进度条流畅运行约 2 秒。
+ */
+export async function waitMinTransition<T>(promise: Promise<T>, minMs = 2000): Promise<T> {
+  const start = Date.now();
+  try {
+    const result = await promise;
+    const remain = minMs - (Date.now() - start);
+    if (remain > 0) {
+      await delayMs(remain);
+    }
+    return result;
+  } catch (err) {
+    const remain = minMs - (Date.now() - start);
+    if (remain > 0) {
+      await delayMs(remain);
+    }
+    throw err;
+  }
+}
+
+/**
+ * 认证卡片共享状态：
+ * - 联动顶部 4px Google 原版双层蓝进度条与半透明白幕
+ * - 管理左栏动态标题、副标题与账号切换药丸
+ * - 提供带进度条 + 退场/飞入动画的跨认证路由跳转 navigateWithTransition
  */
 export function AuthCardProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname() || '/login';
+  const router = useRouter();
   const [busy, setBusyState] = useState(false);
   const [headerOverride, setHeaderOverrideState] = useState<AuthCardHeaderOverride | null>(null);
+  const [transitionDir, setTransitionDir] = useState<AuthTransitionDirection>('forward');
+  const [routeExiting, setRouteExiting] = useState(false);
+  const [hasNavigated, setHasNavigated] = useState(false);
+  const navigatingRef = useRef(false);
 
   const setBusy = useCallback((next: boolean) => {
     setBusyState(next);
@@ -55,17 +106,65 @@ export function AuthCardProvider({ children }: { children: ReactNode }) {
     setHeaderOverrideState(next);
   }, []);
 
+  const navigateWithTransition = useCallback(
+    async (href: string, dir: AuthTransitionDirection = 'forward', minMs = 1000) => {
+      if (navigatingRef.current) return;
+      const targetPath = href.split('?')[0].split('#')[0] || '/';
+      if (targetPath === pathname && !href.includes('?')) return;
+
+      navigatingRef.current = true;
+      try {
+        router.prefetch(href);
+        setBusyState(true);
+        await delayMs(minMs);
+        setBusyState(false);
+        setTransitionDir(dir);
+        setHasNavigated(true);
+        setRouteExiting(true);
+        await delayMs(180);
+        router.push(href);
+      } catch {
+        setBusyState(false);
+        setRouteExiting(false);
+        navigatingRef.current = false;
+        router.push(href);
+      }
+    },
+    [pathname, router],
+  );
+
+  // 路由切换完成后重置忙态与退场状态（保留 transitionDir 让新页按正确方向飞入）
   useEffect(() => {
+    navigatingRef.current = false;
     const timer = window.setTimeout(() => {
       setBusyState(false);
+      setRouteExiting(false);
       setHeaderOverrideState(null);
     }, 0);
     return () => window.clearTimeout(timer);
   }, [pathname]);
 
   const value = useMemo(
-    () => ({ busy, setBusy, headerOverride, setHeaderOverride }),
-    [busy, setBusy, headerOverride, setHeaderOverride],
+    () => ({
+      busy,
+      setBusy,
+      headerOverride,
+      setHeaderOverride,
+      transitionDir,
+      routeExiting,
+      hasNavigated,
+      navigateWithTransition,
+    }),
+    [
+      busy,
+      setBusy,
+      headerOverride,
+      setHeaderOverride,
+      transitionDir,
+      routeExiting,
+      hasNavigated,
+      navigateWithTransition,
+    ],
   );
 
   return <AuthCardContext.Provider value={value}>{children}</AuthCardContext.Provider>;
@@ -75,30 +174,41 @@ export function useAuthCard() {
   return useContext(AuthCardContext);
 }
 
-/**
- * 保底过渡时长助手：即使本地接口 10ms 返回，也让顶部 4px 渐变蓝流光条完整扫过约 2 秒再切屏。
- */
-export async function waitMinTransition<T>(promise: Promise<T>, minMs = 2000): Promise<T> {
-  const start = Date.now();
-  try {
-    const result = await promise;
-    const remain = minMs - (Date.now() - start);
-    if (remain > 0) {
-      await new Promise((resolve) => window.setTimeout(resolve, remain));
-    }
-    return result;
-  } catch (err) {
-    const remain = minMs - (Date.now() - start);
-    if (remain > 0) {
-      await new Promise((resolve) => window.setTimeout(resolve, remain));
-    }
-    throw err;
-  }
+export interface AuthTransitionLinkProps {
+  href: string;
+  direction?: AuthTransitionDirection;
+  minMs?: number;
+  className?: string;
+  children: ReactNode;
+  onClick?: () => void;
 }
 
 /**
- * 简单延时（用于纯前端分步切换时播放清晰顶部流光与退场/飞入节奏）。
+ * 认证卡片内跨页导航链接：左键触发顶部进度条 + 退场/飞入动画，
+ * 按住 Ctrl / Meta / Shift 或中键时保持浏览器原生新标签页打开行为。
  */
-export function delayMs(ms = 1800): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
+export function AuthTransitionLink({
+  href,
+  direction = 'forward',
+  minMs = 1000,
+  className,
+  children,
+  onClick,
+}: AuthTransitionLinkProps) {
+  const { navigateWithTransition } = useAuthCard();
+
+  const handleClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+      return;
+    }
+    e.preventDefault();
+    onClick?.();
+    void navigateWithTransition(href, direction, minMs);
+  };
+
+  return (
+    <a href={href} onClick={handleClick} className={className}>
+      {children}
+    </a>
+  );
 }

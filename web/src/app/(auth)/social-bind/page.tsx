@@ -1,15 +1,18 @@
 'use client';
 
-import { useState, useEffect, Suspense, type FormEvent } from 'react';
+import { useState, useEffect, useRef, Suspense, type FormEvent } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import Link from 'next/link';
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 import { Icon } from '@iconify/react';
-import Input from '@/components/ui/Input';
+import M3TextField from '@/components/ui/M3TextField';
 import Button from '@/components/ui/Button';
 import Spinner from '@/components/ui/Spinner';
-import SegmentedControl from '@/components/ui/SegmentedControl';
 import RegisterAvatarPicker, { type RegisterAvatarMode } from '@/components/auth/RegisterAvatarPicker';
+import {
+  useAuthCard,
+  waitMinTransition,
+  AuthTransitionLink,
+} from '@/contexts/AuthCardContext';
 import {
   validateRedirect,
   navigateAfterAuth,
@@ -28,9 +31,33 @@ interface TempInfo {
   avatar: string;
 }
 
+function getProviderName(providerKey: string) {
+  const providers: Record<string, string> = {
+    github: 'GitHub',
+    google: 'Google',
+    wechat: '微信',
+    wechat_mp: '微信公众号',
+    wechat_miniapp: '微信小程序',
+    qq: 'QQ',
+    weibo: '微博',
+    gitee: 'Gitee',
+    gitcode: 'GitCode',
+    apple: 'Apple',
+    gitlab: 'GitLab',
+    discord: 'Discord',
+    feishu: '飞书',
+    microsoft: '微软',
+    facebook: 'Facebook',
+    twitter: 'Twitter X',
+  };
+  return providers[providerKey] || providerKey;
+}
+
 function SocialBindContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
+  const { setBusy, setHeaderOverride } = useAuthCard();
+
   const [tempToken] = useState(() => searchParams.get('temp_token') || '');
   const [providerParam] = useState(() => searchParams.get('provider') || '');
   const [redirect] = useState(() => validateRedirect(searchParams.get('redirect')));
@@ -49,26 +76,6 @@ function SocialBindContent() {
       };
     }
   }, []);
-
-  const handleSuccessComplete = (msg: string) => {
-    const wx = typeof window !== 'undefined' ? (window as WeChatMiniProgramWindow).wx : undefined;
-    if ((wx && wx.miniProgram) || isFromMiniApp) {
-      setSuccess(msg + ' 正在返回微信小程序…');
-      setTimeout(() => {
-        if (typeof window !== 'undefined') {
-          const wxObj = (window as WeChatMiniProgramWindow).wx;
-          if (wxObj && wxObj.miniProgram) {
-            wxObj.miniProgram.navigateBack({ delta: 1 });
-          }
-        }
-      }, 500);
-    } else {
-      setSuccess(msg + ' 即将重定向…');
-      setTimeout(() => {
-        navigateAfterAuth(router, redirect, { fromLogin: true });
-      }, 1200);
-    }
-  };
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -91,6 +98,11 @@ function SocialBindContent() {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [bindCode, setBindCode] = useState('');
+  const [bindErrors, setBindErrors] = useState<{
+    identifier?: string;
+    password?: string;
+    code?: string;
+  }>({});
 
   const [requires2FA, setRequires2FA] = useState(false);
   const [twoFactorUserId, setTwoFactorUserId] = useState('');
@@ -108,13 +120,48 @@ function SocialBindContent() {
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
   const [regEmail, setRegEmail] = useState('');
+  const [regErrors, setRegErrors] = useState<{
+    username?: string;
+    displayName?: string;
+    password?: string;
+    confirm?: string;
+  }>({});
   const [avatarMode, setAvatarMode] = useState<RegisterAvatarMode>('default');
   const [customAvatarDataUrl, setCustomAvatarDataUrl] = useState('');
   const [checkingUsername, setCheckingUsername] = useState(false);
   const [usernameAvailable, setUsernameAvailable] = useState<boolean | null>(null);
 
+  const bindIdRef = useRef<HTMLInputElement>(null);
+  const bindPwdRef = useRef<HTMLInputElement>(null);
+  const bindCodeRef = useRef<HTMLInputElement>(null);
+  const twoFactorCodeRef = useRef<HTMLInputElement>(null);
+  const regUserRef = useRef<HTMLInputElement>(null);
+  const regNameRef = useRef<HTMLInputElement>(null);
+  const regPwdRef = useRef<HTMLInputElement>(null);
+  const regConfirmRef = useRef<HTMLInputElement>(null);
+
+  const handleSuccessComplete = (msg: string) => {
+    const wx = typeof window !== 'undefined' ? (window as WeChatMiniProgramWindow).wx : undefined;
+    if ((wx && wx.miniProgram) || isFromMiniApp) {
+      setSuccess(msg + ' 正在返回微信小程序…');
+      window.setTimeout(() => {
+        if (typeof window !== 'undefined') {
+          const wxObj = (window as WeChatMiniProgramWindow).wx;
+          if (wxObj && wxObj.miniProgram) {
+            wxObj.miniProgram.navigateBack({ delta: 1 });
+          }
+        }
+      }, 500);
+    } else {
+      setSuccess(msg + ' 即将跳转…');
+      window.setTimeout(() => {
+        navigateAfterAuth(router, redirect, { fromLogin: true });
+      }, 1200);
+    }
+  };
+
   useEffect(() => {
-    let timer: NodeJS.Timeout;
+    let timer: ReturnType<typeof setTimeout>;
     if (countdown > 0) {
       timer = setTimeout(() => setCountdown((c) => c - 1), 1000);
     }
@@ -122,9 +169,7 @@ function SocialBindContent() {
   }, [countdown]);
 
   useEffect(() => {
-    if (!tempToken) {
-      return;
-    }
+    if (!tempToken) return;
 
     const fetchTempInfo = async () => {
       try {
@@ -142,8 +187,27 @@ function SocialBindContent() {
       }
     };
 
-    fetchTempInfo();
+    void fetchTempInfo();
   }, [tempToken]);
+
+  // 同步左栏标题、副标题与第三方账号药丸
+  useEffect(() => {
+    const providerLabel = getProviderName(providerParam);
+    const chipLabel = tempInfo?.email || tempInfo?.name || providerLabel;
+    setHeaderOverride({
+      title: requires2FA ? '两步验证' : '关联账号',
+      subtitle: requires2FA
+        ? '您的已有账号开启了两步验证，请输入验证码完成绑定'
+        : `已通过 ${providerLabel} 验证，请选择绑定现有账号或创建新账号`,
+      accountChip: tempInfo
+        ? {
+            label: chipLabel,
+            avatarUrl: tempInfo.avatar,
+            name: tempInfo.name || providerLabel,
+          }
+        : null,
+    });
+  }, [providerParam, requires2FA, setHeaderOverride, tempInfo]);
 
   const handleUsernameBlur = async () => {
     if (!username || username.length < 3) {
@@ -189,18 +253,20 @@ function SocialBindContent() {
   };
 
   const handleSendBindCode = async () => {
-    if (!identifier) {
-      setError(bindTab === 'email_code' ? '请输入邮箱地址' : '请输入手机号码');
+    if (!identifier.trim()) {
+      setBindErrors({ identifier: bindTab === 'email_code' ? '请输入邮箱地址' : '请输入手机号码' });
+      bindIdRef.current?.focus();
       return;
     }
     setError('');
+    setBindErrors({});
     setSendingCode(true);
     try {
       const type = bindTab === 'email_code' ? 'email_login' : 'sms_login';
       const res = await fetch('/api/auth/send-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target: identifier, type }),
+        body: JSON.stringify({ target: identifier.trim(), type }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '验证码发送失败');
@@ -215,6 +281,7 @@ function SocialBindContent() {
   const handlePasskeyBind = async () => {
     setError('');
     setLoading(true);
+    setBusy(true);
     try {
       const initRes = await fetch('/api/auth/passkey/login/init', { method: 'POST' });
       if (!initRes.ok) {
@@ -249,19 +316,24 @@ function SocialBindContent() {
         },
       };
 
-      const confirmRes = await fetch(`/api/social/bind-exist/passkey/confirm?temp_token=${encodeURIComponent(tempToken)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(assertionResponse),
-      });
+      const confirmRes = await waitMinTransition(
+        fetch(`/api/social/bind-exist/passkey/confirm?temp_token=${encodeURIComponent(tempToken)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(assertionResponse),
+        }),
+        1400,
+      );
 
       const data = await confirmRes.json();
       if (!confirmRes.ok) throw new Error(data.error || '验证通行密钥失败');
 
+      setBusy(false);
       handleSuccessComplete('通行密钥验证成功，绑定已完成！');
     } catch (err: unknown) {
       devError('通行密钥绑定失败:', err);
       setError(formatWebAuthnError(err));
+      setBusy(false);
     } finally {
       setLoading(false);
     }
@@ -269,21 +341,39 @@ function SocialBindContent() {
 
   const handleBindExist = async (e: FormEvent) => {
     e.preventDefault();
-    if (!requires2FA && bindTab === 'password' && (!identifier || !password)) {
-      setError('请输入用户名/邮箱/手机和密码');
-      return;
-    }
-    if (!requires2FA && (bindTab === 'email_code' || bindTab === 'sms_code') && (!identifier || !bindCode)) {
-      setError(bindTab === 'email_code' ? '请输入已绑定的邮箱和验证码' : '请输入已绑定的手机号和验证码');
-      return;
-    }
-    if (requires2FA && (!twoFactorCode || twoFactorCode.length !== 6)) {
+    if (!requires2FA) {
+      const nextErrors: { identifier?: string; password?: string; code?: string } = {};
+      if (!identifier.trim()) {
+        nextErrors.identifier =
+          bindTab === 'email_code'
+            ? '请输入已绑定邮箱'
+            : bindTab === 'sms_code'
+              ? '请输入已绑定手机号'
+              : '请输入用户名、邮箱或手机号';
+      }
+      if (bindTab === 'password' && !password) {
+        nextErrors.password = '请输入已有账号密码';
+      }
+      if ((bindTab === 'email_code' || bindTab === 'sms_code') && bindCode.trim().length !== 6) {
+        nextErrors.code = '请输入 6 位验证码';
+      }
+      if (Object.keys(nextErrors).length > 0) {
+        setBindErrors(nextErrors);
+        if (nextErrors.identifier) bindIdRef.current?.focus();
+        else if (nextErrors.password) bindPwdRef.current?.focus();
+        else bindCodeRef.current?.focus();
+        return;
+      }
+    } else if (twoFactorCode.trim().length !== 6) {
       setError('请输入 6 位验证码');
+      twoFactorCodeRef.current?.focus();
       return;
     }
 
     setError('');
+    setBindErrors({});
     setLoading(true);
+    setBusy(true);
 
     try {
       let bodyPayload: Record<string, string>;
@@ -294,31 +384,34 @@ function SocialBindContent() {
           user_id: twoFactorUserId,
           two_factor_temp_token: twoFactorTempToken,
           method: selectedMethod,
-          code: twoFactorCode,
+          code: twoFactorCode.trim(),
           client_id: clientId,
         };
       } else if (bindTab === 'password') {
         bodyPayload = {
           temp_token: tempToken,
-          identifier,
+          identifier: identifier.trim(),
           password,
           client_id: clientId,
         };
       } else {
         bodyPayload = {
           temp_token: tempToken,
-          identifier,
-          code: bindCode,
+          identifier: identifier.trim(),
+          code: bindCode.trim(),
           method: bindTab === 'email_code' ? 'email_login' : 'sms_login',
           client_id: clientId,
         };
       }
 
-      const res = await fetch('/api/social/bind-exist', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(bodyPayload),
-      });
+      const res = await waitMinTransition(
+        fetch('/api/social/bind-exist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(bodyPayload),
+        }),
+        2000,
+      );
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '绑定失败');
@@ -333,96 +426,89 @@ function SocialBindContent() {
         );
         if (methodsRes.ok) {
           const methodsData = await methodsRes.json();
-          const avMethods = methodsData.methods || [];
+          const avMethods = (methodsData.methods || []) as string[];
           setTwoFactorMethods(avMethods);
           setMaskedPhone(methodsData.masked_phone || '');
           setMaskedEmail(methodsData.masked_email || '');
           if (avMethods.length > 0) setSelectedMethod(avMethods[0]);
         }
+        setBusy(false);
         setLoading(false);
         return;
       }
 
+      setBusy(false);
       handleSuccessComplete('账号绑定成功！');
     } catch (err) {
       setError(err instanceof Error ? err.message : '绑定已有账号失败，请重试');
+      setBusy(false);
       setLoading(false);
     }
   };
 
   const handleBindNew = async (e: FormEvent) => {
     e.preventDefault();
-    if (!username || !displayName) {
-      setError('用户名和昵称不能为空');
-      return;
-    }
-    if (usernameAvailable === false) {
-      setError('用户名已被占用');
-      return;
-    }
-    if (regPassword.length < 8) {
-      setError('密码长度不能少于 8 位');
-      return;
-    }
-    if (regPassword !== regConfirmPassword) {
-      setError('两次输入的密码不一致');
+    const nextErrors: {
+      username?: string;
+      displayName?: string;
+      password?: string;
+      confirm?: string;
+    } = {};
+
+    if (!username.trim()) nextErrors.username = '请输入用户名';
+    else if (usernameAvailable === false) nextErrors.username = '用户名已被占用';
+    if (!displayName.trim()) nextErrors.displayName = '请输入显示昵称';
+    if (regPassword.length < 8) nextErrors.password = '密码至少 8 个字符';
+    if (regPassword !== regConfirmPassword) nextErrors.confirm = '两次输入的密码不一致';
+
+    if (Object.keys(nextErrors).length > 0) {
+      setRegErrors(nextErrors);
+      if (nextErrors.username) regUserRef.current?.focus();
+      else if (nextErrors.displayName) regNameRef.current?.focus();
+      else if (nextErrors.password) regPwdRef.current?.focus();
+      else regConfirmRef.current?.focus();
       return;
     }
 
     setError('');
+    setRegErrors({});
     setLoading(true);
+    setBusy(true);
 
     try {
-      const res = await fetch('/api/social/bind-new', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          temp_token: tempToken,
-          username,
-          display_name: displayName,
-          password: regPassword,
-          email: regEmail,
-          client_id: searchParams.get('client_id') || '',
-          avatar_mode: avatarMode,
-          ...(avatarMode === 'custom' && customAvatarDataUrl ? { avatar_data: customAvatarDataUrl } : {}),
+      const res = await waitMinTransition(
+        fetch('/api/social/bind-new', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            temp_token: tempToken,
+            username: username.trim(),
+            display_name: displayName.trim(),
+            password: regPassword,
+            email: regEmail.trim(),
+            client_id: searchParams.get('client_id') || '',
+            avatar_mode: avatarMode,
+            ...(avatarMode === 'custom' && customAvatarDataUrl ? { avatar_data: customAvatarDataUrl } : {}),
+          }),
         }),
-      });
+        2000,
+      );
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '创建账户失败');
 
+      setBusy(false);
       handleSuccessComplete('新账户创建并关联成功！');
     } catch (err) {
       setError(err instanceof Error ? err.message : '注册并关联新账号失败，请重试');
+      setBusy(false);
       setLoading(false);
     }
   };
 
-  const getProviderName = (providerKey: string) => {
-    const providers: Record<string, string> = {
-      github: 'GitHub',
-      google: 'Google',
-      wechat: '微信',
-      wechat_mp: '微信公众号',
-      wechat_miniapp: '微信小程序',
-      qq: 'QQ',
-      weibo: '微博',
-      gitee: 'Gitee',
-      gitcode: 'GitCode',
-      apple: 'Apple',
-      gitlab: 'GitLab',
-      discord: 'Discord',
-      feishu: '飞书',
-      microsoft: '微软',
-      facebook: 'Facebook',
-      twitter: 'Twitter X',
-    };
-    return providers[providerKey] || providerKey;
-  };
-
   if (loadingInfo) {
     return (
-      <div className="flex flex-col items-center justify-center gap-3 py-16">
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 py-14">
         <Spinner size="lg" />
         <p className="text-[13.5px] text-[var(--ink-2)]">正在加载第三方账号资料…</p>
       </div>
@@ -430,49 +516,27 @@ function SocialBindContent() {
   }
 
   return (
-    <div className="w-full">
-      <div className="mb-6 text-center">
-        {tempInfo?.avatar ? (
-          <div className="relative mb-3 inline-block">
-            <img
-              src={tempInfo.avatar}
-              alt="Social Avatar"
-              className="h-16 w-16 rounded-full border-2 border-[var(--accent)] object-cover"
-            />
-            <div className="absolute bottom-0 right-0 flex h-5 w-5 items-center justify-center rounded-full border-2 border-[var(--bg-canvas)] bg-[var(--accent)] text-[var(--accent-ink)]">
-              <Icon icon="lucide:link-2" width={11} height={11} />
-            </div>
-          </div>
-        ) : (
-          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)]">
-            <Icon icon="lucide:link" width={22} height={22} />
-          </div>
-        )}
-
-        <h2 className="text-[17px] font-medium leading-[1.35] text-[var(--ink-1)]">
-          关联或注册账户
-        </h2>
-        <p className="mt-1.5 text-[13.5px] leading-relaxed text-[var(--ink-2)]">
-          您已通过 {getProviderName(providerParam)} 身份验证。请选择绑定现有账户或直接创建新账户。
-        </p>
-      </div>
-
+    <div className="flex w-full min-w-0 flex-1 flex-col">
       {error && (
-        <div className="mb-4 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[13px] text-[var(--err)]">
-          {error}
+        <div
+          role="alert"
+          className="mb-4 flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[13px] text-[var(--err)]"
+        >
+          <Icon icon="lucide:alert-circle" width={16} height={16} className="shrink-0" aria-hidden="true" />
+          <span>{error}</span>
         </div>
       )}
 
       {success && (
         <div className="mb-4 flex flex-col gap-2.5">
-          <div className="flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5 text-[13px] text-[var(--accent)]">
-            <Spinner size="sm" />
+          <div className="flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--ok)]/25 bg-[var(--ok-soft)] px-3.5 py-2.5 text-[13px] text-[var(--ok)]">
+            <Icon icon="lucide:check-circle-2" width={16} height={16} className="shrink-0" />
             <span>{success}</span>
           </div>
           {isFromMiniApp && (
             <Button
               variant="primary"
-              fullWidth
+              size="md"
               onClick={() => {
                 if (typeof window !== 'undefined') {
                   const wx = (window as WeChatMiniProgramWindow).wx;
@@ -481,6 +545,7 @@ function SocialBindContent() {
                   }
                 }
               }}
+              className="h-10 self-end px-6"
             >
               返回微信小程序
             </Button>
@@ -493,394 +558,486 @@ function SocialBindContent() {
           value={activeTab}
           onValueChange={(v) => {
             setError('');
+            setBindErrors({});
+            setRegErrors({});
             setActiveTab(v as 'bind' | 'register');
           }}
+          className="flex flex-1 flex-col"
         >
           <TabsPrimitive.List className="mb-5 grid grid-cols-2 border-b border-[var(--border-hairline)]">
             <TabsPrimitive.Trigger
               value="bind"
-              className="cursor-pointer border-b-2 border-transparent py-2.5 text-[14px] font-medium text-[var(--ink-3)] transition-colors hover:text-[var(--ink-1)] data-[state=active]:border-[var(--accent)] data-[state=active]:font-semibold data-[state=active]:text-[var(--ink-1)]"
+              className="cursor-pointer border-b-2 border-transparent py-2.5 text-[14px] font-medium text-[var(--ink-3)] transition-colors hover:text-[var(--ink-1)] data-[state=active]:border-[var(--accent)] data-[state=active]:font-medium data-[state=active]:text-[var(--accent)]"
             >
               绑定已有账户
             </TabsPrimitive.Trigger>
             <TabsPrimitive.Trigger
               value="register"
-              className="cursor-pointer border-b-2 border-transparent py-2.5 text-[14px] font-medium text-[var(--ink-3)] transition-colors hover:text-[var(--ink-1)] data-[state=active]:border-[var(--accent)] data-[state=active]:font-semibold data-[state=active]:text-[var(--ink-1)]"
+              className="cursor-pointer border-b-2 border-transparent py-2.5 text-[14px] font-medium text-[var(--ink-3)] transition-colors hover:text-[var(--ink-1)] data-[state=active]:border-[var(--accent)] data-[state=active]:font-medium data-[state=active]:text-[var(--accent)]"
             >
               创建全新账户
             </TabsPrimitive.Trigger>
           </TabsPrimitive.List>
 
-          <TabsPrimitive.Content value="bind" className="flex flex-col gap-4 outline-none">
-            {tempInfo?.avatar && (
-              <div className="flex items-center gap-2 rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[12px] text-[var(--ink-2)]">
-                <Icon icon="lucide:info" width={14} height={14} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
-                <span>若已有账号当前使用的是默认头像，绑定后将自动同步为该{getProviderName(providerParam)}头像。</span>
-              </div>
-            )}
-            <SegmentedControl
-              options={[
-                { key: 'password' as const, label: '密码验证' },
-                { key: 'email_code' as const, label: '邮箱验证码' },
-                { key: 'sms_code' as const, label: '短信验证码' },
-                { key: 'webauthn' as const, label: '通行密钥' },
-              ]}
-              value={bindTab}
-              onChange={(k) => {
-                setError('');
-                setBindTab(k);
-                if (k === 'webauthn') {
-                  setTimeout(() => {
-                    handlePasskeyBind();
-                  }, 100);
-                }
-              }}
-              size="sm"
-            />
+          <TabsPrimitive.Content value="bind" className="flex flex-1 flex-col outline-none">
+            <div className="mb-4 flex flex-wrap gap-2">
+              {(
+                [
+                  { key: 'password', label: '密码' },
+                  { key: 'email_code', label: '邮箱验证码' },
+                  { key: 'sms_code', label: '短信验证码' },
+                  { key: 'webauthn', label: '通行密钥' },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => {
+                    setError('');
+                    setBindErrors({});
+                    setBindTab(item.key);
+                  }}
+                  className={cn(
+                    'cursor-pointer rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-colors',
+                    bindTab === item.key
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]/70 text-[var(--accent)]'
+                      : 'border-[var(--border-hairline)] bg-transparent text-[var(--ink-2)] hover:border-[var(--border-default)] hover:text-[var(--ink-1)]',
+                  )}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
 
             {bindTab !== 'webauthn' ? (
-              <form onSubmit={handleBindExist} className="flex flex-col gap-4">
-                {bindTab === 'password' && (
-                  <>
-                    <Input
-                      label="账号用户名 / 邮箱 / 手机"
-                      name="username"
-                      type="text"
-                      autoComplete="username"
-                      spellCheck={false}
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      enterKeyHint="next"
-                      placeholder="请输入已有账号的登录名"
-                      value={identifier}
-                      onChange={(e) => setIdentifier(e.target.value)}
-                      required
-                      autoFocus
-                    />
-                    <Input
-                      label="账号密码"
-                      name="password"
-                      type="password"
-                      autoComplete="current-password"
-                      enterKeyHint="done"
-                      placeholder="请输入已有账号密码"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      required
-                    />
-                  </>
-                )}
+              <form onSubmit={handleBindExist} noValidate className="flex flex-1 flex-col justify-between">
+                <div className="flex flex-col gap-5">
+                  {bindTab === 'password' && (
+                    <>
+                      <M3TextField
+                        ref={bindIdRef}
+                        label="用户名、邮箱或手机号"
+                        name="username"
+                        type="text"
+                        autoComplete="username"
+                        spellCheck={false}
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        enterKeyHint="next"
+                        value={identifier}
+                        error={bindErrors.identifier}
+                        onChange={(e) => {
+                          setIdentifier(e.target.value);
+                          if (bindErrors.identifier) {
+                            setBindErrors((prev) => ({ ...prev, identifier: undefined }));
+                          }
+                        }}
+                        autoFocus
+                      />
+                      <M3TextField
+                        ref={bindPwdRef}
+                        label="账号密码"
+                        name="password"
+                        type="password"
+                        autoComplete="current-password"
+                        enterKeyHint="done"
+                        value={password}
+                        error={bindErrors.password}
+                        onChange={(e) => {
+                          setPassword(e.target.value);
+                          if (bindErrors.password) {
+                            setBindErrors((prev) => ({ ...prev, password: undefined }));
+                          }
+                        }}
+                      />
+                    </>
+                  )}
 
-                {bindTab === 'email_code' && (
-                  <>
-                    <Input
-                      label="绑定的邮箱"
-                      name="email"
-                      type="email"
-                      autoComplete="email"
-                      spellCheck={false}
-                      enterKeyHint="next"
-                      placeholder="请输入已有账号的邮箱"
-                      value={identifier}
-                      onChange={(e) => setIdentifier(e.target.value)}
-                      required
-                      autoFocus
-                    />
-                    <div className="flex items-end gap-2">
-                      <div className="min-w-0 flex-1">
-                        <Input
-                          label="验证码"
-                          name="otp"
-                          type="text"
-                          inputMode="numeric"
-                          autoComplete="one-time-code"
-                          pattern="[0-9]*"
-                          enterKeyHint="done"
-                          placeholder="请输入 6 位邮箱验证码"
-                          value={bindCode}
-                          onChange={(e) => setBindCode(e.target.value)}
-                          maxLength={6}
-                          required
-                        />
+                  {bindTab === 'email_code' && (
+                    <>
+                      <M3TextField
+                        ref={bindIdRef}
+                        label="绑定的邮箱"
+                        name="email"
+                        type="email"
+                        autoComplete="email"
+                        spellCheck={false}
+                        enterKeyHint="next"
+                        value={identifier}
+                        error={bindErrors.identifier}
+                        onChange={(e) => {
+                          setIdentifier(e.target.value);
+                          if (bindErrors.identifier) {
+                            setBindErrors((prev) => ({ ...prev, identifier: undefined }));
+                          }
+                        }}
+                        autoFocus
+                      />
+                      <div className="flex items-start gap-2.5">
+                        <div className="min-w-0 flex-1">
+                          <M3TextField
+                            ref={bindCodeRef}
+                            label="6 位验证码"
+                            name="otp"
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="one-time-code"
+                            maxLength={6}
+                            enterKeyHint="done"
+                            value={bindCode}
+                            error={bindErrors.code}
+                            onChange={(e) => {
+                              setBindCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                              if (bindErrors.code) {
+                                setBindErrors((prev) => ({ ...prev, code: undefined }));
+                              }
+                            }}
+                          />
+                        </div>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={countdown > 0 || sendingCode}
+                          onClick={handleSendBindCode}
+                          className="tnum h-14 min-w-[108px] shrink-0 rounded-[4px]"
+                        >
+                          {sendingCode ? '发送中…' : countdown > 0 ? `${countdown}s` : '获取验证码'}
+                        </Button>
                       </div>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        disabled={countdown > 0 || sendingCode}
-                        onClick={handleSendBindCode}
-                        className="tnum shrink-0 min-w-[100px]"
-                      >
-                        {sendingCode ? <Spinner size="sm" /> : countdown > 0 ? `${countdown}s` : '获取验证码'}
-                      </Button>
-                    </div>
-                  </>
-                )}
+                    </>
+                  )}
 
-                {bindTab === 'sms_code' && (
-                  <>
-                    <Input
-                      label="绑定的手机"
-                      name="tel"
-                      type="tel"
-                      inputMode="tel"
-                      autoComplete="tel"
-                      enterKeyHint="next"
-                      placeholder="请输入已有账号的手机号"
-                      value={identifier}
-                      onChange={(e) => setIdentifier(e.target.value)}
-                      required
-                      autoFocus
-                    />
-                    <div className="flex items-end gap-2">
-                      <div className="min-w-0 flex-1">
-                        <Input
-                          label="验证码"
-                          name="otp"
-                          type="text"
-                          inputMode="numeric"
-                          autoComplete="one-time-code"
-                          pattern="[0-9]*"
-                          enterKeyHint="done"
-                          placeholder="请输入 6 位短信验证码"
-                          value={bindCode}
-                          onChange={(e) => setBindCode(e.target.value)}
-                          maxLength={6}
-                          required
-                        />
+                  {bindTab === 'sms_code' && (
+                    <>
+                      <M3TextField
+                        ref={bindIdRef}
+                        label="绑定的手机号"
+                        name="tel"
+                        type="tel"
+                        inputMode="tel"
+                        autoComplete="tel"
+                        enterKeyHint="next"
+                        value={identifier}
+                        error={bindErrors.identifier}
+                        onChange={(e) => {
+                          setIdentifier(e.target.value);
+                          if (bindErrors.identifier) {
+                            setBindErrors((prev) => ({ ...prev, identifier: undefined }));
+                          }
+                        }}
+                        autoFocus
+                      />
+                      <div className="flex items-start gap-2.5">
+                        <div className="min-w-0 flex-1">
+                          <M3TextField
+                            ref={bindCodeRef}
+                            label="6 位验证码"
+                            name="otp"
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="one-time-code"
+                            maxLength={6}
+                            enterKeyHint="done"
+                            value={bindCode}
+                            error={bindErrors.code}
+                            onChange={(e) => {
+                              setBindCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                              if (bindErrors.code) {
+                                setBindErrors((prev) => ({ ...prev, code: undefined }));
+                              }
+                            }}
+                          />
+                        </div>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={countdown > 0 || sendingCode}
+                          onClick={handleSendBindCode}
+                          className="tnum h-14 min-w-[108px] shrink-0 rounded-[4px]"
+                        >
+                          {sendingCode ? '发送中…' : countdown > 0 ? `${countdown}s` : '获取验证码'}
+                        </Button>
                       </div>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        disabled={countdown > 0 || sendingCode}
-                        onClick={handleSendBindCode}
-                        className="tnum shrink-0 min-w-[100px]"
-                      >
-                        {sendingCode ? <Spinner size="sm" /> : countdown > 0 ? `${countdown}s` : '获取验证码'}
-                      </Button>
-                    </div>
-                  </>
-                )}
+                    </>
+                  )}
+                </div>
 
-                <Button type="submit" variant="primary" fullWidth size="lg" loading={loading} className="mt-1">
-                  验证并绑定
-                </Button>
+                <div className="mt-auto flex flex-wrap items-center justify-end gap-5 pt-8">
+                  <AuthTransitionLink
+                    href="/login"
+                    direction="backward"
+                    className="rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+                  >
+                    返回登录
+                  </AuthTransitionLink>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="md"
+                    disabled={loading}
+                    className="h-10 min-w-[88px] px-6"
+                  >
+                    验证并绑定
+                  </Button>
+                </div>
               </form>
             ) : (
-              <div className="flex flex-col items-center justify-center gap-3 rounded-[var(--rad-lg)] border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-5 py-7 text-center">
-                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)]">
-                  <Icon icon="lucide:key-round" width={22} height={22} />
-                </div>
-                <div>
-                  <h4 className="text-[14px] font-semibold text-[var(--ink-1)]">通行密钥免密绑定</h4>
-                  <p className="mt-1 max-w-[280px] text-[12px] text-[var(--ink-2)]">
-                    使用已有账户绑定的通行密钥（指纹、人脸或硬件钥匙）一键完成身份验证和绑定。
+              <div className="flex flex-1 flex-col justify-between py-2">
+                <div className="flex items-start gap-3.5 rounded-[var(--rad-lg)] bg-[var(--bg-sunken)]/60 p-4">
+                  <Icon icon="lucide:fingerprint" width={22} height={22} className="mt-0.5 shrink-0 text-[var(--accent)]" />
+                  <p className="text-[13.5px] leading-[1.6] text-[var(--ink-2)]">
+                    使用已有账号绑定的通行密钥（指纹、面容或安全密钥）一键完成身份验证并关联当前{getProviderName(providerParam)}身份。
                   </p>
                 </div>
-                <Button type="button" variant="primary" loading={loading} onClick={handlePasskeyBind} className="min-w-[160px]">
-                  一键验证并绑定
-                </Button>
+
+                <div className="mt-auto flex flex-wrap items-center justify-end gap-5 pt-8">
+                  <AuthTransitionLink
+                    href="/login"
+                    direction="backward"
+                    className="rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+                  >
+                    返回登录
+                  </AuthTransitionLink>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="md"
+                    disabled={loading}
+                    onClick={() => void handlePasskeyBind()}
+                    className="h-10 min-w-[88px] px-6"
+                  >
+                    验证并绑定
+                  </Button>
+                </div>
               </div>
             )}
           </TabsPrimitive.Content>
 
-          <TabsPrimitive.Content value="register" className="outline-none">
-            <form onSubmit={handleBindNew} className="flex flex-col gap-4">
-              <RegisterAvatarPicker
-                socialAvatarUrl={tempInfo?.avatar}
-                socialProviderName={getProviderName(providerParam)}
-                previewName={displayName || username}
-                mode={avatarMode}
-                customDataUrl={customAvatarDataUrl}
-                onChange={({ mode, customDataUrl }) => {
-                  setAvatarMode(mode);
-                  setCustomAvatarDataUrl(customDataUrl);
-                }}
-                disabled={loading}
-              />
+          <TabsPrimitive.Content value="register" className="flex flex-1 flex-col outline-none">
+            <form onSubmit={handleBindNew} noValidate className="flex flex-1 flex-col justify-between">
+              <div className="flex flex-col gap-5">
+                <div>
+                  <M3TextField
+                    ref={regUserRef}
+                    label="用户名"
+                    name="username"
+                    type="text"
+                    autoComplete="username"
+                    spellCheck={false}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    enterKeyHint="next"
+                    value={username}
+                    error={regErrors.username}
+                    onChange={(e) => {
+                      setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''));
+                      setUsernameAvailable(null);
+                      if (regErrors.username) {
+                        setRegErrors((prev) => ({ ...prev, username: undefined }));
+                      }
+                    }}
+                    onBlur={handleUsernameBlur}
+                  />
+                  {checkingUsername && (
+                    <p className="mt-1 pl-0 text-[12px] text-[var(--ink-3)]">正在检查用户名可用性…</p>
+                  )}
+                  {!checkingUsername && usernameAvailable === true && !regErrors.username && (
+                    <p className="mt-1 flex items-center gap-1 pl-0 text-[12px] text-[var(--ok)]">
+                      <Icon icon="lucide:circle-check" width={14} height={14} />
+                      <span>该用户名可用</span>
+                    </p>
+                  )}
+                  {!checkingUsername && usernameAvailable === false && !regErrors.username && (
+                    <p className="mt-1 flex items-center gap-1 pl-0 text-[12px] text-[var(--err)]">
+                      <Icon icon="lucide:circle-x" width={14} height={14} />
+                      <span>该用户名已被占用或格式不正确</span>
+                    </p>
+                  )}
+                </div>
 
-              <div>
-                <Input
-                  label="用户名"
-                  name="username"
-                  type="text"
-                  autoComplete="username"
-                  spellCheck={false}
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  enterKeyHint="next"
-                  placeholder="请输入您的用户名"
-                  value={username}
-                  onChange={(e) => {
-                    setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''));
-                    setUsernameAvailable(null);
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <M3TextField
+                    ref={regNameRef}
+                    label="显示昵称"
+                    name="nickname"
+                    type="text"
+                    autoComplete="nickname"
+                    enterKeyHint="next"
+                    value={displayName}
+                    error={regErrors.displayName}
+                    onChange={(e) => {
+                      setDisplayName(e.target.value);
+                      if (regErrors.displayName) {
+                        setRegErrors((prev) => ({ ...prev, displayName: undefined }));
+                      }
+                    }}
+                  />
+                  <M3TextField
+                    label="绑定邮箱（选填）"
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    spellCheck={false}
+                    enterKeyHint="next"
+                    value={regEmail}
+                    onChange={(e) => setRegEmail(e.target.value)}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <M3TextField
+                    ref={regPwdRef}
+                    label="登录密码"
+                    name="new-password"
+                    type="password"
+                    autoComplete="new-password"
+                    enterKeyHint="next"
+                    placeholder="至少 8 个字符"
+                    value={regPassword}
+                    error={regErrors.password}
+                    onChange={(e) => {
+                      setRegPassword(e.target.value);
+                      if (regErrors.password) {
+                        setRegErrors((prev) => ({ ...prev, password: undefined }));
+                      }
+                    }}
+                  />
+                  <M3TextField
+                    ref={regConfirmRef}
+                    label="确认密码"
+                    name="confirm-password"
+                    type="password"
+                    autoComplete="new-password"
+                    enterKeyHint="done"
+                    value={regConfirmPassword}
+                    error={regErrors.confirm}
+                    onChange={(e) => {
+                      setRegConfirmPassword(e.target.value);
+                      if (regErrors.confirm) {
+                        setRegErrors((prev) => ({ ...prev, confirm: undefined }));
+                      }
+                    }}
+                  />
+                </div>
+
+                <RegisterAvatarPicker
+                  compact
+                  socialAvatarUrl={tempInfo?.avatar}
+                  socialProviderName={getProviderName(providerParam)}
+                  previewName={displayName || username}
+                  mode={avatarMode}
+                  customDataUrl={customAvatarDataUrl}
+                  onChange={({ mode, customDataUrl }) => {
+                    setAvatarMode(mode);
+                    setCustomAvatarDataUrl(customDataUrl);
                   }}
-                  onBlur={handleUsernameBlur}
-                  required
+                  disabled={loading}
                 />
-                {checkingUsername && (
-                  <p className="mt-1.5 flex items-center gap-1.5 text-[12px] text-[var(--ink-3)]">
-                    <Spinner size="sm" />
-                    <span>正在检查用户名可用性…</span>
-                  </p>
-                )}
-                {!checkingUsername && usernameAvailable === true && (
-                  <p className="mt-1.5 flex items-center gap-1 text-[12px] text-[var(--ok)]">
-                    <Icon icon="lucide:circle-check" width={14} height={14} />
-                    <span>该用户名可用</span>
-                  </p>
-                )}
-                {!checkingUsername && usernameAvailable === false && (
-                  <p className="mt-1.5 flex items-center gap-1 text-[12px] text-[var(--err)]">
-                    <Icon icon="lucide:circle-x" width={14} height={14} />
-                    <span>该用户名已被占用或格式不正确</span>
-                  </p>
-                )}
               </div>
 
-              <Input
-                label="显示昵称"
-                name="nickname"
-                type="text"
-                autoComplete="nickname"
-                enterKeyHint="next"
-                placeholder="请输入您的显示昵称"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                required
-              />
-
-              <Input
-                label="绑定邮箱"
-                name="email"
-                type="email"
-                autoComplete="email"
-                spellCheck={false}
-                enterKeyHint="next"
-                placeholder="您的注册邮箱地址"
-                value={regEmail}
-                onChange={(e) => setRegEmail(e.target.value)}
-              />
-
-              <Input
-                label="登录密码"
-                name="new-password"
-                type="password"
-                autoComplete="new-password"
-                enterKeyHint="next"
-                placeholder="设置登录密码（不少于 8 位）"
-                value={regPassword}
-                onChange={(e) => setRegPassword(e.target.value)}
-                required
-              />
-
-              <Input
-                label="确认登录密码"
-                name="confirm-password"
-                type="password"
-                autoComplete="new-password"
-                enterKeyHint="done"
-                placeholder="再次输入以确认您的密码"
-                value={regConfirmPassword}
-                onChange={(e) => setRegConfirmPassword(e.target.value)}
-                required
-              />
-
-              <Button type="submit" variant="primary" fullWidth size="lg" loading={loading} className="mt-1">
-                创建并绑定
-              </Button>
+              <div className="mt-auto flex flex-wrap items-center justify-end gap-5 pt-8">
+                <AuthTransitionLink
+                  href="/login"
+                  direction="backward"
+                  className="rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+                >
+                  返回登录
+                </AuthTransitionLink>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="md"
+                  disabled={loading}
+                  className="h-10 min-w-[88px] px-6"
+                >
+                  创建并绑定
+                </Button>
+              </div>
             </form>
           </TabsPrimitive.Content>
         </TabsPrimitive.Root>
       ) : (
-        <form onSubmit={handleBindExist} className="flex flex-col gap-4">
-          <div>
-            <h3 className="text-[14px] font-semibold text-[var(--ink-1)]">两步验证 (2FA) 核验</h3>
-            <p className="mt-1 text-[12.5px] text-[var(--ink-2)]">
-              您的已有账号开启了两步验证保护，请输入安全验证码完成授权绑定。
-            </p>
-          </div>
-
-          {twoFactorMethods.length > 1 && (
-            <div className="flex flex-wrap gap-2">
-              {twoFactorMethods.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => {
-                    setSelectedMethod(m);
-                    setTwoFactorCode('');
-                    setError('');
-                  }}
-                  className={cn(
-                    'cursor-pointer rounded-[var(--rad-xs)] border px-3 py-1.5 text-[12px] font-medium transition-colors',
-                    selectedMethod === m
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-2)] hover:border-[var(--border-strong)]',
-                  )}
-                >
-                  {m === 'totp' ? '验证器 App' : m === 'phone' ? '短信验证' : '邮箱验证'}
-                </button>
-              ))}
-            </div>
-          )}
-
-          <div className="flex items-end gap-2">
-            <div className="min-w-0 flex-1">
-              <Input
-                label={selectedMethod === 'totp' ? '动态验证码' : '6 位验证码'}
-                name="otp"
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                pattern="[0-9]*"
-                enterKeyHint="done"
-                placeholder={selectedMethod === 'totp' ? '请输入 6 位动态验证码' : '请输入收到的 6 位验证码'}
-                value={twoFactorCode}
-                onChange={(e) => setTwoFactorCode(e.target.value)}
-                maxLength={6}
-                required
-                autoFocus
-              />
-            </div>
-            {selectedMethod !== 'totp' && (
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={countdown > 0 || sendingCode}
-                onClick={handleSend2FACode}
-                className="tnum shrink-0 min-w-[100px]"
-              >
-                {sendingCode ? <Spinner size="sm" /> : countdown > 0 ? `${countdown}s` : '获取验证码'}
-              </Button>
+        <form onSubmit={handleBindExist} noValidate className="flex flex-1 flex-col justify-between">
+          <div className="flex flex-col gap-5">
+            {twoFactorMethods.length > 1 && (
+              <div className="flex flex-wrap gap-2">
+                {twoFactorMethods.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => {
+                      setSelectedMethod(m);
+                      setTwoFactorCode('');
+                      setError('');
+                    }}
+                    className={cn(
+                      'cursor-pointer rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-colors',
+                      selectedMethod === m
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)]/70 text-[var(--accent)]'
+                        : 'border-[var(--border-hairline)] bg-transparent text-[var(--ink-2)] hover:border-[var(--border-default)] hover:text-[var(--ink-1)]',
+                    )}
+                  >
+                    {m === 'totp' ? '验证器 App' : m === 'phone' ? '短信验证' : '邮箱验证'}
+                  </button>
+                ))}
+              </div>
             )}
+
+            <div className="flex items-start gap-2.5">
+              <div className="min-w-0 flex-1">
+                <M3TextField
+                  ref={twoFactorCodeRef}
+                  label={selectedMethod === 'totp' ? '6 位动态验证码' : '6 位验证码'}
+                  name="otp"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  enterKeyHint="done"
+                  value={twoFactorCode}
+                  onChange={(e) => setTwoFactorCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  className="tnum font-mono tracking-[0.14em]"
+                  autoFocus
+                />
+              </div>
+              {selectedMethod !== 'totp' && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={countdown > 0 || sendingCode}
+                  onClick={handleSend2FACode}
+                  className="tnum h-14 min-w-[108px] shrink-0 rounded-[4px]"
+                >
+                  {sendingCode ? '发送中…' : countdown > 0 ? `${countdown}s` : '获取验证码'}
+                </Button>
+              )}
+            </div>
           </div>
 
-          <div className="mt-2 flex gap-2.5">
-            <Button
+          <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-8">
+            <button
               type="button"
-              variant="secondary"
               onClick={() => {
                 setError('');
                 setRequires2FA(false);
                 setTwoFactorCode('');
               }}
-              className="flex-1"
+              className="-ml-3.5 cursor-pointer rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
             >
               取消
-            </Button>
-            <Button type="submit" variant="primary" loading={loading} disabled={twoFactorCode.length !== 6 || loading} className="flex-1">
+            </button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="md"
+              disabled={loading}
+              className="h-10 min-w-[88px] px-6"
+            >
               核验并绑定
             </Button>
           </div>
         </form>
       )}
-
-      <div className="mt-6 text-center text-[13px] text-[var(--ink-2)]">
-        想直接返回登录？{' '}
-        <Link href="/login" className="font-medium text-[var(--accent)] hover:underline">
-          返回登录页面
-        </Link>
-      </div>
     </div>
   );
 }
@@ -889,7 +1046,7 @@ export default function SocialBindPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex flex-col items-center justify-center gap-3 py-16">
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 py-14">
           <Spinner size="lg" />
           <p className="text-[13.5px] text-[var(--ink-2)]">正在加载授权页面…</p>
         </div>

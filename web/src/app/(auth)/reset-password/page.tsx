@@ -1,16 +1,21 @@
 'use client';
 
-import { useState, Suspense, type FormEvent } from 'react';
-import Link from 'next/link';
-import { useSearchParams, useRouter } from 'next/navigation';
+import { useState, useEffect, useRef, Suspense, type FormEvent } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { Icon } from '@iconify/react';
-import Input from '@/components/ui/Input';
+import M3TextField from '@/components/ui/M3TextField';
 import Button from '@/components/ui/Button';
 import PasswordStrength from '@/components/ui/PasswordStrength';
+import {
+  useAuthCard,
+  waitMinTransition,
+  AuthTransitionLink,
+} from '@/contexts/AuthCardContext';
 
 function ResetPasswordForm() {
   const searchParams = useSearchParams();
-  const router = useRouter();
+  const { setBusy, setHeaderOverride, navigateWithTransition } = useAuthCard();
+
   const token = searchParams.get('token') || '';
   const initialCode = searchParams.get('code') || '';
   const isTokenMode = Boolean(token) && !initialCode;
@@ -21,7 +26,18 @@ function ResetPasswordForm() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<{
+    identifier?: string;
+    code?: string;
+    password?: string;
+    confirm?: string;
+  }>({});
   const [success, setSuccess] = useState(false);
+
+  const identifierRef = useRef<HTMLInputElement>(null);
+  const codeRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const confirmRef = useRef<HTMLInputElement>(null);
 
   const [prevInitialCode, setPrevInitialCode] = useState(initialCode);
   if (initialCode !== prevInitialCode) {
@@ -31,6 +47,28 @@ function ResetPasswordForm() {
     }
   }
 
+  useEffect(() => {
+    if (success) {
+      setHeaderOverride({
+        title: '密码已重置',
+        subtitle: '您的密码已更新，即将前往登录页',
+        accountChip: null,
+      });
+    } else if (isTokenMode) {
+      setHeaderOverride({
+        title: '设置新密码',
+        subtitle: '请为您的账号设置一个新的高强度密码',
+        accountChip: null,
+      });
+    } else {
+      setHeaderOverride({
+        title: '重置密码',
+        subtitle: '输入账号与管理员提供的一次性重置码以设置新密码',
+        accountChip: null,
+      });
+    }
+  }, [isTokenMode, setHeaderOverride, success]);
+
   const formatResetCodeInput = (raw: string) =>
     raw.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24);
 
@@ -38,48 +76,66 @@ function ResetPasswordForm() {
     e.preventDefault();
     setError('');
 
+    const nextErrors: {
+      identifier?: string;
+      code?: string;
+      password?: string;
+      confirm?: string;
+    } = {};
+
     if (!isTokenMode && !identifier.trim()) {
-      setError('请输入您的用户名、已绑定邮箱或手机号以确认账号归属');
-      return;
+      nextErrors.identifier = '请输入用户名、已绑定邮箱或手机号';
     }
     if (!isTokenMode && !resetCode.trim()) {
-      setError('请输入管理员提供的密码重置码');
-      return;
+      nextErrors.code = '请输入管理员提供的密码重置码';
     }
     if (password.length < 8) {
-      setError('密码至少 8 个字符');
-      return;
+      nextErrors.password = '密码至少 8 个字符';
     }
     if (password !== confirmPassword) {
-      setError('两次输入的密码不一致');
+      nextErrors.confirm = '两次输入的密码不一致';
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      if (nextErrors.identifier) identifierRef.current?.focus();
+      else if (nextErrors.code) codeRef.current?.focus();
+      else if (nextErrors.password) passwordRef.current?.focus();
+      else confirmRef.current?.focus();
       return;
     }
 
+    setFieldErrors({});
     setLoading(true);
+    setBusy(true);
     try {
       const endpoint = isTokenMode ? '/api/auth/reset-password' : '/api/auth/reset-password/code';
       const payload = isTokenMode
         ? { token, new_password: password }
         : { identifier: identifier.trim(), code: resetCode.trim(), new_password: password };
 
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify(payload),
-      });
+      const res = await waitMinTransition(
+        fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify(payload),
+        }),
+        2000,
+      );
 
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || data.message || '重置失败');
       }
 
+      setBusy(false);
       setSuccess(true);
-      setTimeout(() => {
-        router.replace('/login');
-      }, 3000);
+      window.setTimeout(() => {
+        void navigateWithTransition('/login', 'backward', 600);
+      }, 2400);
     } catch (err) {
       setError(err instanceof Error ? err.message : '重置失败，请重试');
+      setBusy(false);
     } finally {
       setLoading(false);
     }
@@ -87,50 +143,44 @@ function ResetPasswordForm() {
 
   if (success) {
     return (
-      <div className="w-full text-center">
-        <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-[var(--ok-soft)] text-[var(--ok)]">
-          <Icon icon="lucide:check" width={26} height={26} />
+      <div className="flex flex-1 flex-col justify-between py-1">
+        <div className="flex items-start gap-3.5 rounded-[var(--rad-lg)] bg-[var(--ok-soft)]/70 p-4 text-[var(--ok)]">
+          <Icon icon="lucide:check-circle-2" width={22} height={22} className="mt-0.5 shrink-0" />
+          <div className="text-[14px] leading-[1.6] text-[var(--ink-1)]">
+            您的密码已成功重置，正在自动跳转到登录页…
+          </div>
         </div>
-        <h2 className="text-[18px] font-medium leading-[1.35] text-[var(--ink-1)]">
-          密码已重置
-        </h2>
-        <p className="mt-2 mb-6 text-[14px] text-[var(--ink-2)]">
-          您的密码已成功重置，正在跳转到登录页…
-        </p>
-        <Link href="/login">
-          <Button variant="primary" fullWidth size="lg">
-            立即前往登录
-          </Button>
-        </Link>
+
+        <div className="mt-auto flex justify-end pt-8">
+          <AuthTransitionLink
+            href="/login"
+            direction="backward"
+            className="inline-flex h-10 min-w-[88px] items-center justify-center rounded-full bg-[var(--ink-btn)] px-6 text-[14px] font-medium text-[var(--on-ink-btn)] transition hover:bg-[var(--accent-hover)]"
+          >
+            前往登录
+          </AuthTransitionLink>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="w-full">
-      <h2 className="text-[17px] font-medium leading-[1.35] text-[var(--ink-1)]">
-        设置新密码
-      </h2>
-      <p className="mt-1.5 mb-6 text-[14.5px] text-[var(--ink-2)]">
-        {isTokenMode
-          ? '请为您的账号设置新密码'
-          : '输入您的账号信息与管理员提供的一次性重置码，确认归属后设置新密码'}
-      </p>
+    <form onSubmit={handleSubmit} noValidate className="flex flex-1 flex-col justify-between">
+      <div className="flex flex-col gap-5">
+        {error && (
+          <div
+            role="alert"
+            className="flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[13px] text-[var(--err)]"
+          >
+            <Icon icon="lucide:alert-circle" width={16} height={16} className="shrink-0" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        )}
 
-      {error && (
-        <div
-          role="alert"
-          className="mb-4 flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[13px] text-[var(--err)]"
-        >
-          <Icon icon="lucide:alert-circle" width={16} height={16} className="shrink-0" aria-hidden="true" />
-          <span>{error}</span>
-        </div>
-      )}
-
-      <form onSubmit={handleSubmit} className="flex flex-col gap-4">
         {!isTokenMode && (
           <>
-            <Input
+            <M3TextField
+              ref={identifierRef}
               label="确认账号"
               name="username"
               type="text"
@@ -139,13 +189,18 @@ function ResetPasswordForm() {
               autoCapitalize="none"
               autoCorrect="off"
               enterKeyHint="next"
-              placeholder="请输入用户名、已绑定邮箱或手机号"
               value={identifier}
-              onChange={(e) => setIdentifier(e.target.value)}
-              required
+              error={fieldErrors.identifier}
+              onChange={(e) => {
+                setIdentifier(e.target.value);
+                if (fieldErrors.identifier) {
+                  setFieldErrors((prev) => ({ ...prev, identifier: undefined }));
+                }
+              }}
               autoFocus
             />
-            <Input
+            <M3TextField
+              ref={codeRef}
               label="密码重置码"
               name="reset_code"
               type="text"
@@ -155,64 +210,94 @@ function ResetPasswordForm() {
               enterKeyHint="next"
               placeholder="XXXX-XXXX-XXXX-XXXX"
               value={resetCode}
-              onChange={(e) => setResetCode(formatResetCodeInput(e.target.value))}
-              required
-              className="tnum font-mono uppercase tracking-[0.08em]"
+              error={fieldErrors.code}
+              onChange={(e) => {
+                setResetCode(formatResetCodeInput(e.target.value));
+                if (fieldErrors.code) {
+                  setFieldErrors((prev) => ({ ...prev, code: undefined }));
+                }
+              }}
+              className="tnum font-mono uppercase tracking-[0.06em]"
             />
           </>
         )}
 
         <div className="flex flex-col gap-2">
-          <Input
-            label="新密码"
-            name="new-password"
-            type="password"
-            autoComplete="new-password"
-            enterKeyHint="next"
-            placeholder="至少 8 个字符（需含三类字符）"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            autoFocus={isTokenMode}
-          />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <M3TextField
+              ref={passwordRef}
+              label="新密码"
+              name="new-password"
+              type="password"
+              autoComplete="new-password"
+              enterKeyHint="next"
+              placeholder="至少 8 个字符"
+              value={password}
+              error={fieldErrors.password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (fieldErrors.password) {
+                  setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                }
+              }}
+              autoFocus={isTokenMode}
+            />
+            <M3TextField
+              ref={confirmRef}
+              label="确认新密码"
+              name="confirm-password"
+              type="password"
+              autoComplete="new-password"
+              enterKeyHint="done"
+              value={confirmPassword}
+              error={fieldErrors.confirm}
+              onChange={(e) => {
+                setConfirmPassword(e.target.value);
+                if (fieldErrors.confirm) {
+                  setFieldErrors((prev) => ({ ...prev, confirm: undefined }));
+                }
+              }}
+            />
+          </div>
           <PasswordStrength password={password} />
         </div>
-        <Input
-          label="确认新密码"
-          name="confirm-password"
-          type="password"
-          autoComplete="new-password"
-          enterKeyHint="done"
-          placeholder="请再次输入新密码"
-          value={confirmPassword}
-          onChange={(e) => setConfirmPassword(e.target.value)}
-          required
-        />
+      </div>
+
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-8">
+        <div className="flex items-center gap-4">
+          {!isTokenMode && (
+            <AuthTransitionLink
+              href="/forgot-password"
+              direction="backward"
+              className="-ml-3.5 rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+            >
+              自助找回
+            </AuthTransitionLink>
+          )}
+          <AuthTransitionLink
+            href="/login"
+            direction="backward"
+            className={
+              isTokenMode
+                ? '-ml-3.5 rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55'
+                : 'rounded-full px-3 py-2 text-[13.5px] font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]'
+            }
+          >
+            返回登录
+          </AuthTransitionLink>
+        </div>
 
         <Button
           type="submit"
           variant="primary"
-          fullWidth
-          size="lg"
-          loading={loading}
-          disabled={(!isTokenMode && (!identifier.trim() || !resetCode.trim())) || !password || !confirmPassword || loading}
-          className="mt-1"
+          size="md"
+          disabled={loading}
+          className="h-10 min-w-[88px] px-6"
         >
           重置密码
         </Button>
-      </form>
-
-      <div className="mt-6 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[13.5px]">
-        {!isTokenMode && (
-          <Link href="/forgot-password" className="text-[var(--ink-2)] hover:text-[var(--ink-1)]">
-            没有重置码？前往自助找回密码
-          </Link>
-        )}
-        <Link href="/login" className="font-medium text-[var(--accent)] hover:underline">
-          返回登录
-        </Link>
       </div>
-    </div>
+    </form>
   );
 }
 

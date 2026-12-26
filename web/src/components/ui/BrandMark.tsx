@@ -9,37 +9,21 @@ export interface BrandMarkProps {
 }
 
 /**
- * 统一身份中心品牌徽记：墨黑（或暗夜舞台反白）底色配合简约盾锁矢量图形。
+ * SSO 官方品牌徽记：恢复使用环境变量 NEXT_PUBLIC_LOGO_URL 或本地 /logo.svg。
+ * 保留 inverted 属性以兼容现有调用方签名。
  */
-export function BrandMark({ size = 28, inverted = false, className }: BrandMarkProps) {
+export function BrandMark({ size = 28, className }: BrandMarkProps) {
+  const logoSrc = process.env.NEXT_PUBLIC_LOGO_URL || '/logo.svg';
   return (
-    <span
-      className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-[var(--rad-xs)] transition-colors',
-        inverted
-          ? 'bg-white text-[#091321]'
-          : 'bg-[var(--ink-btn)] text-[var(--on-ink-btn)]',
-        className,
-      )}
-      style={{ width: size, height: size }}
+    <img
+      src={logoSrc}
+      alt=""
       aria-hidden="true"
-    >
-      <svg
-        width={Math.round(size * 0.56)}
-        height={Math.round(size * 0.56)}
-        viewBox="0 0 24 24"
-        fill="none"
-      >
-        <path
-          d="M12 3.2 5.2 6.1v5.1c0 4.3 2.9 8.1 6.8 9.6 3.9-1.5 6.8-5.3 6.8-9.6V6.1L12 3.2Z"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinejoin="round"
-        />
-        <circle cx="12" cy="11" r="2" fill="currentColor" />
-        <path d="M12 13v2.6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-      </svg>
-    </span>
+      width={size}
+      height={size}
+      className={cn('inline-block shrink-0 select-none object-contain', className)}
+      style={{ width: size, height: size }}
+    />
   );
 }
 

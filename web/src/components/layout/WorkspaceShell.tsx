@@ -227,10 +227,7 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
           onClick={() => inDrawer && setMobileOpen(false)}
           className="flex min-w-0 items-center gap-2.5 text-[var(--ink-1)] transition-opacity hover:opacity-80"
         >
-          <BrandMark
-            size={26}
-            className="rounded-[8px] !bg-[var(--contrast-btn)] !text-[var(--on-contrast-btn)]"
-          />
+          <BrandMark size={26} />
           <span className="truncate text-[17px] font-medium tracking-[-0.01em]">SSO 账号</span>
         </Link>
 
@@ -344,10 +341,7 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
       {/* 移动端粘性顶栏 */}
       <header className="sticky top-0 z-40 flex h-14 shrink-0 items-center justify-between gap-2 bg-[var(--bg-canvas)]/92 px-4 backdrop-blur-md md:hidden">
         <Link href="/home" className="flex min-w-0 shrink-0 items-center gap-2 text-[var(--ink-1)]">
-          <BrandMark
-            size={24}
-            className="rounded-[7px] !bg-[var(--contrast-btn)] !text-[var(--on-contrast-btn)]"
-          />
+          <BrandMark size={24} />
           <span className="truncate text-[15px] font-medium tracking-[-0.01em]">SSO 账号</span>
         </Link>
 

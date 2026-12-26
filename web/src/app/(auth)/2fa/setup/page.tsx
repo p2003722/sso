@@ -1,14 +1,19 @@
 'use client';
 
-import { useState, useEffect, Suspense, type FormEvent } from 'react';
+import { useState, useEffect, useRef, Suspense, type FormEvent } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import Link from 'next/link';
 import { Icon } from '@iconify/react';
 import { QRCodeSVG } from 'qrcode.react';
-import Input from '@/components/ui/Input';
+import M3TextField from '@/components/ui/M3TextField';
 import Button from '@/components/ui/Button';
 import Skeleton from '@/components/ui/Skeleton';
-import { validateRedirect, navigateAfterAuth } from '@/lib/utils';
+import {
+  useAuthCard,
+  waitMinTransition,
+  delayMs,
+  AuthTransitionLink,
+} from '@/contexts/AuthCardContext';
+import { validateRedirect, navigateAfterAuth, cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
 import { useWebOTP } from '@/hooks/useWebOTP';
 
@@ -16,6 +21,7 @@ function Forced2FASetupForm() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const { refreshUser } = useAuth();
+  const { setBusy, setHeaderOverride } = useAuthCard();
 
   const [userId] = useState(() => searchParams.get('user_id') || '');
   const [tempToken] = useState(() => searchParams.get('temp_token') || '');
@@ -33,10 +39,14 @@ function Forced2FASetupForm() {
   }, []);
 
   const [step, setStep] = useState<0 | 1 | 2>(0);
+  const [direction, setDirection] = useState<'forward' | 'backward'>('forward');
+  const [exiting, setExiting] = useState(false);
+
   const [loading, setLoading] = useState(false);
   const [initLoading, setInitLoading] = useState(() => Boolean(userId && tempToken));
   const [totpInitLoading, setTotpInitLoading] = useState(false);
   const [error, setError] = useState(() => (!userId || !tempToken ? '缺少认证参数，请返回登录' : ''));
+  const [bindFieldErrors, setBindFieldErrors] = useState<{ target?: string; code?: string }>({});
 
   const [secret, setSecret] = useState('');
   const [keyUri, setKeyUri] = useState('');
@@ -54,6 +64,9 @@ function Forced2FASetupForm() {
   const [sendingCode, setSendingCode] = useState(false);
   const [smsOtpTrigger, setSmsOtpTrigger] = useState(0);
 
+  const targetRef = useRef<HTMLInputElement>(null);
+  const codeRef = useRef<HTMLInputElement>(null);
+
   const { abort: abortWebOtp } = useWebOTP({
     active: step === 1 && bindMode === 'phone',
     triggerKey: smsOtpTrigger,
@@ -61,7 +74,7 @@ function Forced2FASetupForm() {
   });
 
   useEffect(() => {
-    let timer: NodeJS.Timeout;
+    let timer: ReturnType<typeof setTimeout>;
     if (countdown > 0) {
       timer = setTimeout(() => setCountdown((c) => c - 1), 1000);
     }
@@ -73,7 +86,9 @@ function Forced2FASetupForm() {
       return;
     }
 
-    fetch(`/api/auth/2fa/methods?user_id=${encodeURIComponent(userId)}&temp_token=${encodeURIComponent(tempToken)}`)
+    fetch(
+      `/api/auth/2fa/methods?user_id=${encodeURIComponent(userId)}&temp_token=${encodeURIComponent(tempToken)}`,
+    )
       .then((res) => {
         if (!res.ok) throw new Error('获取已验证的验证通道失败');
         return res.json();
@@ -86,40 +101,94 @@ function Forced2FASetupForm() {
         setInitLoading(false);
       })
       .catch((err) => {
-        setError(err.message || '获取两步验证配置失败，请刷新页面重试');
+        setError(err instanceof Error ? err.message : '获取两步验证配置失败，请刷新页面重试');
         setInitLoading(false);
       });
   }, [userId, tempToken]);
 
-  const initializeTOTP = () => {
-    setTotpInitLoading(true);
-    fetch('/api/auth/2fa/setup-init', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user_id: userId, temp_token: tempToken }),
-    })
-      .then((res) => {
-        if (!res.ok) throw new Error('初始化两步验证密钥失败');
-        return res.json();
-      })
-      .then((data) => {
-        setSecret(data.secret);
-        setKeyUri(data.key_uri);
-        setBackupCodes(data.backup_codes || []);
-        setStep(1);
-      })
-      .catch((err) => {
-        setError(err.message || '获取验证器配置失败，请刷新重试');
-      })
-      .finally(() => {
-        setTotpInitLoading(false);
+  useEffect(() => {
+    if (step === 0) {
+      setHeaderOverride({
+        title: '配置两步验证',
+        subtitle: '当前策略要求启用两步验证以保障您的账号安全',
+        accountChip: null,
       });
+    } else if (step === 1 && bindMode === 'phone') {
+      setHeaderOverride({
+        title: '绑定安全手机',
+        subtitle: '绑定并验证手机号码作为两步验证通道',
+        accountChip: null,
+      });
+    } else if (step === 1 && bindMode === 'email') {
+      setHeaderOverride({
+        title: '绑定安全邮箱',
+        subtitle: '绑定并验证电子邮箱作为两步验证通道',
+        accountChip: null,
+      });
+    } else if (step === 1 && bindMode === 'totp') {
+      setHeaderOverride({
+        title: '绑定验证器',
+        subtitle: '使用身份验证器 App 扫描二维码并妥善保存备份恢复码',
+        accountChip: null,
+      });
+    } else {
+      setHeaderOverride({
+        title: '确认绑定',
+        subtitle: '请输入身份验证器 App 生成的 6 位动态验证码',
+        accountChip: null,
+      });
+    }
+  }, [bindMode, setHeaderOverride, step]);
+
+  const animateStep = async (nextStep: 0 | 1 | 2, dir: 'forward' | 'backward' = 'forward') => {
+    setError('');
+    setBindFieldErrors({});
+    setBusy(true);
+    await delayMs(900);
+    setBusy(false);
+    setDirection(dir);
+    setExiting(true);
+    await delayMs(180);
+    setStep(nextStep);
+    setExiting(false);
+  };
+
+  const initializeTOTP = async () => {
+    setError('');
+    setTotpInitLoading(true);
+    setBusy(true);
+    try {
+      const res = await waitMinTransition(
+        fetch('/api/auth/2fa/setup-init', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user_id: userId, temp_token: tempToken }),
+        }),
+        1400,
+      );
+      if (!res.ok) throw new Error('初始化两步验证密钥失败');
+      const data = await res.json();
+      setSecret(data.secret);
+      setKeyUri(data.key_uri);
+      setBackupCodes(data.backup_codes || []);
+      setBusy(false);
+      setDirection('forward');
+      setExiting(true);
+      await delayMs(180);
+      setStep(1);
+      setExiting(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '获取验证器配置失败，请刷新重试');
+      setBusy(false);
+    } finally {
+      setTotpInitLoading(false);
+    }
   };
 
   const handleCopySecret = () => {
-    navigator.clipboard.writeText(secret);
+    void navigator.clipboard.writeText(secret);
     setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    window.setTimeout(() => setCopied(false), 2000);
   };
 
   const handleDownloadBackupCodes = () => {
@@ -138,33 +207,49 @@ function Forced2FASetupForm() {
   const handleDirectEnable = async () => {
     setError('');
     setLoading(true);
+    setBusy(true);
     try {
-      const res = await fetch('/api/auth/2fa/enable', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: userId, temp_token: tempToken }),
-      });
+      const res = await waitMinTransition(
+        fetch('/api/auth/2fa/enable', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user_id: userId, temp_token: tempToken }),
+        }),
+        2000,
+      );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '启用失败');
       await refreshUser();
       navigateAfterAuth(router, redirectUrl, { fromLogin: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : '验证失败，请重试');
+      setBusy(false);
       setLoading(false);
     }
   };
 
   const handleSubmitVerification = async (e: FormEvent) => {
     e.preventDefault();
+    const cleaned = code.trim();
+    if (cleaned.length !== 6) {
+      setError('请输入 6 位动态验证码');
+      codeRef.current?.focus();
+      return;
+    }
+
     setError('');
     setLoading(true);
+    setBusy(true);
 
     try {
-      const res = await fetch('/api/auth/2fa/setup-confirm', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: userId, temp_token: tempToken, code }),
-      });
+      const res = await waitMinTransition(
+        fetch('/api/auth/2fa/setup-confirm', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user_id: userId, temp_token: tempToken, code: cleaned }),
+        }),
+        2000,
+      );
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '验证失败，两步验证验证码不正确');
@@ -173,23 +258,27 @@ function Forced2FASetupForm() {
       navigateAfterAuth(router, redirectUrl, { fromLogin: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : '验证失败，请重试');
+      setBusy(false);
       setLoading(false);
+      requestAnimationFrame(() => codeRef.current?.focus());
     }
   };
 
   const handleSendBindCode = async () => {
-    if (!inputTarget) {
-      setError(bindMode === 'phone' ? '请输入手机号码' : '请输入邮箱地址');
+    if (!inputTarget.trim()) {
+      setBindFieldErrors({ target: bindMode === 'phone' ? '请输入手机号码' : '请输入邮箱地址' });
+      targetRef.current?.focus();
       return;
     }
     setError('');
+    setBindFieldErrors({});
     setSendingCode(true);
     try {
       const type = bindMode === 'phone' ? 'sms_bind_2fa' : 'email_bind_2fa';
       const res = await fetch('/api/auth/send-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target: inputTarget, type }),
+        body: JSON.stringify({ target: inputTarget.trim(), type }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '验证码发送失败');
@@ -207,384 +296,373 @@ function Forced2FASetupForm() {
   const handleConfirmBind = async (e: FormEvent) => {
     e.preventDefault();
     abortWebOtp();
-    if (!inputTarget || !code) {
-      setError('请输入完整的绑定信息和验证码');
+    const nextErrors: { target?: string; code?: string } = {};
+    if (!inputTarget.trim()) {
+      nextErrors.target = bindMode === 'phone' ? '请输入手机号码' : '请输入邮箱地址';
+    }
+    if (code.trim().length !== 6) {
+      nextErrors.code = '请输入 6 位验证码';
+    }
+    if (nextErrors.target || nextErrors.code) {
+      setBindFieldErrors(nextErrors);
+      if (nextErrors.target) targetRef.current?.focus();
+      else codeRef.current?.focus();
       return;
     }
+
     setError('');
+    setBindFieldErrors({});
     setLoading(true);
+    setBusy(true);
     try {
       const path = bindMode === 'phone' ? 'phone' : 'email';
       const bodyPayload =
         bindMode === 'phone'
-          ? { user_id: userId, temp_token: tempToken, phone: inputTarget, code }
-          : { user_id: userId, temp_token: tempToken, email: inputTarget, code };
+          ? { user_id: userId, temp_token: tempToken, phone: inputTarget.trim(), code: code.trim() }
+          : { user_id: userId, temp_token: tempToken, email: inputTarget.trim(), code: code.trim() };
 
-      const res = await fetch(`/api/auth/2fa/setup-confirm/${path}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(bodyPayload),
-      });
+      const res = await waitMinTransition(
+        fetch(`/api/auth/2fa/setup-confirm/${path}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(bodyPayload),
+        }),
+        2000,
+      );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '绑定并验证失败');
       await refreshUser();
       navigateAfterAuth(router, redirectUrl, { fromLogin: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : '验证失败，请重试');
+      setBusy(false);
       setLoading(false);
     }
   };
 
   if (initLoading) {
     return (
-      <div className="flex min-h-[280px] w-full flex-col items-center justify-center gap-3">
-        <Skeleton variant="circular" width="56px" height="56px" />
-        <Skeleton variant="text" width="140px" height="16px" />
-        <Skeleton variant="text" width="220px" height="12px" />
+      <div className="flex flex-1 flex-col justify-center gap-3 py-10">
+        <Skeleton variant="text" width="100%" height="56px" />
+        <Skeleton variant="text" width="100%" height="56px" />
+        <Skeleton variant="text" width="75%" height="20px" />
       </div>
     );
   }
 
-  if (error && secret === '' && step !== 0) {
-    return (
-      <div className="w-full text-center">
-        <div className="mx-auto mb-5 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--err-soft)] text-[var(--err)]">
-          <Icon icon="lucide:alert-circle" width={24} height={24} />
-        </div>
-        <h2 className="text-[18px] font-medium text-[var(--ink-1)]">初始化错误</h2>
-        <p className="mt-2 mb-6 text-[14px] text-[var(--ink-2)]">{error}</p>
-        <Button variant="primary" fullWidth onClick={() => router.replace('/login')}>
-          返回登录
-        </Button>
-      </div>
-    );
-  }
-
-  const titleInfo = (() => {
-    if (step === 0) {
-      return {
-        title: '启用两步验证 (2FA)',
-        subtitle: '管理员已要求所有成员启用两步验证以保障账户安全。',
-        icon: 'lucide:shield-alert',
-        iconTone: 'bg-[var(--accent-soft)] text-[var(--accent)]',
-      };
-    }
-    if (step === 1 && bindMode === 'phone') {
-      return {
-        title: '绑定安全手机',
-        subtitle: '请绑定您的手机号作为两步验证的安全认证通道。',
-        icon: 'lucide:phone',
-        iconTone: 'bg-[var(--accent-soft)] text-[var(--accent)]',
-      };
-    }
-    if (step === 1 && bindMode === 'email') {
-      return {
-        title: '绑定安全邮箱',
-        subtitle: '请绑定您的电子邮箱作为两步验证的安全认证通道。',
-        icon: 'lucide:mail',
-        iconTone: 'bg-[var(--accent-soft)] text-[var(--accent)]',
-      };
-    }
-    if (step === 1 && bindMode === 'totp') {
-      return {
-        title: '绑定身份验证器 (TOTP)',
-        subtitle: '请使用身份验证器 App 扫描下方二维码以绑定安全通道。',
-        icon: 'lucide:smartphone',
-        iconTone: 'bg-[var(--accent-soft)] text-[var(--accent)]',
-      };
-    }
-    return {
-      title: '验证并启用两步验证',
-      subtitle: '请输入身份验证器 App 中生成的 6 位动态验证码。',
-      icon: 'lucide:shield-check',
-      iconTone: 'bg-[var(--ok-soft)] text-[var(--ok)]',
-    };
-  })();
+  const stepAnimClass = exiting
+    ? direction === 'forward'
+      ? 'anim-step-exit-forward'
+      : 'anim-step-exit-backward'
+    : direction === 'forward'
+      ? 'anim-step-forward'
+      : 'anim-step-backward';
 
   return (
-    <div className="w-full">
-      <div className={`mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full ${titleInfo.iconTone}`}>
-        <Icon icon={titleInfo.icon} width={22} height={22} />
-      </div>
+    <div className="flex w-full min-w-0 flex-1 flex-col">
+      <div key={`${step}-${bindMode}`} className={cn('flex flex-1 flex-col', stepAnimClass)}>
+        {error && step !== 2 && (
+          <div
+            role="alert"
+            className="mb-4 flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[13px] text-[var(--err)]"
+          >
+            <Icon icon="lucide:alert-circle" width={16} height={16} className="shrink-0" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        )}
 
-      <h2 className="text-center text-[18px] font-medium leading-[1.35] text-[var(--ink-1)]">
-        {titleInfo.title}
-      </h2>
-      <p className="mt-1.5 mb-5 text-center text-[13.5px] leading-relaxed text-[var(--ink-2)]">
-        {titleInfo.subtitle}
-      </p>
+        {step === 0 && (
+          <div className="flex flex-1 flex-col justify-between">
+            <div className="m3-seg-list">
+              {(availableMethods.includes('email') || availableMethods.includes('phone')) && (
+                <button
+                  type="button"
+                  disabled={loading || totpInitLoading}
+                  onClick={() => void handleDirectEnable()}
+                  className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--accent-soft)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--accent-soft)]"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Icon icon="lucide:shield-check" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
+                    <div className="min-w-0">
+                      <div className="text-[14px] font-medium text-[var(--ink-1)]">直接启用已验证通道</div>
+                      <div className="truncate text-[12px] text-[var(--ink-2)]">
+                        {availableMethods.includes('email') ? `邮箱 ${maskedEmail}` : ''}
+                        {availableMethods.includes('email') && availableMethods.includes('phone') ? ' · ' : ''}
+                        {availableMethods.includes('phone') ? `手机 ${maskedPhone}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--accent)]" />
+                </button>
+              )}
 
-      {error && (
-        <div className="mb-4 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[13px] text-[var(--err)]">
-          {error}
-        </div>
-      )}
-
-      {step === 0 ? (
-        <div className="flex flex-col gap-3">
-          {(availableMethods.includes('email') || availableMethods.includes('phone')) && (
-            <div className="flex flex-col gap-2 rounded-[var(--rad-lg)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-ambient)]">
-              <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--ink-1)]">
-                <Icon icon="lucide:shield-check" width={16} height={16} className="text-[var(--ok)]" />
-                <span>方式一：已验证的通道直接启用</span>
-              </div>
-              <p className="text-[12.5px] leading-relaxed text-[var(--ink-2)]">
-                您已绑定并验证了：
-                {availableMethods.includes('email') && <span className="ml-1 font-medium">[邮箱: {maskedEmail}]</span>}
-                {availableMethods.includes('phone') && <span className="ml-1 font-medium">[手机: {maskedPhone}]</span>}
-                。可直接开启，登录时通过验证码进行二次认证。
-              </p>
-              <div className="mt-1">
-                <Button variant="primary" size="sm" onClick={handleDirectEnable} loading={loading} disabled={totpInitLoading}>
-                  直接启用两步验证
-                </Button>
-              </div>
-            </div>
-          )}
-
-          <div className="flex flex-col gap-2 rounded-[var(--rad-lg)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
-            <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--ink-1)]">
-              <Icon icon="lucide:smartphone" width={16} height={16} className="text-[var(--accent)]" />
-              <span>设置验证器 App (TOTP)</span>
-            </div>
-            <p className="text-[12.5px] leading-relaxed text-[var(--ink-2)]">
-              使用手机身份验证器扫描二维码绑定，生成 6 位离线动态密码（推荐）。
-            </p>
-            <div className="mt-1">
-              <Button
-                variant="secondary"
-                size="sm"
+              <button
+                type="button"
+                disabled={loading || totpInitLoading}
                 onClick={() => {
                   setBindMode('totp');
-                  initializeTOTP();
+                  void initializeTOTP();
                 }}
-                loading={totpInitLoading}
-                disabled={loading}
+                className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
               >
-                设置并绑定验证器
-              </Button>
-            </div>
-          </div>
+                <div className="flex min-w-0 items-center gap-3">
+                  <Icon icon="lucide:smartphone" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-medium text-[var(--ink-1)]">验证器 App (TOTP)</div>
+                    <div className="text-[12px] text-[var(--ink-3)]">扫码绑定离线 6 位动态密码（推荐）</div>
+                  </div>
+                </div>
+                <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
+              </button>
 
-          <div className="flex flex-col gap-2 rounded-[var(--rad-lg)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
-            <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--ink-1)]">
-              <Icon icon="lucide:phone" width={16} height={16} className="text-[var(--accent)]" />
-              <span>验证并绑定手机号</span>
-            </div>
-            <p className="text-[12.5px] leading-relaxed text-[var(--ink-2)]">
-              绑定并验证您的手机号码，通过短信验证码完成两步验证核验。
-            </p>
-            <div className="mt-1">
-              <Button
-                variant="secondary"
-                size="sm"
+              <button
+                type="button"
+                disabled={loading || totpInitLoading}
                 onClick={() => {
                   setBindMode('phone');
-                  setStep(1);
                   setInputTarget('');
                   setCode('');
+                  void animateStep(1, 'forward');
                 }}
-                loading={loading}
-                disabled={totpInitLoading}
+                className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
               >
-                去绑定手机号
-              </Button>
-            </div>
-          </div>
+                <div className="flex min-w-0 items-center gap-3">
+                  <Icon icon="lucide:phone" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-medium text-[var(--ink-1)]">绑定安全手机号</div>
+                    <div className="text-[12px] text-[var(--ink-3)]">通过短信验证码完成二次核验</div>
+                  </div>
+                </div>
+                <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
+              </button>
 
-          <div className="flex flex-col gap-2 rounded-[var(--rad-lg)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
-            <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--ink-1)]">
-              <Icon icon="lucide:mail" width={16} height={16} className="text-[var(--accent)]" />
-              <span>验证并绑定电子邮箱</span>
-            </div>
-            <p className="text-[12.5px] leading-relaxed text-[var(--ink-2)]">
-              绑定并验证您的电子邮箱地址，通过邮件验证码完成两步验证核验。
-            </p>
-            <div className="mt-1">
-              <Button
-                variant="secondary"
-                size="sm"
+              <button
+                type="button"
+                disabled={loading || totpInitLoading}
                 onClick={() => {
                   setBindMode('email');
-                  setStep(1);
                   setInputTarget('');
                   setCode('');
+                  void animateStep(1, 'forward');
                 }}
-                loading={loading}
-                disabled={totpInitLoading}
+                className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
               >
-                去绑定邮箱
-              </Button>
-            </div>
-          </div>
-        </div>
-      ) : step === 1 ? (
-        bindMode === 'totp' ? (
-          <div className="flex flex-col gap-4">
-            <div className="flex flex-col items-center rounded-[var(--rad-lg)] border border-[var(--border-default)] bg-[var(--bg-sunken)] p-4">
-              <div className="mb-3 inline-flex rounded-[var(--rad-lg-inner)] bg-white p-3">
-                <QRCodeSVG value={keyUri} size={184} level="M" />
-              </div>
-              <span className="text-center text-[12px] text-[var(--ink-3)]">
-                打开您的身份验证器应用并扫描上述二维码
-              </span>
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <span className="text-[13px] font-medium text-[var(--ink-1)]">无法扫描？手动输入密钥：</span>
-              <div className="flex items-center gap-2">
-                <code className="flex-1 truncate rounded-[var(--rad-sm)] border border-[var(--border-default)] bg-[var(--bg-sunken)] px-3 py-2 text-center font-mono text-[13px] tracking-[0.04em] text-[var(--ink-1)]">
-                  {secret}
-                </code>
-                <Button type="button" variant="secondary" size="sm" onClick={handleCopySecret}>
-                  {copied ? '已复制' : '复制'}
-                </Button>
-              </div>
-            </div>
-
-            <div className="rounded-[var(--rad-lg)] border border-dashed border-[var(--warn)]/50 bg-[var(--warn-soft)] p-3.5">
-              <div className="mb-1.5 flex items-center gap-1.5 text-[13px] font-semibold text-[var(--warn)]">
-                <Icon icon="lucide:key-round" width={15} height={15} />
-                <span>保存备份恢复码</span>
-              </div>
-              <p className="mb-2.5 text-[12px] leading-relaxed text-[var(--ink-2)]">
-                丢失手机时备份恢复码是重获账号权限的唯一凭证，请妥善保存。
-              </p>
-              <div className="mb-3 flex justify-center">
-                <Button type="button" variant="secondary" size="sm" onClick={handleDownloadBackupCodes}>
-                  <Icon icon="lucide:download" width={14} height={14} />
-                  <span>下载备份码 (.txt)</span>
-                </Button>
-              </div>
-              <div className="tnum grid grid-cols-2 gap-1.5 text-center font-mono text-[12px]">
-                {backupCodes.map((c, i) => (
-                  <div
-                    key={i}
-                    className="rounded-[var(--rad-xs)] border border-[var(--border-default)] bg-[var(--bg-surface)] py-1 text-[var(--ink-1)]"
-                  >
-                    {c}
+                <div className="flex min-w-0 items-center gap-3">
+                  <Icon icon="lucide:mail" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-medium text-[var(--ink-1)]">绑定安全电子邮箱</div>
+                    <div className="text-[12px] text-[var(--ink-3)]">通过邮件验证码完成二次核验</div>
                   </div>
-                ))}
+                </div>
+                <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
+              </button>
+            </div>
+
+            <div className="mt-auto flex items-center justify-end pt-8">
+              <AuthTransitionLink
+                href="/login"
+                direction="backward"
+                className="rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+              >
+                取消并返回登录
+              </AuthTransitionLink>
+            </div>
+          </div>
+        )}
+
+        {step === 1 && bindMode === 'totp' && (
+          <div className="flex flex-1 flex-col justify-between gap-4">
+            <div className="flex flex-col gap-4">
+              <div className="flex items-center gap-4 rounded-[var(--rad-lg)] bg-[var(--bg-sunken)]/60 p-4">
+                <div className="shrink-0 rounded-[12px] bg-white p-2.5 shadow-sm">
+                  <QRCodeSVG value={keyUri} size={116} level="M" />
+                </div>
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="text-[13px] font-medium text-[var(--ink-1)]">手动输入密钥</div>
+                  <code className="block truncate rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--ink-1)]">
+                    {secret}
+                  </code>
+                  <Button type="button" variant="secondary" size="sm" onClick={handleCopySecret}>
+                    {copied ? '已复制' : '复制密钥'}
+                  </Button>
+                </div>
+              </div>
+
+              <div className="rounded-[var(--rad-lg)] border border-dashed border-[var(--warn)]/45 bg-[var(--warn-soft)]/80 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--warn)]">
+                    <Icon icon="lucide:key-round" width={14} height={14} />
+                    <span>保存备份恢复码（仅展示一次）</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleDownloadBackupCodes}
+                    className="inline-flex cursor-pointer items-center gap-1 text-[12px] font-medium text-[var(--accent)] hover:underline"
+                  >
+                    <Icon icon="lucide:download" width={13} height={13} />
+                    <span>下载</span>
+                  </button>
+                </div>
+                <div className="tnum mt-2.5 grid grid-cols-2 gap-1.5 text-center font-mono text-[11.5px]">
+                  {backupCodes.map((c, i) => (
+                    <div
+                      key={i}
+                      className="rounded-[6px] bg-[var(--bg-surface)] py-1 text-[var(--ink-1)]"
+                    >
+                      {c}
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
 
-            <div className="flex gap-2.5">
-              <Button type="button" variant="secondary" className="flex-1" onClick={() => setStep(0)}>
+            <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-6">
+              <button
+                type="button"
+                onClick={() => void animateStep(0, 'backward')}
+                className="-ml-3.5 cursor-pointer rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+              >
                 返回选择
-              </Button>
-              <Button type="button" variant="primary" className="flex-1" onClick={() => setStep(2)}>
-                下一步，完成验证
+              </button>
+              <Button
+                type="button"
+                variant="primary"
+                size="md"
+                onClick={() => void animateStep(2, 'forward')}
+                className="h-10 min-w-[88px] px-6"
+              >
+                下一步
               </Button>
             </div>
           </div>
-        ) : (
-          <form onSubmit={handleConfirmBind} className="flex flex-col gap-4">
-            <Input
-              label={bindMode === 'phone' ? '手机号码' : '邮箱地址'}
-              name={bindMode === 'phone' ? 'tel' : 'email'}
-              type={bindMode === 'phone' ? 'tel' : 'email'}
-              inputMode={bindMode === 'phone' ? 'tel' : 'email'}
-              autoComplete={bindMode === 'phone' ? 'tel' : 'email'}
-              spellCheck={bindMode === 'phone' ? undefined : false}
-              enterKeyHint="next"
-              placeholder={bindMode === 'phone' ? '请输入您的手机号码' : '请输入您的邮箱地址'}
-              value={inputTarget}
-              onChange={(e) => setInputTarget(e.target.value.trim())}
-              required
-              autoFocus
-            />
+        )}
 
-            <div className="flex items-end gap-2">
-              <div className="min-w-0 flex-1">
-                <Input
-                  label="验证码"
-                  name="otp"
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  pattern="[0-9]{6}"
-                  enterKeyHint="done"
-                  placeholder="请输入 6 位验证码"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  maxLength={6}
-                  required
-                />
+        {step === 1 && bindMode !== 'totp' && (
+          <form onSubmit={handleConfirmBind} noValidate className="flex flex-1 flex-col justify-between">
+            <div className="flex flex-col gap-5">
+              <M3TextField
+                ref={targetRef}
+                label={bindMode === 'phone' ? '手机号码' : '邮箱地址'}
+                name={bindMode === 'phone' ? 'tel' : 'email'}
+                type={bindMode === 'phone' ? 'tel' : 'email'}
+                inputMode={bindMode === 'phone' ? 'tel' : 'email'}
+                autoComplete={bindMode === 'phone' ? 'tel' : 'email'}
+                spellCheck={bindMode === 'phone' ? undefined : false}
+                enterKeyHint="next"
+                value={inputTarget}
+                error={bindFieldErrors.target}
+                onChange={(e) => {
+                  setInputTarget(e.target.value.trim());
+                  if (bindFieldErrors.target) {
+                    setBindFieldErrors((prev) => ({ ...prev, target: undefined }));
+                  }
+                }}
+                autoFocus
+              />
+
+              <div className="flex items-start gap-2.5">
+                <div className="min-w-0 flex-1">
+                  <M3TextField
+                    ref={codeRef}
+                    label="6 位验证码"
+                    name="otp"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    pattern="[0-9]{6}"
+                    maxLength={6}
+                    enterKeyHint="done"
+                    value={code}
+                    error={bindFieldErrors.code}
+                    onChange={(e) => {
+                      setCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                      if (bindFieldErrors.code) {
+                        setBindFieldErrors((prev) => ({ ...prev, code: undefined }));
+                      }
+                    }}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={countdown > 0 || sendingCode}
+                  onClick={handleSendBindCode}
+                  className="tnum h-14 min-w-[108px] shrink-0 rounded-[4px]"
+                >
+                  {sendingCode ? '发送中…' : countdown > 0 ? `${countdown}s` : '获取验证码'}
+                </Button>
               </div>
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={countdown > 0 || sendingCode}
-                onClick={handleSendBindCode}
-                className="tnum shrink-0 min-w-[100px]"
-              >
-                {sendingCode ? '发送中…' : countdown > 0 ? `${countdown}s` : '获取验证码'}
-              </Button>
             </div>
 
-            <div className="mt-2 flex gap-2.5">
-              <Button
+            <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-8">
+              <button
                 type="button"
-                variant="secondary"
-                className="flex-1"
                 onClick={() => {
-                  setStep(0);
                   setCode('');
-                  setError('');
+                  void animateStep(0, 'backward');
                 }}
+                className="-ml-3.5 cursor-pointer rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
               >
                 返回选择
-              </Button>
+              </button>
               <Button
                 type="submit"
                 variant="primary"
-                loading={loading}
-                disabled={code.length !== 6 || !inputTarget}
-                className="flex-1"
+                size="md"
+                disabled={loading}
+                className="h-10 min-w-[88px] px-6"
               >
                 绑定并启用
               </Button>
             </div>
           </form>
-        )
-      ) : (
-        <form onSubmit={handleSubmitVerification} className="flex flex-col gap-4">
-          <div className="rounded-[var(--rad-md)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-4 text-center text-[13px] text-[var(--ink-2)]">
-            请输入身份验证器中显示的 6 位验证码以确认绑定
-          </div>
+        )}
 
-          <Input
-            label="两步验证码"
-            name="otp"
-            type="text"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            pattern="[0-9]{6}"
-            maxLength={6}
-            enterKeyHint="done"
-            placeholder="000000"
-            value={code}
-            onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-            required
-            autoFocus
-            className="tnum text-center font-mono text-[24px] tracking-[0.25em]"
-          />
+        {step === 2 && (
+          <form onSubmit={handleSubmitVerification} noValidate className="flex flex-1 flex-col justify-between">
+            <div>
+              <M3TextField
+                ref={codeRef}
+                label="6 位动态验证码"
+                name="otp"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]{6}"
+                maxLength={6}
+                enterKeyHint="done"
+                value={code}
+                error={error || undefined}
+                onChange={(e) => {
+                  setCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                  if (error) setError('');
+                }}
+                className="tnum font-mono tracking-[0.14em]"
+                autoFocus
+              />
+            </div>
 
-          <div className="flex gap-2.5">
-            <Button type="button" variant="secondary" className="flex-1" onClick={() => setStep(1)} disabled={loading}>
-              上一步
-            </Button>
-            <Button type="submit" variant="primary" loading={loading} disabled={code.length !== 6} className="flex-1">
-              验证并启用
-            </Button>
-          </div>
-        </form>
-      )}
-
-      <div className="mt-6 text-center text-[13px]">
-        <Link href="/login" className="text-[var(--ink-3)] hover:text-[var(--ink-1)]">
-          取消并返回登录
-        </Link>
+            <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-8">
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void animateStep(1, 'backward')}
+                className="-ml-3.5 cursor-pointer rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+              >
+                上一步
+              </button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="md"
+                disabled={loading}
+                className="h-10 min-w-[88px] px-6"
+              >
+                验证并启用
+              </Button>
+            </div>
+          </form>
+        )}
       </div>
     </div>
   );
