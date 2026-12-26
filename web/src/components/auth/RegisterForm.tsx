@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, type FormEvent } from 'react';
+import { useState, useEffect, useRef, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
@@ -47,6 +47,11 @@ export default function RegisterForm() {
   const [usernameAvailable, setUsernameAvailable] = useState<boolean | null>(null);
   const [usernameUnavailableReason, setUsernameUnavailableReason] = useState('');
   const [checkingUsername, setCheckingUsername] = useState(false);
+
+  const usernameRef = useRef<HTMLInputElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const confirmPasswordRef = useRef<HTMLInputElement>(null);
 
   const USERNAME_REGEX = /^[a-zA-Z0-9_]{3,30}$/;
 
@@ -117,6 +122,15 @@ export default function RegisterForm() {
     }
 
     setFieldErrors(errors);
+    if (errors.username) {
+      usernameRef.current?.focus();
+    } else if (errors.email) {
+      emailRef.current?.focus();
+    } else if (errors.password) {
+      passwordRef.current?.focus();
+    } else if (errors.confirmPassword) {
+      confirmPasswordRef.current?.focus();
+    }
     return Object.keys(errors).length === 0;
   };
 
@@ -172,9 +186,10 @@ export default function RegisterForm() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+      <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
         <div className="flex flex-col gap-1">
           <M3TextField
+            ref={usernameRef}
             label="用户名"
             name="username"
             type="text"
@@ -188,14 +203,20 @@ export default function RegisterForm() {
             onChange={(e) => {
               setUsername(e.target.value);
               setUsernameAvailable(null);
+              if (fieldErrors.username) {
+                setFieldErrors((prev) => {
+                  const next = { ...prev };
+                  delete next.username;
+                  return next;
+                });
+              }
             }}
             onBlur={handleUsernameBlur}
             error={fieldErrors.username}
-            required
             autoFocus
           />
           {username && username.length >= 3 && USERNAME_REGEX.test(username) && !fieldErrors.username && (
-            <div className="mt-0.5 pl-4 text-[12px]">
+            <div className="mt-0.5 pl-0 text-[12px]">
               {checkingUsername ? (
                 <span className="text-[var(--ink-3)]">正在校验用户名可用性…</span>
               ) : usernameAvailable === true ? (
@@ -214,6 +235,7 @@ export default function RegisterForm() {
         </div>
 
         <M3TextField
+          ref={emailRef}
           label="邮箱（选填）"
           name="email"
           type="email"
@@ -222,13 +244,23 @@ export default function RegisterForm() {
           enterKeyHint="next"
           placeholder="请输入邮箱地址"
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={(e) => {
+            setEmail(e.target.value);
+            if (fieldErrors.email) {
+              setFieldErrors((prev) => {
+                const next = { ...prev };
+                delete next.email;
+                return next;
+              });
+            }
+          }}
           error={fieldErrors.email}
         />
 
         <div className="flex flex-col gap-2">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <M3TextField
+              ref={passwordRef}
               label="密码"
               name="new-password"
               type="password"
@@ -236,11 +268,20 @@ export default function RegisterForm() {
               enterKeyHint="next"
               placeholder="至少 8 个字符"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (fieldErrors.password) {
+                  setFieldErrors((prev) => {
+                    const next = { ...prev };
+                    delete next.password;
+                    return next;
+                  });
+                }
+              }}
               error={fieldErrors.password}
-              required
             />
             <M3TextField
+              ref={confirmPasswordRef}
               label="确认密码"
               name="confirm-password"
               type="password"
@@ -248,9 +289,17 @@ export default function RegisterForm() {
               enterKeyHint="done"
               placeholder="请再次输入密码"
               value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
+              onChange={(e) => {
+                setConfirmPassword(e.target.value);
+                if (fieldErrors.confirmPassword) {
+                  setFieldErrors((prev) => {
+                    const next = { ...prev };
+                    delete next.confirmPassword;
+                    return next;
+                  });
+                }
+              }}
               error={fieldErrors.confirmPassword}
-              required
             />
           </div>
           <PasswordStrength password={password} />
@@ -281,7 +330,6 @@ export default function RegisterForm() {
             type="submit"
             variant="primary"
             size="md"
-            loading={loading}
             disabled={loading || checkingUsername || usernameAvailable === false}
             className="h-10 px-7"
           >

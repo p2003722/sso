@@ -264,11 +264,15 @@ function ConsentContent() {
 
   return (
     <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-8 sm:px-6">
-      <main className="anim-page-in relative w-full max-w-[960px] overflow-hidden rounded-[28px] bg-[var(--bg-surface)] dark:ring-1 dark:ring-white/[0.06]">
+      <main className="anim-page-in relative w-full max-w-[1040px] overflow-hidden rounded-[28px] bg-[var(--bg-surface)] dark:ring-1 dark:ring-white/[0.06]">
         {isBusy && (
           <div className="g-progress-track" role="progressbar" aria-label="正在处理授权">
-            <span className="g-progress-bar-1" />
-            <span className="g-progress-bar-2" />
+            <div className="g-progress-bar g-progress-primary">
+              <span className="g-progress-inner" />
+            </div>
+            <div className="g-progress-bar g-progress-secondary">
+              <span className="g-progress-inner" />
+            </div>
           </div>
         )}
 
@@ -283,7 +287,7 @@ function ConsentContent() {
 
         <div
           className={cn(
-            'grid grid-cols-1 items-start gap-8 p-7 transition-opacity duration-150 sm:p-10 lg:grid-cols-[0.86fr_1.14fr] lg:gap-12 lg:px-11 lg:py-10',
+            'grid grid-cols-1 items-start gap-8 p-7 transition-opacity duration-150 sm:p-9 lg:grid-cols-2 lg:gap-12',
             loading && 'pointer-events-none select-none opacity-45',
           )}
         >
@@ -472,7 +476,7 @@ function ConsentContent() {
         </div>
       </main>
 
-      <footer className="mt-4 flex w-full max-w-[960px] flex-wrap items-center justify-between gap-3 px-1 text-[12px] text-[var(--ink-3)]">
+      <footer className="mt-4 flex w-full max-w-[1040px] flex-wrap items-center justify-between gap-3 px-1 text-[12px] text-[var(--ink-3)]">
         <ThemeToggle showLabel placement="top-start" className="-ml-2" />
 
         <div className="flex flex-wrap items-center gap-5">

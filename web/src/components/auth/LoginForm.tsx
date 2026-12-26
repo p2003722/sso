@@ -78,8 +78,15 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [codeFieldErrors, setCodeFieldErrors] = useState<{ contact?: string; otp?: string }>({});
   const [passkeyStatus, setPasskeyStatus] = useState<'idle' | 'verifying' | 'failed'>('idle');
   const [forceShowPasswordLogin, setForceShowPasswordLogin] = useState(false);
+
+  const identifierRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const phoneRef = useRef<HTMLInputElement>(null);
+  const otpRef = useRef<HTMLInputElement>(null);
 
   const seamlessParam = searchParams.get('seamless');
   const modeParam = searchParams.get('mode');
@@ -144,6 +151,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     passkeyAbortRef.current?.abort();
     passkeyAbortRef.current = null;
     setError('');
+    setCodeFieldErrors({});
     setPassword('');
     setCode('');
     setPasskeyStatus('idle');
@@ -391,6 +399,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
   const transitionToStep = useCallback(
     async (nextStep: LoginStep, nextDirection: StepDirection, ms = 1800) => {
       setError('');
+      setCodeFieldErrors({});
       setBusy(true);
       await delayMs(ms);
       setBusy(false);
@@ -412,6 +421,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     const trimmed = identifierInput.trim();
     if (!trimmed) {
       setError('请输入用户名、邮箱或手机号');
+      identifierRef.current?.focus();
       return;
     }
 
@@ -435,6 +445,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       if (!data.exists) {
         setError('找不到您的 SSO 账号');
         setBusy(false);
+        requestAnimationFrame(() => identifierRef.current?.focus());
         return;
       }
 
@@ -465,6 +476,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     } catch (err) {
       setError(err instanceof Error ? err.message : '查询账号失败，请重试');
       setBusy(false);
+      requestAnimationFrame(() => identifierRef.current?.focus());
     } finally {
       setLoading(false);
     }
@@ -510,6 +522,34 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     e.preventDefault();
     abortWebOtp();
     setError('');
+    setCodeFieldErrors({});
+
+    if (step === 'password') {
+      if (!password) {
+        setError('请输入密码');
+        passwordRef.current?.focus();
+        return;
+      }
+    } else if (step === 'email_code' || step === 'sms_code') {
+      const contactValue = (step === 'email_code' ? email : phone).trim();
+      const nextErrors: { contact?: string; otp?: string } = {};
+      if (!contactValue) {
+        nextErrors.contact = step === 'email_code' ? '请输入已绑定邮箱地址' : '请输入已绑定手机号';
+      }
+      if (!code.trim()) {
+        nextErrors.otp = '请输入验证码';
+      }
+      if (nextErrors.contact || nextErrors.otp) {
+        setCodeFieldErrors(nextErrors);
+        if (nextErrors.contact) {
+          (step === 'email_code' ? emailRef : phoneRef).current?.focus();
+        } else {
+          otpRef.current?.focus();
+        }
+        return;
+      }
+    }
+
     setLoading(true);
     setBusy(true);
 
@@ -581,6 +621,9 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     } catch (err) {
       setError(err instanceof Error ? err.message : '登录失败，请重试');
       setBusy(false);
+      if (step === 'password') {
+        requestAnimationFrame(() => passwordRef.current?.focus());
+      }
     } finally {
       setLoading(false);
     }
@@ -640,8 +683,9 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
         {/* Step 1：仅输入账号（1:1 对齐 Google M3 Outlined 与右下紧凑并排按钮） */}
         {step === 'identifier' && (
-          <form onSubmit={handleIdentifySubmit} className="flex flex-col">
+          <form onSubmit={handleIdentifySubmit} noValidate className="flex flex-col">
             <M3TextField
+              ref={identifierRef}
               label="用户名、邮箱或手机号"
               name="username"
               type="text"
@@ -657,7 +701,6 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 if (error) setError('');
               }}
               autoFocus
-              required
             />
 
             <div className="mt-2.5 flex items-center">
@@ -669,30 +712,43 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
               </Link>
             </div>
 
-            <p className="mt-8 text-[13px] leading-[1.6] text-[var(--ink-2)]">
-              如非个人设备，请使用无痕模式登录。也可使用{' '}
-              <button
-                type="button"
-                onClick={() => setRelayModalOpen(true)}
-                className="cursor-pointer font-medium text-[var(--accent)] hover:underline"
-              >
-                跨端链接接力
-              </button>
-              {webAuthnSupported && (
+            <p className="mt-9 text-[13px] leading-[1.6] text-[var(--ink-2)]">
+              {webAuthnSupported ? (
                 <>
-                  {' · '}
+                  如非个人设备，请使用无痕模式。也可通过{' '}
                   <button
                     type="button"
                     onClick={() => void handlePasskeyLogin()}
                     className="cursor-pointer font-medium text-[var(--accent)] hover:underline"
                   >
-                    直接用通行密钥登录
+                    通行密钥
                   </button>
+                  {' 或 '}
+                  <button
+                    type="button"
+                    onClick={() => setRelayModalOpen(true)}
+                    className="cursor-pointer font-medium text-[var(--accent)] hover:underline"
+                  >
+                    跨端接力
+                  </button>
+                  {' 登录'}
+                </>
+              ) : (
+                <>
+                  如非个人设备，请使用无痕模式。也可通过{' '}
+                  <button
+                    type="button"
+                    onClick={() => setRelayModalOpen(true)}
+                    className="cursor-pointer font-medium text-[var(--accent)] hover:underline"
+                  >
+                    跨端接力
+                  </button>
+                  {' 快速登录'}
                 </>
               )}
             </p>
 
-            <div className="mt-8 flex flex-wrap items-center justify-end gap-4">
+            <div className="mt-10 flex flex-wrap items-center justify-end gap-5">
               {!embedded && (
                 <Link
                   href="/register"
@@ -706,7 +762,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 type="submit"
                 variant="primary"
                 size="md"
-                loading={loading}
+                disabled={loading}
                 className="h-10 px-6"
               >
                 下一步
@@ -717,7 +773,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
         {/* Step 2A：通行密钥自动验证（对齐 Google 图 1 / 图 2） */}
         {step === 'passkey' && (
-          <div className="flex min-h-[192px] flex-col justify-between gap-8 py-1">
+          <div className="flex min-h-[224px] flex-col justify-between gap-8 py-1">
             <div>
               <h2 className="text-[18px] font-medium leading-[1.35] text-[var(--ink-1)]">
                 {passkeyStatus === 'failed' ? '通行密钥验证未完成' : '正在验证您的身份…'}
@@ -756,33 +812,35 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
         {/* Step 2B：密码验证屏 */}
         {step === 'password' && (
-          <form onSubmit={handleAuthSubmit} className="flex flex-col">
-            <M3TextField
-              label="输入您的密码"
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              enterKeyHint="done"
-              value={password}
-              error={error || undefined}
-              onChange={(e) => {
-                setPassword(e.target.value);
-                if (error) setError('');
-              }}
-              autoFocus
-              required
-            />
+          <form onSubmit={handleAuthSubmit} noValidate className="flex min-h-[224px] flex-col justify-between">
+            <div>
+              <M3TextField
+                ref={passwordRef}
+                label="输入您的密码"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                enterKeyHint="done"
+                value={password}
+                error={error || undefined}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (error) setError('');
+                }}
+                autoFocus
+              />
 
-            <div className="mt-2.5 flex items-center">
-              <Link
-                href="/forgot-password"
-                className="text-[13.5px] font-medium text-[var(--accent)] hover:underline"
-              >
-                忘记密码？
-              </Link>
+              <div className="mt-2.5 flex items-center">
+                <Link
+                  href="/forgot-password"
+                  className="text-[13.5px] font-medium text-[var(--accent)] hover:underline"
+                >
+                  忘记密码？
+                </Link>
+              </div>
             </div>
 
-            <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
+            <div className="mt-10 flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={openMethodsPicker}
@@ -795,7 +853,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 type="submit"
                 variant="primary"
                 size="md"
-                loading={loading}
+                disabled={loading}
                 className="h-10 px-6"
               >
                 登录
@@ -920,9 +978,10 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
         {/* Step 2D：邮箱 / 短信验证码登录屏 */}
         {(step === 'email_code' || step === 'sms_code') && (
-          <form onSubmit={handleAuthSubmit} className="flex flex-col gap-5">
+          <form onSubmit={handleAuthSubmit} noValidate className="flex flex-col gap-5">
             {step === 'email_code' ? (
               <M3TextField
+                ref={emailRef}
                 label="邮箱"
                 name="email"
                 type="email"
@@ -931,12 +990,18 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 enterKeyHint="next"
                 placeholder={identified?.masked_email || '请输入已绑定邮箱地址'}
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
+                error={codeFieldErrors.contact}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (codeFieldErrors.contact) {
+                    setCodeFieldErrors((prev) => ({ ...prev, contact: undefined }));
+                  }
+                }}
                 autoFocus={!email}
               />
             ) : (
               <M3TextField
+                ref={phoneRef}
                 label="手机号"
                 name="tel"
                 type="tel"
@@ -945,8 +1010,13 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 enterKeyHint="next"
                 placeholder={identified?.masked_phone || '请输入已绑定手机号'}
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                required
+                error={codeFieldErrors.contact}
+                onChange={(e) => {
+                  setPhone(e.target.value);
+                  if (codeFieldErrors.contact) {
+                    setCodeFieldErrors((prev) => ({ ...prev, contact: undefined }));
+                  }
+                }}
                 autoFocus={!phone}
               />
             )}
@@ -954,6 +1024,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
             <div className="flex items-start gap-2.5">
               <div className="min-w-0 flex-1">
                 <M3TextField
+                  ref={otpRef}
                   label="验证码"
                   name="otp"
                   type="text"
@@ -963,8 +1034,13 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                   maxLength={6}
                   enterKeyHint="done"
                   value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                  required
+                  error={codeFieldErrors.otp}
+                  onChange={(e) => {
+                    setCode(e.target.value);
+                    if (codeFieldErrors.otp) {
+                      setCodeFieldErrors((prev) => ({ ...prev, otp: undefined }));
+                    }
+                  }}
                   autoFocus={Boolean(step === 'email_code' ? email : phone)}
                 />
               </div>
@@ -992,7 +1068,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 type="submit"
                 variant="primary"
                 size="md"
-                loading={loading}
+                disabled={loading}
                 className="h-10 px-6"
               >
                 登录
