@@ -912,110 +912,101 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
           </form>
         )}
 
-        {/* Step 2C：选择其他验证方式（2px 微缝清爽清单） */}
+        {/* Step 2C：选择其他验证方式（Google 纯白细线分割清单） */}
         {step === 'methods' && (
           <div className="flex flex-1 flex-col justify-between">
-            <div className="m3-seg-list">
-              {webAuthnSupported && identified?.has_passkey && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPrevVerifyStep('passkey');
-                    void transitionToStep('passkey', 'forward', 1800);
-                  }}
-                  className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <Icon icon="lucide:fingerprint" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
-                    <div className="min-w-0">
-                      <div className="text-[14px] font-medium text-[var(--ink-1)]">使用通行密钥</div>
-                      <div className="text-[12px] text-[var(--ink-3)]">通过设备指纹、面容或安全密钥验证</div>
-                    </div>
-                  </div>
-                  <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
-                </button>
-              )}
+            <div>
+              <p className="mb-2 text-[16px] font-normal leading-[1.5] text-[var(--ink-1)]">
+                选择您想要使用的登录方式：
+              </p>
 
-              {identified?.has_password !== false && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPrevVerifyStep('password');
-                    void transitionToStep('password', 'forward', 1800);
-                  }}
-                  className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <Icon icon="lucide:key-round" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
+              <div className="divide-y divide-[var(--border-hairline)] border-b border-[var(--border-hairline)]">
+                {webAuthnSupported && identified?.has_passkey && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrevVerifyStep('passkey');
+                      void transitionToStep('passkey', 'forward', 1800);
+                    }}
+                    className="flex w-full cursor-pointer items-start gap-4 rounded-[4px] px-2 py-4 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75"
+                  >
+                    <Icon icon="lucide:fingerprint" width={20} height={20} className="mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
                     <div className="min-w-0">
-                      <div className="text-[14px] font-medium text-[var(--ink-1)]">输入密码</div>
-                      <div className="text-[12px] text-[var(--ink-3)]">使用已设置的账号登录密码</div>
+                      <div className="text-[15px] font-medium leading-[1.4] text-[var(--ink-1)]">使用您的通行密钥</div>
+                      <div className="mt-1 text-[13px] leading-[1.45] text-[var(--ink-2)]">通过设备指纹、面容或安全密钥验证</div>
                     </div>
-                  </div>
-                  <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
-                </button>
-              )}
+                  </button>
+                )}
 
-              {identified?.has_email && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCode('');
-                    setPrevVerifyStep('email_code');
-                    void transitionToStep('email_code', 'forward', 1800);
-                  }}
-                  className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <Icon icon="lucide:mail" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
+                {identified?.has_password !== false && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrevVerifyStep('password');
+                      void transitionToStep('password', 'forward', 1800);
+                    }}
+                    className="flex w-full cursor-pointer items-start gap-4 rounded-[4px] px-2 py-4 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75"
+                  >
+                    <Icon icon="lucide:key-round" width={20} height={20} className="mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
                     <div className="min-w-0">
-                      <div className="text-[14px] font-medium text-[var(--ink-1)]">邮箱验证码</div>
-                      <div className="truncate text-[12px] text-[var(--ink-3)]">
+                      <div className="text-[15px] font-medium leading-[1.4] text-[var(--ink-1)]">输入密码</div>
+                      <div className="mt-1 text-[13px] leading-[1.45] text-[var(--ink-2)]">使用已设置的账号登录密码</div>
+                    </div>
+                  </button>
+                )}
+
+                {identified?.has_email && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCode('');
+                      setPrevVerifyStep('email_code');
+                      void transitionToStep('email_code', 'forward', 1800);
+                    }}
+                    className="flex w-full cursor-pointer items-start gap-4 rounded-[4px] px-2 py-4 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75"
+                  >
+                    <Icon icon="lucide:mail" width={20} height={20} className="mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <div className="text-[15px] font-medium leading-[1.4] text-[var(--ink-1)]">邮箱验证码</div>
+                      <div className="mt-1 truncate text-[13px] leading-[1.45] text-[var(--ink-2)]">
                         {identified?.masked_email || '使用已绑定邮箱接收验证码'}
                       </div>
                     </div>
-                  </div>
-                  <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
-                </button>
-              )}
+                  </button>
+                )}
 
-              {identified?.has_phone && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCode('');
-                    setPrevVerifyStep('sms_code');
-                    void transitionToStep('sms_code', 'forward', 1800);
-                  }}
-                  className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <Icon icon="lucide:smartphone" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
+                {identified?.has_phone && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCode('');
+                      setPrevVerifyStep('sms_code');
+                      void transitionToStep('sms_code', 'forward', 1800);
+                    }}
+                    className="flex w-full cursor-pointer items-start gap-4 rounded-[4px] px-2 py-4 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75"
+                  >
+                    <Icon icon="lucide:smartphone" width={20} height={20} className="mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
                     <div className="min-w-0">
-                      <div className="text-[14px] font-medium text-[var(--ink-1)]">短信验证码</div>
-                      <div className="truncate text-[12px] text-[var(--ink-3)]">
+                      <div className="text-[15px] font-medium leading-[1.4] text-[var(--ink-1)]">短信验证码</div>
+                      <div className="mt-1 truncate text-[13px] leading-[1.45] text-[var(--ink-2)]">
                         {identified?.masked_phone || '使用已绑定手机号接收验证码'}
                       </div>
                     </div>
-                  </div>
-                  <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
-                </button>
-              )}
+                  </button>
+                )}
 
-              <button
-                type="button"
-                onClick={() => setRelayModalOpen(true)}
-                className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <Icon icon="lucide:qr-code" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
+                <button
+                  type="button"
+                  onClick={() => setRelayModalOpen(true)}
+                  className="flex w-full cursor-pointer items-start gap-4 rounded-[4px] px-2 py-4 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75"
+                >
+                  <Icon icon="lucide:qr-code" width={20} height={20} className="mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
                   <div className="min-w-0">
-                    <div className="text-[14px] font-medium text-[var(--ink-1)]">跨端链接接力</div>
-                    <div className="text-[12px] text-[var(--ink-3)]">在已登录设备上扫码或打开链接批准</div>
+                    <div className="text-[15px] font-medium leading-[1.4] text-[var(--ink-1)]">跨端链接接力</div>
+                    <div className="mt-1 text-[13px] leading-[1.45] text-[var(--ink-2)]">在已登录设备上扫码或打开链接批准</div>
                   </div>
-                </div>
-                <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
-              </button>
+                </button>
+              </div>
             </div>
 
             <div className="mt-auto flex items-center pt-8">

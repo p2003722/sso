@@ -9,7 +9,6 @@ import {
   useAuthCard,
   waitMinTransition,
   delayMs,
-  AuthTransitionLink,
 } from '@/contexts/AuthCardContext';
 import {
   validateRedirect,
@@ -25,11 +24,17 @@ import { useWebOTP } from '@/hooks/useWebOTP';
 
 type VerifyMethod = 'totp' | 'phone' | 'email';
 
+interface AccountSummary {
+  label: string;
+  displayName: string;
+  avatarUrl: string;
+}
+
 function TwoFactorForm() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const { refreshUser } = useAuth();
-  const { setBusy, setHeaderOverride } = useAuthCard();
+  const { setBusy, claimNavigationBusy, setHeaderOverride, navigateWithTransition } = useAuthCard();
 
   const userId = searchParams.get('user_id') || '';
   const tempToken = searchParams.get('temp_token') || '';
@@ -39,17 +44,25 @@ function TwoFactorForm() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(() => (!userId || !tempToken ? '缺少认证参数，请返回登录' : ''));
   const [isBackupMode, setIsBackupMode] = useState(false);
-  const [showMethods, setShowMethods] = useState(false);
+  // 默认进入 Google 式「选择您想要使用的登录方式：」清单页
+  const [showMethods, setShowMethods] = useState(true);
+  const [methodsLoaded, setMethodsLoaded] = useState(false);
   const [direction, setDirection] = useState<'forward' | 'backward'>('forward');
   const [exiting, setExiting] = useState(false);
 
   const [availableMethods, setAvailableMethods] = useState<string[]>([]);
-  const [selectedMethod, setSelectedMethod] = useState<VerifyMethod>('totp');
+  const [selectedMethod, setSelectedMethod] = useState<VerifyMethod>('email');
   const [maskedPhone, setMaskedPhone] = useState('');
   const [maskedEmail, setMaskedEmail] = useState('');
   const [countdown, setCountdown] = useState(0);
   const [sendingCode, setSendingCode] = useState(false);
   const [hasPasskey, setHasPasskey] = useState(false);
+  const [hasBackupCodes, setHasBackupCodes] = useState(false);
+  const [accountInfo, setAccountInfo] = useState<AccountSummary>({
+    label: '',
+    displayName: '',
+    avatarUrl: '',
+  });
   const [smsOtpTrigger, setSmsOtpTrigger] = useState(0);
 
   const codeRef = useRef<HTMLInputElement>(null);
@@ -65,27 +78,48 @@ function TwoFactorForm() {
       return;
     }
 
+    // 首帧声明接管从登录页延续过来的进度条，避免加载方式列表前闪断
+    claimNavigationBusy();
+    let active = true;
+
     fetch(
       `/api/auth/2fa/methods?user_id=${encodeURIComponent(userId)}&temp_token=${encodeURIComponent(tempToken)}`,
+      { credentials: 'include' },
     )
       .then((res) => {
         if (!res.ok) throw new Error('获取两步验证方式失败');
         return res.json();
       })
       .then((data) => {
+        if (!active) return;
         const methods = (data.methods || []) as string[];
         setAvailableMethods(methods);
         setMaskedPhone(data.masked_phone || '');
         setMaskedEmail(data.masked_email || '');
         setHasPasskey(Boolean(data.has_passkey));
+        setHasBackupCodes(Boolean(data.has_backup_codes));
+        setAccountInfo({
+          label: typeof data.account_label === 'string' ? data.account_label : '',
+          displayName: typeof data.display_name === 'string' ? data.display_name : '',
+          avatarUrl: typeof data.avatar_url === 'string' ? data.avatar_url : '',
+        });
         if (methods.length > 0) {
           setSelectedMethod(methods[0] as VerifyMethod);
         }
+        setMethodsLoaded(true);
+        setBusy(false);
       })
       .catch((err) => {
+        if (!active) return;
         setError(err instanceof Error ? err.message : '获取两步验证配置失败，请刷新页面');
+        setMethodsLoaded(true);
+        setBusy(false);
       });
-  }, [userId, tempToken]);
+
+    return () => {
+      active = false;
+    };
+  }, [claimNavigationBusy, setBusy, tempToken, userId]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
@@ -96,17 +130,28 @@ function TwoFactorForm() {
   }, [countdown]);
 
   useEffect(() => {
+    if (!methodsLoaded && !error) return;
+
+    const accountChip = accountInfo.label
+      ? {
+          label: accountInfo.label,
+          name: accountInfo.displayName || accountInfo.label,
+          avatarUrl: accountInfo.avatarUrl,
+          onClick: () => void navigateWithTransition('/login', 'backward', 900),
+        }
+      : null;
+
     if (showMethods) {
       setHeaderOverride({
         title: '两步验证',
-        subtitle: '选择一种方式确认是您本人在操作',
-        accountChip: null,
+        subtitle: '为了保护您的账号安全，SSO 希望确认是您本人在尝试登录',
+        accountChip,
       });
     } else if (isBackupMode) {
       setHeaderOverride({
         title: '两步验证',
-        subtitle: '请输入您的 8 位备份恢复码',
-        accountChip: null,
+        subtitle: '请输入预先保存的 8 位一次性备份恢复码',
+        accountChip,
       });
     } else {
       setHeaderOverride({
@@ -117,10 +162,23 @@ function TwoFactorForm() {
             : selectedMethod === 'phone'
               ? `验证码将发送至已绑定手机号 ${maskedPhone}`
               : `验证码将发送至已绑定邮箱 ${maskedEmail}`,
-        accountChip: null,
+        accountChip,
       });
     }
-  }, [isBackupMode, maskedEmail, maskedPhone, selectedMethod, setHeaderOverride, showMethods]);
+  }, [
+    accountInfo.avatarUrl,
+    accountInfo.displayName,
+    accountInfo.label,
+    error,
+    isBackupMode,
+    maskedEmail,
+    maskedPhone,
+    methodsLoaded,
+    navigateWithTransition,
+    selectedMethod,
+    setHeaderOverride,
+    showMethods,
+  ]);
 
   const animateView = async (fn: () => void, dir: 'forward' | 'backward' = 'forward') => {
     setError('');
@@ -284,6 +342,10 @@ function TwoFactorForm() {
       ? 'anim-step-forward'
       : 'anim-step-backward';
 
+  if (!methodsLoaded && !error) {
+    return <div className="flex-1" />;
+  }
+
   return (
     <div className="flex w-full min-w-0 flex-1 flex-col">
       <div
@@ -291,28 +353,57 @@ function TwoFactorForm() {
         className={cn('flex flex-1 flex-col', stepAnimClass)}
       >
         {showMethods ? (
-          <div className="flex flex-1 flex-col justify-between">
-            <div className="m3-seg-list">
+          <div className="flex flex-1 flex-col">
+            <p className="mb-2 text-[16px] font-normal leading-[1.5] text-[var(--ink-1)]">
+              选择您想要使用的登录方式：
+            </p>
+
+            {error && (
+              <p
+                role="alert"
+                className="mb-3 flex items-center gap-1.5 text-[12.5px] text-[var(--err)]"
+              >
+                <Icon
+                  icon="lucide:alert-circle"
+                  width={14}
+                  height={14}
+                  className="shrink-0"
+                  aria-hidden="true"
+                />
+                <span>{error}</span>
+              </p>
+            )}
+
+            <div className="divide-y divide-[var(--border-hairline)] border-b border-[var(--border-hairline)]">
               {hasPasskey && (
                 <button
                   type="button"
+                  disabled={loading}
                   onClick={() => void handlePasskey2FA()}
-                  className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                  className="flex w-full cursor-pointer items-start gap-4 rounded-[4px] px-2 py-4 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75 disabled:pointer-events-none disabled:opacity-50"
                 >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <Icon icon="lucide:fingerprint" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
-                    <div className="min-w-0">
-                      <div className="text-[14px] font-medium text-[var(--ink-1)]">通行密钥快速验证</div>
-                      <div className="text-[12px] text-[var(--ink-3)]">通过设备指纹、面容或安全密钥完成验证</div>
+                  <Icon
+                    icon="lucide:key-round"
+                    width={20}
+                    height={20}
+                    className="mt-0.5 shrink-0 text-[var(--accent)]"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[15px] font-medium leading-[1.4] text-[var(--ink-1)]">
+                      使用您的通行密钥
+                    </div>
+                    <div className="mt-1 text-[13px] leading-[1.45] text-[var(--ink-2)]">
+                      通过设备指纹、面容或安全密钥完成验证
                     </div>
                   </div>
-                  <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
                 </button>
               )}
 
               {availableMethods.includes('totp') && (
                 <button
                   type="button"
+                  disabled={loading}
                   onClick={() =>
                     void animateView(() => {
                       setIsBackupMode(false);
@@ -321,22 +412,30 @@ function TwoFactorForm() {
                       setShowMethods(false);
                     })
                   }
-                  className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                  className="flex w-full cursor-pointer items-start gap-4 rounded-[4px] px-2 py-4 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75 disabled:pointer-events-none disabled:opacity-50"
                 >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <Icon icon="lucide:shield-check" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
-                    <div className="min-w-0">
-                      <div className="text-[14px] font-medium text-[var(--ink-1)]">身份验证器 App</div>
-                      <div className="text-[12px] text-[var(--ink-3)]">输入 6 位动态验证码</div>
+                  <Icon
+                    icon="lucide:qr-code"
+                    width={20}
+                    height={20}
+                    className="mt-0.5 shrink-0 text-[var(--accent)]"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[15px] font-medium leading-[1.4] text-[var(--ink-1)]">
+                      从身份验证器应用获取验证码
+                    </div>
+                    <div className="mt-1 text-[13px] leading-[1.45] text-[var(--ink-2)]">
+                      输入身份验证器应用显示的 6 位动态验证码
                     </div>
                   </div>
-                  <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
                 </button>
               )}
 
               {availableMethods.includes('phone') && (
                 <button
                   type="button"
+                  disabled={loading}
                   onClick={() =>
                     void animateView(() => {
                       setIsBackupMode(false);
@@ -345,22 +444,30 @@ function TwoFactorForm() {
                       setShowMethods(false);
                     })
                   }
-                  className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                  className="flex w-full cursor-pointer items-start gap-4 rounded-[4px] px-2 py-4 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75 disabled:pointer-events-none disabled:opacity-50"
                 >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <Icon icon="lucide:smartphone" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
-                    <div className="min-w-0">
-                      <div className="text-[14px] font-medium text-[var(--ink-1)]">短信验证码</div>
-                      <div className="truncate text-[12px] text-[var(--ink-3)]">{maskedPhone}</div>
+                  <Icon
+                    icon="lucide:message-square"
+                    width={20}
+                    height={20}
+                    className="mt-0.5 shrink-0 text-[var(--accent)]"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[15px] font-medium leading-[1.4] text-[var(--ink-1)]">
+                      通过 {maskedPhone} 接收验证码
+                    </div>
+                    <div className="mt-1 text-[13px] leading-[1.45] text-[var(--ink-2)]">
+                      用于进行两步验证的手机号码
                     </div>
                   </div>
-                  <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
                 </button>
               )}
 
               {availableMethods.includes('email') && (
                 <button
                   type="button"
+                  disabled={loading}
                   onClick={() =>
                     void animateView(() => {
                       setIsBackupMode(false);
@@ -369,48 +476,75 @@ function TwoFactorForm() {
                       setShowMethods(false);
                     })
                   }
-                  className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                  className="flex w-full cursor-pointer items-start gap-4 rounded-[4px] px-2 py-4 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75 disabled:pointer-events-none disabled:opacity-50"
                 >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <Icon icon="lucide:mail" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
-                    <div className="min-w-0">
-                      <div className="text-[14px] font-medium text-[var(--ink-1)]">邮箱验证码</div>
-                      <div className="truncate text-[12px] text-[var(--ink-3)]">{maskedEmail}</div>
+                  <Icon
+                    icon="lucide:mail"
+                    width={20}
+                    height={20}
+                    className="mt-0.5 shrink-0 text-[var(--accent)]"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[15px] font-medium leading-[1.4] text-[var(--ink-1)]">
+                      通过 {maskedEmail} 接收验证码
+                    </div>
+                    <div className="mt-1 text-[13px] leading-[1.45] text-[var(--ink-2)]">
+                      用于进行两步验证的电子邮箱
                     </div>
                   </div>
-                  <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
+                </button>
+              )}
+
+              {hasBackupCodes && (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() =>
+                    void animateView(() => {
+                      setIsBackupMode(true);
+                      setCode('');
+                      setShowMethods(false);
+                    })
+                  }
+                  className="flex w-full cursor-pointer items-start gap-4 rounded-[4px] px-2 py-4 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75 disabled:pointer-events-none disabled:opacity-50"
+                >
+                  <Icon
+                    icon="lucide:lock"
+                    width={20}
+                    height={20}
+                    className="mt-0.5 shrink-0 text-[var(--accent)]"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[15px] font-medium leading-[1.4] text-[var(--ink-1)]">
+                      使用一次性备份恢复码
+                    </div>
+                    <div className="mt-1 text-[13px] leading-[1.45] text-[var(--ink-2)]">
+                      输入预先保存的 8 位一次性恢复码
+                    </div>
+                  </div>
                 </button>
               )}
 
               <button
                 type="button"
-                onClick={() =>
-                  void animateView(() => {
-                    setIsBackupMode(true);
-                    setCode('');
-                    setShowMethods(false);
-                  })
-                }
-                className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                disabled={loading}
+                onClick={() => void navigateWithTransition('/login', 'backward', 900)}
+                className="flex w-full cursor-pointer items-start gap-4 rounded-[4px] px-2 py-4 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75 disabled:pointer-events-none disabled:opacity-50"
               >
-                <div className="flex min-w-0 items-center gap-3">
-                  <Icon icon="lucide:key-round" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
-                  <div className="min-w-0">
-                    <div className="text-[14px] font-medium text-[var(--ink-1)]">使用备份恢复码</div>
-                    <div className="text-[12px] text-[var(--ink-3)]">输入保存的 8 位一次性恢复码</div>
+                <Icon
+                  icon="lucide:circle-help"
+                  width={20}
+                  height={20}
+                  className="mt-0.5 shrink-0 text-[var(--accent)]"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <div className="text-[15px] font-medium leading-[1.4] text-[var(--ink-1)]">
+                    返回登录或切换其他账号
                   </div>
                 </div>
-                <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
-              </button>
-            </div>
-
-            <div className="mt-auto flex items-center pt-8">
-              <button
-                type="button"
-                onClick={() => void animateView(() => setShowMethods(false), 'backward')}
-                className="-ml-3.5 cursor-pointer rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
-              >
-                返回
               </button>
             </div>
           </div>
@@ -459,34 +593,28 @@ function TwoFactorForm() {
                 )}
               </div>
 
-              <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    void animateView(() => {
-                      setIsBackupMode((v) => !v);
-                      setCode('');
-                    })
-                  }
-                  className="g-inline-link text-[14px]"
-                >
-                  {isBackupMode ? '改用动态验证码' : '使用备份恢复码'}
-                </button>
-
-                <AuthTransitionLink
-                  href="/login"
-                  direction="backward"
-                  className="g-inline-link text-[14px]"
-                >
-                  返回登录
-                </AuthTransitionLink>
-              </div>
+              {hasBackupCodes && (selectedMethod === 'totp' || isBackupMode) && (
+                <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void animateView(() => {
+                        setIsBackupMode((v) => !v);
+                        setCode('');
+                      })
+                    }
+                    className="g-inline-link text-[14px]"
+                  >
+                    {isBackupMode ? '改用动态验证码' : '使用备份恢复码'}
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-8">
               <button
                 type="button"
-                onClick={() => void animateView(() => setShowMethods(true), 'forward')}
+                onClick={() => void animateView(() => setShowMethods(true), 'backward')}
                 className="-ml-3.5 cursor-pointer rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
               >
                 尝试其他方式
@@ -511,7 +639,7 @@ function TwoFactorForm() {
 
 export default function TwoFactorPage() {
   return (
-    <Suspense>
+    <Suspense fallback={null}>
       <TwoFactorForm />
     </Suspense>
   );

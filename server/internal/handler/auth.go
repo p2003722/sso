@@ -1814,11 +1814,28 @@ func (h *AuthHandler) Get2FAMethods(w http.ResponseWriter, r *http.Request) {
 	h.db.Model(&database.UserPasskey{}).Where("user_id = ?", user.ID).Count(&pkCount)
 	hasPasskey := pkCount > 0
 
+	hasBackupCodes := false
+	if user.TwoFactorBackupCodes != "" {
+		var backupCodes []string
+		if err := json.Unmarshal([]byte(user.TwoFactorBackupCodes), &backupCodes); err == nil && len(backupCodes) > 0 {
+			hasBackupCodes = true
+		}
+	}
+
+	accountLabel := user.Username
+	if user.Email != "" {
+		accountLabel = user.Email
+	}
+
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"methods":      methods,
-		"masked_phone": MaskPhone(user.Phone),
-		"masked_email": MaskEmail(user.Email),
-		"has_passkey":  hasPasskey,
+		"methods":          methods,
+		"masked_phone":     MaskPhone(user.Phone),
+		"masked_email":     MaskEmail(user.Email),
+		"has_passkey":      hasPasskey,
+		"has_backup_codes": hasBackupCodes,
+		"account_label":    accountLabel,
+		"display_name":     user.DisplayName,
+		"avatar_url":       user.AvatarURL,
 	})
 }
 

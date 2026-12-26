@@ -665,49 +665,62 @@ function ForgotPasswordContent() {
 
         {step === 1 && (
           <div className="flex flex-1 flex-col justify-between">
-            <div className="m3-seg-list">
-              {methods.map((method) => {
-                const meta =
-                  method === 'phone'
-                    ? {
-                        icon: 'lucide:smartphone',
-                        title: '短信验证码',
-                        desc: maskedPhone || '向已绑定手机号发送验证码',
-                      }
-                    : method === 'email'
-                      ? {
-                          icon: 'lucide:mail',
-                          title: '邮箱验证码',
-                          desc: maskedEmail || '向已绑定邮箱发送验证码',
-                        }
-                      : {
-                          icon: 'lucide:shield-check',
-                          title: '身份验证器 App',
-                          desc: '输入 6 位离线动态验证码',
-                        };
+            <div>
+              <p className="mb-2 text-[16px] font-normal leading-[1.5] text-[var(--ink-1)]">
+                选择您想要使用的验证方式：
+              </p>
 
-                return (
-                  <button
-                    key={method}
-                    type="button"
-                    onClick={() => {
-                      setSelectedMethod(method);
-                      setCode('');
-                      void animateStep(2, 'forward', 1200);
-                    }}
-                    className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <Icon icon={meta.icon} width={18} height={18} className="shrink-0 text-[var(--accent)]" />
+              <div className="divide-y divide-[var(--border-hairline)] border-b border-[var(--border-hairline)]">
+                {methods.map((method) => {
+                  const meta =
+                    method === 'phone'
+                      ? {
+                          icon: 'lucide:smartphone',
+                          title: '短信验证码',
+                          desc: maskedPhone || '向已绑定手机号发送验证码',
+                        }
+                      : method === 'email'
+                        ? {
+                            icon: 'lucide:mail',
+                            title: '邮箱验证码',
+                            desc: maskedEmail || '向已绑定邮箱发送验证码',
+                          }
+                        : {
+                            icon: 'lucide:qr-code',
+                            title: '从身份验证器应用获取验证码',
+                            desc: '输入 6 位离线动态验证码',
+                          };
+
+                  return (
+                    <button
+                      key={method}
+                      type="button"
+                      onClick={() => {
+                        setSelectedMethod(method);
+                        setCode('');
+                        void animateStep(2, 'forward', 1200);
+                      }}
+                      className="flex w-full cursor-pointer items-start gap-4 rounded-[4px] px-2 py-4 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75"
+                    >
+                      <Icon
+                        icon={meta.icon}
+                        width={20}
+                        height={20}
+                        className="mt-0.5 shrink-0 text-[var(--accent)]"
+                        aria-hidden="true"
+                      />
                       <div className="min-w-0">
-                        <div className="text-[14px] font-medium text-[var(--ink-1)]">{meta.title}</div>
-                        <div className="truncate text-[12px] text-[var(--ink-3)]">{meta.desc}</div>
+                        <div className="text-[15px] font-medium leading-[1.4] text-[var(--ink-1)]">
+                          {meta.title}
+                        </div>
+                        <div className="mt-1 truncate text-[13px] leading-[1.45] text-[var(--ink-2)]">
+                          {meta.desc}
+                        </div>
                       </div>
-                    </div>
-                    <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
-                  </button>
-                );
-              })}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="mt-auto flex items-center pt-8">
