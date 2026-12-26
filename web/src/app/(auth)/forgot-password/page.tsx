@@ -1,10 +1,12 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback, type FormEvent } from 'react';
+import { useState, useEffect, useRef, useCallback, Suspense, type FormEvent } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import M3TextField from '@/components/ui/M3TextField';
 import Button from '@/components/ui/Button';
 import PasswordStrength from '@/components/ui/PasswordStrength';
+import { validatePasswordPolicy } from '@/lib/password';
 import {
   useAuthCard,
   waitMinTransition,
@@ -16,15 +18,18 @@ import { cn } from '@/lib/utils';
 
 type StepDirection = 'forward' | 'backward';
 
-export default function ForgotPasswordPage() {
-  const { setBusy, setHeaderOverride } = useAuthCard();
+function ForgotPasswordContent() {
+  const searchParams = useSearchParams();
+  const initialAccount = (searchParams.get('account') || searchParams.get('identifier') || '').trim();
+  const { setBusy, claimNavigationBusy, setHeaderOverride } = useAuthCard();
 
   const [mode, setMode] = useState<'self' | 'admin_code'>('self');
   const [step, setStep] = useState<0 | 1 | 2 | 3 | 4>(0);
   const [direction, setDirection] = useState<StepDirection>('forward');
   const [exiting, setExiting] = useState(false);
+  const [autoInitializing, setAutoInitializing] = useState(Boolean(initialAccount));
 
-  const [identifier, setIdentifier] = useState('');
+  const [identifier, setIdentifier] = useState(initialAccount);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -45,7 +50,7 @@ export default function ForgotPasswordPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [pwErrors, setPwErrors] = useState<{ password?: string; confirm?: string }>({});
 
-  const [adminIdentifier, setAdminIdentifier] = useState('');
+  const [adminIdentifier, setAdminIdentifier] = useState(initialAccount);
   const [adminCode, setAdminCode] = useState('');
   const [adminNewPassword, setAdminNewPassword] = useState('');
   const [adminConfirmPassword, setAdminConfirmPassword] = useState('');
@@ -64,6 +69,7 @@ export default function ForgotPasswordPage() {
   const adminCodeRef = useRef<HTMLInputElement>(null);
   const adminPasswordRef = useRef<HTMLInputElement>(null);
   const adminConfirmRef = useRef<HTMLInputElement>(null);
+  const autoInitRef = useRef(false);
 
   const { abort: abortWebOtp } = useWebOTP({
     active: step === 2 && selectedMethod === 'phone',
@@ -100,6 +106,9 @@ export default function ForgotPasswordPage() {
     async (nextMode: 'self' | 'admin_code') => {
       setError('');
       setAdminErrors({});
+      if (nextMode === 'admin_code' && !adminIdentifier.trim() && identifier.trim()) {
+        setAdminIdentifier(identifier.trim());
+      }
       setBusy(true);
       await delayMs(900);
       setDirection(nextMode === 'admin_code' ? 'forward' : 'backward');
@@ -109,11 +118,12 @@ export default function ForgotPasswordPage() {
       setExiting(false);
       setBusy(false);
     },
-    [setBusy],
+    [adminIdentifier, identifier, setBusy],
   );
 
   // 动态同步左栏标题、副标题与账号切换药丸（零右栏重复 h2）
   useEffect(() => {
+    if (autoInitializing) return;
     const chip =
       step >= 1 && step <= 3 && identifier.trim()
         ? {
@@ -165,59 +175,89 @@ export default function ForgotPasswordPage() {
         accountChip: null,
       });
     }
-  }, [animateStep, identifier, maskedEmail, maskedPhone, mode, selectedMethod, setHeaderOverride, step]);
+  }, [animateStep, autoInitializing, identifier, maskedEmail, maskedPhone, mode, selectedMethod, setHeaderOverride, step]);
+
+  const runInit = useCallback(
+    async (target: string, minWaitMs = 2000, seamless = false) => {
+      const trimmed = target.trim();
+      if (!trimmed) {
+        setAutoInitializing(false);
+        setError('请输入用户名、邮箱或手机号');
+        identifierRef.current?.focus();
+        return;
+      }
+      setError('');
+      setLoading(true);
+      setBusy(true);
+
+      try {
+        const res = await waitMinTransition(
+          fetch('/api/auth/forgot-password/init', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ identifier: trimmed }),
+          }),
+          minWaitMs,
+        );
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || '账号验证失败，请重试');
+        }
+
+        const availableMethods = (data.methods || []) as string[];
+        if (availableMethods.length === 0) {
+          throw new Error('该账号未绑定任何验证方式，请联系管理员');
+        }
+
+        setUserId(data.user_id);
+        setTempToken(data.temp_token);
+        setMethods(availableMethods);
+        setMaskedPhone(data.masked_phone || '');
+        setMaskedEmail(data.masked_email || '');
+        setSelectedMethod(availableMethods[0]);
+
+        setDirection('forward');
+        if (seamless) {
+          setAutoInitializing(false);
+          setStep(1);
+          setBusy(false);
+        } else {
+          setExiting(true);
+          await delayMs(180);
+          setStep(1);
+          setExiting(false);
+          setBusy(false);
+        }
+      } catch (err) {
+        setAutoInitializing(false);
+        setError(err instanceof Error ? err.message : '操作失败，请稍后重试');
+        setBusy(false);
+        requestAnimationFrame(() => identifierRef.current?.focus());
+      } finally {
+        setLoading(false);
+      }
+    },
+    [setBusy],
+  );
+
+  // 若登录页已透传账号参数，首帧立即声明接管跨页进度条并在微任务中无缝查询验证方式
+  useEffect(() => {
+    if (!initialAccount || autoInitRef.current) return;
+    claimNavigationBusy();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled || autoInitRef.current) return;
+      autoInitRef.current = true;
+      void runInit(initialAccount, 0, true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [claimNavigationBusy, initialAccount, runInit]);
 
   const handleInit = async (e: FormEvent) => {
     e.preventDefault();
-    const trimmed = identifier.trim();
-    if (!trimmed) {
-      setError('请输入用户名、邮箱或手机号');
-      identifierRef.current?.focus();
-      return;
-    }
-    setError('');
-    setLoading(true);
-    setBusy(true);
-
-    try {
-      const res = await waitMinTransition(
-        fetch('/api/auth/forgot-password/init', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ identifier: trimmed }),
-        }),
-        2000,
-      );
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || '账号验证失败，请重试');
-      }
-
-      const availableMethods = (data.methods || []) as string[];
-      if (availableMethods.length === 0) {
-        throw new Error('该账号未绑定任何验证方式，请联系管理员');
-      }
-
-      setUserId(data.user_id);
-      setTempToken(data.temp_token);
-      setMethods(availableMethods);
-      setMaskedPhone(data.masked_phone || '');
-      setMaskedEmail(data.masked_email || '');
-      setSelectedMethod(availableMethods[0]);
-
-      setDirection('forward');
-      setExiting(true);
-      await delayMs(180);
-      setStep(1);
-      setExiting(false);
-      setBusy(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '操作失败，请稍后重试');
-      setBusy(false);
-      requestAnimationFrame(() => identifierRef.current?.focus());
-    } finally {
-      setLoading(false);
-    }
+    await runInit(identifier, 2000);
   };
 
   const handleSendCode = async () => {
@@ -300,8 +340,9 @@ export default function ForgotPasswordPage() {
   const handleResetPassword = async (e: FormEvent) => {
     e.preventDefault();
     const nextErrors: { password?: string; confirm?: string } = {};
-    if (newPassword.length < 8) {
-      nextErrors.password = '密码长度不能少于 8 位';
+    const passwordError = validatePasswordPolicy(newPassword);
+    if (passwordError) {
+      nextErrors.password = passwordError;
     }
     if (newPassword !== confirmPassword) {
       nextErrors.confirm = '两次输入的密码不一致';
@@ -345,7 +386,13 @@ export default function ForgotPasswordPage() {
       setExiting(false);
       setBusy(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '重置失败，请重试');
+      const msg = err instanceof Error ? err.message : '重置失败，请重试';
+      if (msg.includes('密码')) {
+        setPwErrors((prev) => ({ ...prev, password: msg }));
+        requestAnimationFrame(() => newPasswordRef.current?.focus());
+      } else {
+        setError(msg);
+      }
       setBusy(false);
     } finally {
       setLoading(false);
@@ -372,8 +419,9 @@ export default function ForgotPasswordPage() {
     if (!cleanedCode) {
       nextErrors.code = '请输入管理员提供的密码重置码';
     }
-    if (adminNewPassword.length < 8) {
-      nextErrors.password = '密码长度不能少于 8 位';
+    const adminPasswordError = validatePasswordPolicy(adminNewPassword);
+    if (adminPasswordError) {
+      nextErrors.password = adminPasswordError;
     }
     if (adminNewPassword !== adminConfirmPassword) {
       nextErrors.confirm = '两次输入的密码不一致';
@@ -417,9 +465,15 @@ export default function ForgotPasswordPage() {
       setExiting(false);
       setBusy(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '重置失败，请重试');
+      const msg = err instanceof Error ? err.message : '重置失败，请重试';
+      if (msg.includes('密码')) {
+        setAdminErrors((prev) => ({ ...prev, password: msg }));
+        requestAnimationFrame(() => adminPasswordRef.current?.focus());
+      } else {
+        setError(msg);
+        requestAnimationFrame(() => adminCodeRef.current?.focus());
+      }
       setBusy(false);
-      requestAnimationFrame(() => adminCodeRef.current?.focus());
     } finally {
       setLoading(false);
     }
@@ -436,7 +490,9 @@ export default function ForgotPasswordPage() {
   return (
     <div className="flex w-full min-w-0 flex-1 flex-col">
       <div key={`${step}-${mode}`} className={cn('flex flex-1 flex-col', stepAnimClass)}>
-        {step === 0 && mode === 'self' && (
+        {step === 0 && mode === 'self' && autoInitializing && <div className="flex-1" />}
+
+        {step === 0 && mode === 'self' && !autoInitializing && (
           <form onSubmit={handleInit} noValidate className="flex flex-1 flex-col justify-between">
             <div>
               <M3TextField
@@ -579,7 +635,10 @@ export default function ForgotPasswordPage() {
                     }}
                   />
                 </div>
-                <PasswordStrength password={adminNewPassword} />
+                <PasswordStrength
+                  password={adminNewPassword}
+                  hidePolicyHint={Boolean(adminErrors.password)}
+                />
               </div>
             </div>
 
@@ -772,7 +831,10 @@ export default function ForgotPasswordPage() {
                   }}
                 />
               </div>
-              <PasswordStrength password={newPassword} />
+              <PasswordStrength
+                password={newPassword}
+                hidePolicyHint={Boolean(pwErrors.password)}
+              />
             </div>
 
             <div className="mt-auto flex justify-end pt-8">
@@ -811,5 +873,13 @@ export default function ForgotPasswordPage() {
         )}
       </div>
     </div>
+  );
+}
+
+export default function ForgotPasswordPage() {
+  return (
+    <Suspense fallback={null}>
+      <ForgotPasswordContent />
+    </Suspense>
   );
 }

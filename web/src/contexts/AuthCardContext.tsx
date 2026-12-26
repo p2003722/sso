@@ -31,6 +31,7 @@ export type AuthTransitionDirection = 'forward' | 'backward';
 interface AuthCardContextValue {
   busy: boolean;
   setBusy: (next: boolean) => void;
+  claimNavigationBusy: () => void;
   headerOverride: AuthCardHeaderOverride | null;
   setHeaderOverride: (next: AuthCardHeaderOverride | null) => void;
   transitionDir: AuthTransitionDirection;
@@ -46,6 +47,7 @@ interface AuthCardContextValue {
 const AuthCardContext = createContext<AuthCardContextValue>({
   busy: false,
   setBusy: () => {},
+  claimNavigationBusy: () => {},
   headerOverride: null,
   setHeaderOverride: () => {},
   transitionDir: 'forward',
@@ -97,12 +99,23 @@ export function AuthCardProvider({ children }: { children: ReactNode }) {
   const [routeExiting, setRouteExiting] = useState(false);
   const [hasNavigated, setHasNavigated] = useState(false);
   const navigatingRef = useRef(false);
+  const busyTokenRef = useRef(0);
+  const headerTokenRef = useRef(0);
+  const navBusyTokenRef = useRef<number | null>(null);
+  const navHeaderTokenRef = useRef<number | null>(null);
 
   const setBusy = useCallback((next: boolean) => {
+    busyTokenRef.current += 1;
     setBusyState(next);
   }, []);
 
+  // 仅更新 ref 令牌，供目标页在挂载首帧无缝接管跨页进度条而不触发同步 setState
+  const claimNavigationBusy = useCallback(() => {
+    busyTokenRef.current += 1;
+  }, []);
+
   const setHeaderOverride = useCallback((next: AuthCardHeaderOverride | null) => {
+    headerTokenRef.current += 1;
     setHeaderOverrideState(next);
   }, []);
 
@@ -115,6 +128,9 @@ export function AuthCardProvider({ children }: { children: ReactNode }) {
       navigatingRef.current = true;
       try {
         router.prefetch(href);
+        busyTokenRef.current += 1;
+        navBusyTokenRef.current = busyTokenRef.current;
+        navHeaderTokenRef.current = headerTokenRef.current;
         setBusyState(true);
         await delayMs(minMs);
         // 保持 busy=true（白幕与进度条不中断），旧双栏在白幕下顺滑退场后再切路由
@@ -124,6 +140,9 @@ export function AuthCardProvider({ children }: { children: ReactNode }) {
         await delayMs(180);
         router.push(href);
       } catch {
+        busyTokenRef.current += 1;
+        navBusyTokenRef.current = null;
+        navHeaderTokenRef.current = null;
         setBusyState(false);
         setRouteExiting(false);
         navigatingRef.current = false;
@@ -133,13 +152,23 @@ export function AuthCardProvider({ children }: { children: ReactNode }) {
     [pathname, router],
   );
 
-  // 路由切换完成后重置忙态与退场状态（保留 transitionDir 让新页按正确方向飞入）
+  // 路由切换完成后重置忙态与退场状态（若新路由已接管进度条或自行设置标题覆写则保留）
   useEffect(() => {
     navigatingRef.current = false;
+    const expectedBusyToken =
+      navBusyTokenRef.current !== null ? navBusyTokenRef.current : busyTokenRef.current;
+    const expectedHeaderToken =
+      navHeaderTokenRef.current !== null ? navHeaderTokenRef.current : headerTokenRef.current;
+    navBusyTokenRef.current = null;
+    navHeaderTokenRef.current = null;
     const timer = window.setTimeout(() => {
-      setBusyState(false);
+      if (busyTokenRef.current === expectedBusyToken) {
+        setBusyState(false);
+      }
+      if (headerTokenRef.current === expectedHeaderToken) {
+        setHeaderOverrideState(null);
+      }
       setRouteExiting(false);
-      setHeaderOverrideState(null);
     }, 0);
     return () => window.clearTimeout(timer);
   }, [pathname]);
@@ -148,6 +177,7 @@ export function AuthCardProvider({ children }: { children: ReactNode }) {
     () => ({
       busy,
       setBusy,
+      claimNavigationBusy,
       headerOverride,
       setHeaderOverride,
       transitionDir,
@@ -158,6 +188,7 @@ export function AuthCardProvider({ children }: { children: ReactNode }) {
     [
       busy,
       setBusy,
+      claimNavigationBusy,
       headerOverride,
       setHeaderOverride,
       transitionDir,

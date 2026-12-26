@@ -7,6 +7,7 @@ import M3TextField from '@/components/ui/M3TextField';
 import Button from '@/components/ui/Button';
 import PasswordStrength from '@/components/ui/PasswordStrength';
 import RegisterAvatarPicker, { type RegisterAvatarMode } from '@/components/auth/RegisterAvatarPicker';
+import { validatePasswordPolicy } from '@/lib/password';
 import { useAuth } from '@/hooks/useAuth';
 import { useAuthCard, waitMinTransition, AuthTransitionLink } from '@/contexts/AuthCardContext';
 
@@ -113,8 +114,9 @@ export default function RegisterForm() {
     if (email && !email.includes('@')) {
       errors.email = '请输入有效的邮箱地址';
     }
-    if (password.length < 8) {
-      errors.password = '密码至少 8 个字符';
+    const passwordError = validatePasswordPolicy(password);
+    if (passwordError) {
+      errors.password = passwordError;
     }
     if (password !== confirmPassword) {
       errors.confirmPassword = '两次输入的密码不一致';
@@ -166,7 +168,19 @@ export default function RegisterForm() {
       await refreshUser();
       router.replace('/home');
     } catch (err) {
-      setError(err instanceof Error ? err.message : '注册失败，请重试');
+      const msg = err instanceof Error ? err.message : '注册失败，请重试';
+      if (msg.includes('密码')) {
+        setFieldErrors((prev) => ({ ...prev, password: msg }));
+        requestAnimationFrame(() => passwordRef.current?.focus());
+      } else if (msg.includes('邮箱')) {
+        setFieldErrors((prev) => ({ ...prev, email: msg }));
+        requestAnimationFrame(() => emailRef.current?.focus());
+      } else if (msg.includes('用户名')) {
+        setFieldErrors((prev) => ({ ...prev, username: msg }));
+        requestAnimationFrame(() => usernameRef.current?.focus());
+      } else {
+        setError(msg);
+      }
       setBusy(false);
     } finally {
       setLoading(false);
@@ -175,16 +189,6 @@ export default function RegisterForm() {
 
   return (
     <div className="flex w-full flex-1 flex-col">
-      {error && (
-        <div
-          role="alert"
-          className="mb-4 flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--err)]"
-        >
-          <Icon icon="lucide:alert-circle" width={16} height={16} className="shrink-0" aria-hidden="true" />
-          <span>{error}</span>
-        </div>
-      )}
-
       <form onSubmit={handleSubmit} noValidate className="flex flex-1 flex-col justify-between">
         <div className="flex flex-col gap-5">
         <div className="flex flex-col gap-1">
@@ -203,6 +207,7 @@ export default function RegisterForm() {
             onChange={(e) => {
               setUsername(e.target.value);
               setUsernameAvailable(null);
+              if (error) setError('');
               if (fieldErrors.username) {
                 setFieldErrors((prev) => {
                   const next = { ...prev };
@@ -246,6 +251,7 @@ export default function RegisterForm() {
           value={email}
           onChange={(e) => {
             setEmail(e.target.value);
+            if (error) setError('');
             if (fieldErrors.email) {
               setFieldErrors((prev) => {
                 const next = { ...prev };
@@ -270,6 +276,7 @@ export default function RegisterForm() {
               value={password}
               onChange={(e) => {
                 setPassword(e.target.value);
+                if (error) setError('');
                 if (fieldErrors.password) {
                   setFieldErrors((prev) => {
                     const next = { ...prev };
@@ -291,6 +298,7 @@ export default function RegisterForm() {
               value={confirmPassword}
               onChange={(e) => {
                 setConfirmPassword(e.target.value);
+                if (error) setError('');
                 if (fieldErrors.confirmPassword) {
                   setFieldErrors((prev) => {
                     const next = { ...prev };
@@ -302,7 +310,7 @@ export default function RegisterForm() {
               error={fieldErrors.confirmPassword}
             />
           </div>
-          <PasswordStrength password={password} />
+          <PasswordStrength password={password} hidePolicyHint={Boolean(fieldErrors.password)} />
         </div>
 
         <RegisterAvatarPicker
@@ -316,6 +324,13 @@ export default function RegisterForm() {
           }}
           disabled={loading}
         />
+
+        {error && (
+          <p role="alert" className="mt-1 flex items-center gap-1.5 text-[12px] text-[var(--err)]">
+            <Icon icon="lucide:alert-circle" width={14} height={14} className="shrink-0" aria-hidden="true" />
+            <span>{error}</span>
+          </p>
+        )}
         </div>
 
         {/* Google 统一底栏：右下紧凑并排 */}

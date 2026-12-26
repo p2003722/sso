@@ -157,7 +157,9 @@ export default function RelayLoginModal({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
-          body: JSON.stringify({ poll_token: pollToken }),
+          body: JSON.stringify(
+            redirectUrl ? { poll_token: pollToken, redirect: redirectUrl } : { poll_token: pollToken },
+          ),
         });
         const data = await res.json();
         if (!res.ok) {

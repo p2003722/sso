@@ -51,6 +51,13 @@ const getWebAuthnSupported = () =>
   Boolean(navigator.credentials?.get);
 const getServerWebAuthnSupported = () => false;
 
+const buildForgotPasswordHref = (account?: string) => {
+  const trimmed = (account || '').trim();
+  return trimmed
+    ? `/forgot-password?account=${encodeURIComponent(trimmed)}`
+    : '/forgot-password';
+};
+
 /**
  * Google Identifier-First 两步分步登录表单：
  * - 第一屏仅输入账号（用户名 / 邮箱 / 手机号），调用 POST /api/auth/identify 探测存在性与 Passkey 状态
@@ -487,15 +494,18 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
   };
 
   const sendCode = async () => {
+    setError('');
+    setCodeFieldErrors({});
     try {
-      const target = step === 'email_code' ? email : phone;
+      const target = (step === 'email_code' ? email : phone).trim();
       const type = step === 'email_code' ? 'email_login' : 'sms_login';
+      const identifier = identified?.display_label || identified?.identifier || identifierInput.trim();
 
       const res = await fetch('/api/auth/send-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ target, type }),
+        body: JSON.stringify({ target, type, identifier }),
       });
 
       const data = await res.json();
@@ -518,7 +528,18 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         });
       }, 1000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '验证码发送失败，请重试');
+      const msg = err instanceof Error ? err.message : '验证码发送失败，请重试';
+      if (
+        msg.includes('手机') ||
+        msg.includes('邮箱') ||
+        msg.includes('未绑定') ||
+        msg.includes('不一致')
+      ) {
+        setCodeFieldErrors({ contact: msg });
+        requestAnimationFrame(() => (step === 'email_code' ? emailRef : phoneRef).current?.focus());
+      } else {
+        setError(msg);
+      }
     }
   };
 
@@ -566,14 +587,16 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         body.password = password;
       } else if (step === 'email_code') {
         endpoint = '/api/auth/login/code';
-        body.target = email;
+        body.target = email.trim();
         body.code = code;
         body.type = 'email_login';
+        body.identifier = identified?.display_label || identified?.identifier || identifierInput.trim();
       } else {
         endpoint = '/api/auth/login/code';
-        body.target = phone;
+        body.target = phone.trim();
         body.code = code;
         body.type = 'sms_login';
+        body.identifier = identified?.display_label || identified?.identifier || identifierInput.trim();
       }
       const redirectParam = searchParams.get('redirect') || searchParams.get('return_to') || '';
       if (redirectParam) {
@@ -623,10 +646,26 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       }
       navigateAfterAuth(router, getRedirectUrl(), { fromLogin: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : '登录失败，请重试');
+      const msg = err instanceof Error ? err.message : '登录失败，请重试';
       setBusy(false);
       if (step === 'password') {
+        setError(msg);
         requestAnimationFrame(() => passwordRef.current?.focus());
+      } else if (step === 'email_code' || step === 'sms_code') {
+        if (
+          msg.includes('手机') ||
+          msg.includes('邮箱') ||
+          msg.includes('未绑定') ||
+          msg.includes('不一致')
+        ) {
+          setCodeFieldErrors({ contact: msg });
+          requestAnimationFrame(() => (step === 'email_code' ? emailRef : phoneRef).current?.focus());
+        } else {
+          setCodeFieldErrors({ otp: msg });
+          requestAnimationFrame(() => otpRef.current?.focus());
+        }
+      } else {
+        setError(msg);
       }
     } finally {
       setLoading(false);
@@ -710,7 +749,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
               <div className="mt-2.5 flex items-center">
                 <AuthTransitionLink
-                  href="/forgot-password"
+                  href={buildForgotPasswordHref(identifierInput)}
                   direction="forward"
                   className="g-inline-link text-[14px]"
                 >
@@ -840,7 +879,9 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
               <div className="mt-2.5 flex items-center">
                 <AuthTransitionLink
-                  href="/forgot-password"
+                  href={buildForgotPasswordHref(
+                    identified?.display_label || identified?.identifier || identifierInput,
+                  )}
                   direction="forward"
                   className="g-inline-link text-[14px]"
                 >
@@ -915,47 +956,51 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  setCode('');
-                  setPrevVerifyStep('email_code');
-                  void transitionToStep('email_code', 'forward', 1800);
-                }}
-                className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <Icon icon="lucide:mail" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
-                  <div className="min-w-0">
-                    <div className="text-[14px] font-medium text-[var(--ink-1)]">邮箱验证码</div>
-                    <div className="truncate text-[12px] text-[var(--ink-3)]">
-                      {identified?.masked_email || '使用已绑定邮箱接收验证码'}
+              {identified?.has_email && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCode('');
+                    setPrevVerifyStep('email_code');
+                    void transitionToStep('email_code', 'forward', 1800);
+                  }}
+                  className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Icon icon="lucide:mail" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
+                    <div className="min-w-0">
+                      <div className="text-[14px] font-medium text-[var(--ink-1)]">邮箱验证码</div>
+                      <div className="truncate text-[12px] text-[var(--ink-3)]">
+                        {identified?.masked_email || '使用已绑定邮箱接收验证码'}
+                      </div>
                     </div>
                   </div>
-                </div>
-                <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
-              </button>
+                  <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
+                </button>
+              )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  setCode('');
-                  setPrevVerifyStep('sms_code');
-                  void transitionToStep('sms_code', 'forward', 1800);
-                }}
-                className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <Icon icon="lucide:smartphone" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
-                  <div className="min-w-0">
-                    <div className="text-[14px] font-medium text-[var(--ink-1)]">短信验证码</div>
-                    <div className="truncate text-[12px] text-[var(--ink-3)]">
-                      {identified?.masked_phone || '使用已绑定手机号接收验证码'}
+              {identified?.has_phone && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCode('');
+                    setPrevVerifyStep('sms_code');
+                    void transitionToStep('sms_code', 'forward', 1800);
+                  }}
+                  className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Icon icon="lucide:smartphone" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
+                    <div className="min-w-0">
+                      <div className="text-[14px] font-medium text-[var(--ink-1)]">短信验证码</div>
+                      <div className="truncate text-[12px] text-[var(--ink-3)]">
+                        {identified?.masked_phone || '使用已绑定手机号接收验证码'}
+                      </div>
                     </div>
                   </div>
-                </div>
-                <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
-              </button>
+                  <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
+                </button>
+              )}
 
               <button
                 type="button"

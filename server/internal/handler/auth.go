@@ -291,21 +291,74 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// validateLoginCodeTarget 校验登录场景（sms_login / email_login）的目标手机号或邮箱是否已绑定账号，
+// 若传入 identifier 则进一步核验目标与该账号绑定信息一致，防止向未绑定号码发码或越权混用他人凭证。
+func (h *AuthHandler) validateLoginCodeTarget(target, codeType, identifier string) (int, string) {
+	target = strings.TrimSpace(target)
+	identifier = strings.TrimSpace(identifier)
+
+	var targetUser database.User
+	var label string
+	var err error
+
+	switch codeType {
+	case "sms_login":
+		label = "手机号"
+		err = h.db.Where("phone = ?", target).First(&targetUser).Error
+	case "email_login":
+		label = "邮箱"
+		err = h.db.Where("LOWER(email) = LOWER(?)", target).First(&targetUser).Error
+	default:
+		return 0, ""
+	}
+
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return http.StatusBadRequest, "该" + label + "未绑定任何账号"
+	}
+	if err != nil {
+		return http.StatusInternalServerError, "查询账号失败"
+	}
+	if !targetUser.IsActive {
+		return http.StatusForbidden, "该账号已被停用，请联系管理员"
+	}
+
+	if identifier != "" {
+		var identifiedUser database.User
+		idErr := h.db.Where("LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) OR phone = ?", identifier, identifier, identifier).First(&identifiedUser).Error
+		if idErr != nil || identifiedUser.ID != targetUser.ID {
+			return http.StatusBadRequest, "该" + label + "与当前账号绑定的" + label + "不一致"
+		}
+	}
+
+	return 0, ""
+}
+
 // LoginWithCode handles POST /api/auth/login/code.
 func (h *AuthHandler) LoginWithCode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Target   string `json:"target"`
-		Code     string `json:"code"`
-		Type     string `json:"type"`
-		Redirect string `json:"redirect"`
+		Target     string `json:"target"`
+		Code       string `json:"code"`
+		Type       string `json:"type"`
+		Redirect   string `json:"redirect"`
+		Identifier string `json:"identifier"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
 		return
 	}
 
+	req.Target = strings.TrimSpace(req.Target)
+	req.Code = strings.TrimSpace(req.Code)
+	req.Type = strings.TrimSpace(req.Type)
+	req.Identifier = strings.TrimSpace(req.Identifier)
+
 	if req.Target == "" || req.Code == "" || req.Type == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "目标、验证码和类型参数均不能为空"})
+		return
+	}
+
+	if status, errMsg := h.validateLoginCodeTarget(req.Target, req.Type, req.Identifier); status != 0 {
+		writeJSON(w, status, map[string]string{"error": errMsg})
 		return
 	}
 
@@ -396,16 +449,26 @@ func (h *AuthHandler) LoginWithCode(w http.ResponseWriter, r *http.Request) {
 // SendCode handles POST /api/auth/send-code.
 func (h *AuthHandler) SendCode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Target string `json:"target"`
-		Type   string `json:"type"`
+		Target     string `json:"target"`
+		Type       string `json:"type"`
+		Identifier string `json:"identifier"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
 		return
 	}
 
+	req.Target = strings.TrimSpace(req.Target)
+	req.Type = strings.TrimSpace(req.Type)
+	req.Identifier = strings.TrimSpace(req.Identifier)
+
 	if req.Target == "" || req.Type == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "目标和类型参数均不能为空"})
+		return
+	}
+
+	if status, errMsg := h.validateLoginCodeTarget(req.Target, req.Type, req.Identifier); status != 0 {
+		writeJSON(w, status, map[string]string{"error": errMsg})
 		return
 	}
 

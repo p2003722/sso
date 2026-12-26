@@ -186,6 +186,7 @@ func (h *AuthHandler) PollLoginRelay(w http.ResponseWriter, r *http.Request) {
 func (h *AuthHandler) ConsumeLoginRelay(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		PollToken string `json:"poll_token"`
+		Redirect  string `json:"redirect"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PollToken == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "缺少 poll_token 参数"})
@@ -193,7 +194,7 @@ func (h *AuthHandler) ConsumeLoginRelay(w http.ResponseWriter, r *http.Request) 
 	}
 
 	deviceID := h.getOrSetDeviceID(w, r)
-	app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, "")
+	app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, req.Redirect)
 	sessOpts := buildSessionCreateOptions(app, platform, isAppFlow)
 	user, session, relay, err := h.authService.ConsumeLoginRelay(req.PollToken, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 	if err != nil {

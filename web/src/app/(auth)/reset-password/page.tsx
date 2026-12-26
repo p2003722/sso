@@ -6,6 +6,7 @@ import { Icon } from '@iconify/react';
 import M3TextField from '@/components/ui/M3TextField';
 import Button from '@/components/ui/Button';
 import PasswordStrength from '@/components/ui/PasswordStrength';
+import { validatePasswordPolicy } from '@/lib/password';
 import {
   useAuthCard,
   waitMinTransition,
@@ -89,8 +90,9 @@ function ResetPasswordForm() {
     if (!isTokenMode && !resetCode.trim()) {
       nextErrors.code = '请输入管理员提供的密码重置码';
     }
-    if (password.length < 8) {
-      nextErrors.password = '密码至少 8 个字符';
+    const passwordError = validatePasswordPolicy(password);
+    if (passwordError) {
+      nextErrors.password = passwordError;
     }
     if (password !== confirmPassword) {
       nextErrors.confirm = '两次输入的密码不一致';
@@ -134,7 +136,13 @@ function ResetPasswordForm() {
         void navigateWithTransition('/login', 'backward', 600);
       }, 2400);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '重置失败，请重试');
+      const msg = err instanceof Error ? err.message : '重置失败，请重试';
+      if (msg.includes('密码')) {
+        setFieldErrors((prev) => ({ ...prev, password: msg }));
+        requestAnimationFrame(() => passwordRef.current?.focus());
+      } else {
+        setError(msg);
+      }
       setBusy(false);
     } finally {
       setLoading(false);
@@ -259,7 +267,7 @@ function ResetPasswordForm() {
               }}
             />
           </div>
-          <PasswordStrength password={password} />
+          <PasswordStrength password={password} hidePolicyHint={Boolean(fieldErrors.password)} />
         </div>
       </div>
 
