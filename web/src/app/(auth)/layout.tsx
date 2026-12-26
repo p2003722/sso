@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Icon } from '@iconify/react';
-import { SpectrumHalo } from '@/components/ui/SpectrumHalo';
+import { BrandMark } from '@/components/ui/BrandMark';
 import ThemeToggle from '@/components/ui/ThemeToggle';
 
 const AUTH_COPY: Record<string, { title: string; subtitle: string }> = {
@@ -67,9 +67,13 @@ export default function AuthLayout({
             <Link
               href="/"
               aria-label="返回 SSO 账号中心首页"
-              className="inline-flex rounded-full transition-opacity hover:opacity-85"
+              className="inline-flex items-center gap-3 rounded-[14px] transition-opacity hover:opacity-85"
             >
-              <SpectrumHalo size={64} compact />
+              <BrandMark
+                size={44}
+                className="rounded-[13px] !bg-[var(--contrast-btn)] !text-[var(--on-contrast-btn)] shadow-[0_6px_18px_rgb(15_23_42/0.14)] ring-4 ring-[var(--bg-sunken)]"
+              />
+              <span className="text-[13px] font-medium text-[var(--ink-2)]">SSO 账号中心</span>
             </Link>
 
             <h1 className="mt-6 text-[clamp(28px,3.2vw,36px)] font-normal leading-[1.2] tracking-normal text-[var(--ink-1)]">

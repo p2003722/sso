@@ -71,13 +71,6 @@ export default function ThemeToggle({
     window.dispatchEvent(new Event('sso:theme-change'));
   };
 
-  const triggerIcon =
-    themeMode === 'light'
-      ? 'lucide:sun'
-      : themeMode === 'dark'
-        ? 'lucide:moon'
-        : 'lucide:laptop';
-
   const resolvedSide = placement === 'top' || placement === 'top-end' ? 'top' : 'bottom';
 
   return (
@@ -100,7 +93,18 @@ export default function ThemeToggle({
             className,
           )}
         >
-          <Icon icon={triggerIcon} width={compact ? 14 : 17} height={compact ? 14 : 17} />
+          <Icon
+            icon="lucide:sun"
+            width={compact ? 14 : 17}
+            height={compact ? 14 : 17}
+            className="dark:hidden"
+          />
+          <Icon
+            icon="lucide:moon"
+            width={compact ? 14 : 17}
+            height={compact ? 14 : 17}
+            className="hidden dark:block"
+          />
         </button>
       </DropdownMenuTrigger>
 

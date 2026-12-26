@@ -60,7 +60,14 @@
   --err-soft: #fce8e6;
   --err-ink: #ffffff;
 
-  /* 6. 门户冷浅蓝灰画布与暗夜舞台 Token */
+  /* 6. 门户通透表面与 Vercel 级多层细边阴影 Token */
+  --portal-bg: #ffffff;
+  --portal-band: #f7f9fc;
+  --portal-grid: rgb(15 23 42 / 0.045);
+  --shadow-card-crisp: 0 0 0 1px rgb(15 23 42 / 0.06), 0 1px 2px rgb(15 23 42 / 0.04), 0 12px 32px -12px rgb(15 23 42 / 0.08);
+  --shadow-card-float: 0 0 0 1px rgb(15 23 42 / 0.07), 0 20px 50px -16px rgb(15 23 42 / 0.14);
+
+  /* 门户冷浅蓝灰画布与暗夜舞台 Token */
   --labs-paper: #f0f4f9;
   --labs-paper-soft: #e9eef6;
   --labs-pill: #dde3ea;
@@ -199,6 +206,12 @@
   --err: #f2b8b5;
   --err-soft: rgb(242 184 181 / 0.15);
   --err-ink: #601410;
+
+  --portal-bg: #0b0d11;
+  --portal-band: #11141a;
+  --portal-grid: rgb(255 255 255 / 0.045);
+  --shadow-card-crisp: 0 0 0 1px rgb(255 255 255 / 0.07), 0 12px 32px -12px rgb(0 0 0 / 0.45);
+  --shadow-card-float: 0 0 0 1px rgb(255 255 255 / 0.09), 0 24px 60px -16px rgb(0 0 0 / 0.65);
 
   --labs-paper: #0f1012;
   --labs-paper-soft: #191a1c;
