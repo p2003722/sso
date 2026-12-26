@@ -308,6 +308,30 @@ func (h *AuthHandler) findActiveUserIDFromSlots(r *http.Request, slots []validat
 	return ""
 }
 
+// countValidPortalAccounts 只读统计当前浏览器内有效且已去重的门户账号槽位数，
+// 供 OAuth 授权入口决定是否先展示「选择账号」步骤（不影响独立应用会话）。
+func countValidPortalAccounts(r *http.Request, cfg *config.Config, authSvc *service.AuthService) int {
+	if authSvc == nil {
+		return 0
+	}
+	var deviceID string
+	if cookie, err := r.Cookie("device_id"); err == nil && cookie != nil {
+		if raw, valid := authSvc.VerifyDeviceID(cookie.Value); valid {
+			deviceID = raw
+		}
+	}
+	tokens := readAccountSlotTokens(r, cfg)
+	seen := make(map[string]struct{}, len(tokens))
+	for _, tok := range tokens {
+		u, _, err := authSvc.PeekPortalSession(tok, deviceID)
+		if err != nil || u == nil {
+			continue
+		}
+		seen[u.ID] = struct{}{}
+	}
+	return len(seen)
+}
+
 // ListAccounts handles GET /api/auth/accounts：返回当前浏览器内所有有效门户账号槽位及活跃账号标识。
 func (h *AuthHandler) ListAccounts(w http.ResponseWriter, r *http.Request) {
 	deviceID := h.extractVerifiedDeviceID(r)

@@ -276,7 +276,54 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if hasConsent && scopesCovered(consent.GrantedScopes, scope) {
+	// 解析 OIDC 标准 prompt 参数（select_account / consent / login）
+	promptTokens := strings.Fields(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("prompt"))))
+	promptSelectAccount := false
+	promptConsent := false
+	promptLogin := false
+	for _, tok := range promptTokens {
+		switch tok {
+		case "select_account":
+			promptSelectAccount = true
+		case "consent":
+			promptConsent = true
+		case "login":
+			promptLogin = true
+		}
+	}
+
+	// 携带 prompt=login 时剥离 login token 后强制引导添加/重登账号，防止回调死循环
+	if promptLogin && user != nil && effectiveScope == service.SessionTypePortal {
+		cleanQ := r.URL.Query()
+		remaining := make([]string, 0, len(promptTokens))
+		for _, tok := range promptTokens {
+			if tok != "login" {
+				remaining = append(remaining, tok)
+			}
+		}
+		if len(remaining) > 0 {
+			cleanQ.Set("prompt", strings.Join(remaining, " "))
+		} else {
+			cleanQ.Del("prompt")
+		}
+		nextAuthorize := r.URL.Path
+		if enc := cleanQ.Encode(); enc != "" {
+			nextAuthorize += "?" + enc
+		}
+		frontendURL := database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL)
+		loginURL := fmt.Sprintf("%s/login?add_account=1&redirect=%s", frontendURL, url.QueryEscape(nextAuthorize))
+		http.Redirect(w, r, loginURL, http.StatusFound)
+		return
+	}
+
+	// 门户模式下若携带 prompt=select_account 或同一浏览器存在 >= 2 个有效账号，先进入「选择账号」步，不直接静默签发
+	validAccountCount := 0
+	if effectiveScope == service.SessionTypePortal {
+		validAccountCount = countValidPortalAccounts(r, h.cfg, h.authService)
+	}
+	needAccountPicker := effectiveScope == service.SessionTypePortal && (promptSelectAccount || validAccountCount >= 2)
+
+	if !needAccountPicker && !promptConsent && hasConsent && scopesCovered(consent.GrantedScopes, scope) {
 		// User has already granted these scopes, proceed to create code directly
 		var sessionID string
 		if effectiveScope == service.SessionTypeApp {
@@ -379,7 +426,11 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 
 	// Redirect to frontend consent screen
 	frontendURL := database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL)
-	consentURL := fmt.Sprintf("%s/consent?%s", frontendURL, r.URL.RawQuery)
+	consentQuery := r.URL.Query()
+	if needAccountPicker {
+		consentQuery.Set("step", "select_account")
+	}
+	consentURL := fmt.Sprintf("%s/consent?%s", frontendURL, consentQuery.Encode())
 	http.Redirect(w, r, consentURL, http.StatusFound)
 }
 
@@ -755,6 +806,27 @@ func (h *OAuthHandler) GetConsentInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	extractAppDomain := func(homepageURL, redirectURI string) string {
+		for _, raw := range []string{homepageURL, redirectURI} {
+			raw = strings.TrimSpace(raw)
+			if raw == "" {
+				continue
+			}
+			if u, err := url.Parse(raw); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+				return u.Host
+			}
+		}
+		return ""
+	}
+
+	checkAlreadyConsented := func(userID, appID, scopeStr string) bool {
+		var c database.Consent
+		if err := h.db.WithContext(r.Context()).Where("user_id = ? AND app_id = ?", userID, appID).First(&c).Error; err != nil {
+			return false
+		}
+		return scopesCovered(c.GrantedScopes, scopeStr)
+	}
+
 	if parsedAuthReq != nil {
 		app, err := h.oauthService.GetApplicationByClientID(parsedAuthReq.ClientID)
 		if err == nil && app != nil {
@@ -762,20 +834,25 @@ func (h *OAuthHandler) GetConsentInfo(w http.ResponseWriter, r *http.Request) {
 			if len(scopes) == 0 {
 				scopes = []string{"openid", "profile", "email"}
 			}
+			rawScope := strings.Join(scopes, " ")
 			writeJSON(w, http.StatusOK, map[string]interface{}{
 				"data": map[string]interface{}{
-					"client_id":     parsedAuthReq.ClientID,
-					"app_name":      app.Name,
-					"app_icon_url":  app.LogoURL,
-					"scopes":        scopes,
-					"redirect_uri":  parsedAuthReq.RedirectURI,
-					"state":         parsedAuthReq.State,
-					"session_scope": parsedAuthReq.SessionScope,
+					"client_id":         parsedAuthReq.ClientID,
+					"app_name":          app.Name,
+					"app_icon_url":      app.LogoURL,
+					"app_homepage_url":  app.HomepageURL,
+					"app_domain":        extractAppDomain(app.HomepageURL, parsedAuthReq.RedirectURI),
+					"already_consented": checkAlreadyConsented(user.ID, app.ID, rawScope),
+					"scopes":            scopes,
+					"redirect_uri":      parsedAuthReq.RedirectURI,
+					"state":             parsedAuthReq.State,
+					"session_scope":     parsedAuthReq.SessionScope,
 					"user": map[string]interface{}{
-						"id":         user.ID,
-						"name":       user.DisplayName,
-						"avatar_url": FormatAvatarURL(user.AvatarURL, baseURL),
-						"email":      user.Email,
+						"id":                 user.ID,
+						"name":               user.DisplayName,
+						"preferred_username": user.Username,
+						"avatar_url":         FormatAvatarURL(user.AvatarURL, baseURL),
+						"email":              user.Email,
 					},
 				},
 			})
@@ -788,17 +865,22 @@ func (h *OAuthHandler) GetConsentInfo(w http.ResponseWriter, r *http.Request) {
 	if clientID != "" {
 		app, err := h.oauthService.GetApplicationByClientID(clientID)
 		if err == nil && app != nil {
+			defaultScopes := []string{"openid", "profile", "email"}
 			writeJSON(w, http.StatusOK, map[string]interface{}{
 				"data": map[string]interface{}{
-					"client_id":    app.ClientID,
-					"app_name":     app.Name,
-					"app_icon_url": app.LogoURL,
-					"scopes":       []string{"openid", "profile", "email"},
+					"client_id":         app.ClientID,
+					"app_name":          app.Name,
+					"app_icon_url":      app.LogoURL,
+					"app_homepage_url":  app.HomepageURL,
+					"app_domain":        extractAppDomain(app.HomepageURL, ""),
+					"already_consented": checkAlreadyConsented(user.ID, app.ID, strings.Join(defaultScopes, " ")),
+					"scopes":            defaultScopes,
 					"user": map[string]interface{}{
-						"id":         user.ID,
-						"name":       user.DisplayName,
-						"avatar_url": FormatAvatarURL(user.AvatarURL, baseURL),
-						"email":      user.Email,
+						"id":                 user.ID,
+						"name":               user.DisplayName,
+						"preferred_username": user.Username,
+						"avatar_url":         FormatAvatarURL(user.AvatarURL, baseURL),
+						"email":              user.Email,
 					},
 				},
 			})

@@ -3,24 +3,16 @@
 import { useState, useEffect, useCallback, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Icon } from '@iconify/react';
-import Button from '@/components/ui/Button';
 import Avatar from '@/components/ui/Avatar';
-import AppLogo from '@/components/ui/AppLogo';
 import { BrandMark } from '@/components/ui/BrandMark';
 import { GoogleProgressBar } from '@/components/ui/GoogleProgressBar';
 import Spinner from '@/components/ui/Spinner';
 import ThemeToggle from '@/components/ui/ThemeToggle';
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-} from '@/components/ui/DropdownMenu';
 import { useAuth } from '@/hooks/useAuth';
 import { cn, devError, isCustomAppScheme } from '@/lib/utils';
 import type { WeChatMiniProgramWindow } from '@/types';
+
+type ConsentStep = 'select_account' | 'confirm';
 
 interface UserInfo {
   id?: string;
@@ -34,6 +26,9 @@ interface ConsentData {
   client_id: string;
   app_name: string;
   app_icon_url?: string;
+  app_homepage_url?: string;
+  app_domain?: string;
+  already_consented?: boolean;
   scopes: string[];
   redirect_uri?: string;
   state?: string;
@@ -42,6 +37,13 @@ interface ConsentData {
 }
 
 const COPYRIGHT_TEXT = process.env.NEXT_PUBLIC_COPYRIGHT || '© 2026 SSO Portal';
+
+const GOOGLE_OUTLINE_PILL_CLASS =
+  'inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-5 text-[14px] font-medium text-[var(--accent)] transition-[background-color,border-color,transform] duration-150 hover:bg-[var(--accent-soft)]/45 active:scale-[0.985] disabled:pointer-events-none disabled:opacity-50 dark:bg-transparent dark:hover:bg-[var(--accent-soft)]/30';
+
+function delayMs(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
 
 function buildScopeItems(scopes: string[], user: UserInfo | null) {
   const unique = Array.from(new Set(scopes.length > 0 ? scopes : ['openid', 'profile', 'email']));
@@ -52,7 +54,7 @@ function buildScopeItems(scopes: string[], user: UserInfo | null) {
     if (scope === 'profile') {
       return {
         key: scope,
-        icon: 'lucide:user-circle-2',
+        icon: 'lucide:circle-user-round',
         primary: user?.name || user?.preferred_username || '个人资料',
         secondary: '名称和个人资料照片',
       };
@@ -105,7 +107,20 @@ function ConsentContent() {
   const fromParam = searchParams.get('from') || '';
   const clientId = searchParams.get('client_id');
   const queryError = searchParams.get('error');
+  const stepParam = searchParams.get('step') || '';
+  const promptParam = (searchParams.get('prompt') || '').toLowerCase();
   const hasAuthParams = Boolean(clientId || consentToken);
+
+  const isMiniappHint = fromParam === 'miniapp' || consentToken.length > 0;
+  const shouldStartOnPicker =
+    !isMiniappHint &&
+    (stepParam === 'select_account' || promptParam.split(/\s+/).includes('select_account'));
+
+  const [step, setStep] = useState<ConsentStep>(shouldStartOnPicker ? 'select_account' : 'confirm');
+  const [direction, setDirection] = useState<'forward' | 'backward'>('forward');
+  const [exiting, setExiting] = useState(false);
+  const [hasNavigated, setHasNavigated] = useState(false);
+  const [stepBusy, setStepBusy] = useState(false);
 
   const [consent, setConsent] = useState<ConsentData | null>(null);
   const [loading, setLoading] = useState(false);
@@ -117,7 +132,8 @@ function ConsentContent() {
   const [handoffUrl, setHandoffUrl] = useState<string | null>(null);
   const [submittingAction, setSubmittingAction] = useState<'approve' | 'deny' | null>(null);
 
-  const isMiniapp = fromParam === 'miniapp' || consent?.from === 'miniapp' || consentToken.length > 0;
+  const isMiniapp = isMiniappHint || consent?.from === 'miniapp';
+  const effectiveStep: ConsentStep = isMiniapp ? 'confirm' : step;
   const isCustomSchemeRedirect = !isMiniapp && isCustomAppScheme(consent?.redirect_uri);
   const useNativeFormRedirect = !isMiniapp && Boolean(consent?.redirect_uri) && !isCustomSchemeRedirect;
 
@@ -167,20 +183,52 @@ function ConsentContent() {
     return () => window.clearTimeout(timer);
   }, [hasAuthParams, loadConsentInfo]);
 
-  const handleConsentSwitchAccount = async (targetUserId: string) => {
-    if (switchingAccount) return;
-    setFetchingInfo(true);
+  const handleSelectAccount = async (targetUserId: string) => {
+    if (stepBusy || loading || switchingAccount) return;
+    setError(null);
+    setStepBusy(true);
     try {
-      await switchAccount(targetUserId);
-      await loadConsentInfo();
+      const currentActorId = consent?.user?.id || authUser?.id;
+      const switchTask =
+        targetUserId && targetUserId !== currentActorId
+          ? (async () => {
+              await switchAccount(targetUserId);
+              await loadConsentInfo();
+            })()
+          : Promise.resolve();
+      await Promise.all([switchTask, delayMs(650)]);
+      setDirection('forward');
+      setHasNavigated(true);
+      setExiting(true);
+      await delayMs(180);
+      setStep('confirm');
+      setExiting(false);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : '切换账号失败，请重试');
-      setFetchingInfo(false);
+    } finally {
+      setStepBusy(false);
     }
   };
 
+  const handleBackToPicker = async () => {
+    if (isMiniapp || stepBusy || loading || switchingAccount) return;
+    setError(null);
+    setStepBusy(true);
+    await delayMs(320);
+    setDirection('backward');
+    setHasNavigated(true);
+    setExiting(true);
+    await delayMs(180);
+    setStep('select_account');
+    setExiting(false);
+    setStepBusy(false);
+  };
+
   const handleConsentAddAccount = () => {
-    const authRedirect = `/api/oauth/authorize?${searchParams.toString()}`;
+    if (stepBusy || loading || switchingAccount) return;
+    const cleanParams = new URLSearchParams(searchParams.toString());
+    cleanParams.delete('step');
+    const authRedirect = `/api/oauth/authorize${cleanParams.toString() ? `?${cleanParams.toString()}` : ''}`;
     window.location.href = `/login?add_account=1&redirect=${encodeURIComponent(authRedirect)}`;
   };
 
@@ -276,10 +324,11 @@ function ConsentContent() {
     }
   };
 
-  const displayUser =
+  const displayUser: UserInfo | null =
     consent?.user ||
     (authUser
       ? {
+          id: authUser.id,
           name: authUser.display_name || authUser.username,
           avatar_url: authUser.avatar_url,
           email: authUser.email,
@@ -287,70 +336,172 @@ function ConsentContent() {
         }
       : null);
 
-  const otherAccounts = accounts.filter(
-    (acc) => acc.user_id !== (displayUser?.id || authUser?.id) && !acc.is_active,
-  );
+  const pickerAccounts =
+    accounts.length > 0
+      ? accounts
+      : displayUser
+        ? [
+            {
+              user_id: displayUser.id || '',
+              username: displayUser.preferred_username || displayUser.name || '',
+              display_name: displayUser.name || displayUser.preferred_username || '已登录账号',
+              email: displayUser.email,
+              avatar_url: displayUser.avatar_url,
+              role: 'user' as const,
+              is_active: true,
+            },
+          ]
+        : [];
+
   const canAddMore = accounts.length < maxAccounts;
   const appName = consent?.app_name || '应用';
+  const appDisplayTarget = consent?.app_name || consent?.app_domain || '应用';
   const rawScopes = consent?.scopes || ['openid', 'profile', 'email'];
   const hasExtendedScope = rawScopes.some(
     (s) => !['openid', 'profile', 'email'].includes(s),
   );
   const scopeItems = buildScopeItems(rawScopes, displayUser);
-  const isBusy = fetchingInfo || loading || switchingAccount;
+  const isBusy = fetchingInfo || loading || switchingAccount || stepBusy;
+
+  const stepAnimClass = exiting
+    ? direction === 'forward'
+      ? 'anim-step-exit-forward'
+      : 'anim-step-exit-backward'
+    : hasNavigated
+      ? direction === 'forward'
+        ? 'anim-step-forward'
+        : 'anim-step-backward'
+      : '';
 
   return (
     <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-8 sm:px-6">
       <main className="anim-page-in relative flex w-full max-w-[1040px] flex-col overflow-hidden rounded-[28px] bg-[var(--bg-surface)] lg:min-h-[416px] dark:ring-1 dark:ring-white/[0.06]">
         <GoogleProgressBar active={isBusy} label="正在处理授权" />
 
-        {/* Google 顶部协议横线栏 */}
+        {/* Google 顶部固定协议横线栏（两步共用） */}
         <div className="flex items-center gap-2.5 border-b border-[var(--border-hairline)] px-7 py-3.5 sm:px-9">
           <BrandMark size={20} />
-          <span className="text-[13.5px] font-medium text-[var(--ink-2)]">使用 SSO 账号登录</span>
+          <span className="text-[14px] font-normal text-[var(--ink-2)]">使用 SSO 账号登录</span>
         </div>
 
         <div
+          key={effectiveStep}
           className={cn(
             'grid flex-1 grid-cols-1 items-stretch gap-8 p-7 transition-opacity duration-150 sm:p-9 lg:grid-cols-2 lg:gap-12',
-            loading && 'pointer-events-none select-none opacity-45',
+            stepAnimClass,
+            (loading || stepBusy) && 'pointer-events-none select-none opacity-45',
           )}
         >
-          {/* 左栏：应用标识、授权标题与账号药丸 */}
-          <div className="min-w-0">
-            {consent?.app_icon_url && (
-              <div className="mb-4">
-                <AppLogo src={consent.app_icon_url} name={appName} size="md" />
+          {effectiveStep === 'select_account' ? (
+            <>
+              {/* Step 1 左栏：选择账号 */}
+              <div className="min-w-0">
+                <h1 className="text-[32px] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)] sm:text-[36px] sm:leading-[1.222] 2xl:text-[44px] 2xl:leading-[1.182]">
+                  选择账号
+                </h1>
+                <p className="mt-4 text-[16px] leading-[1.5] text-[var(--ink-1)]">
+                  继续前往{' '}
+                  <span className="font-medium text-[var(--accent)]">{appDisplayTarget}</span>
+                </p>
               </div>
-            )}
 
-            <h1 className="text-[32px] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)] sm:text-[36px] sm:leading-[1.222] 2xl:text-[44px] 2xl:leading-[1.182]">
-              {hasExtendedScope
-                ? `“${appName}”想要访问您的 SSO 账号`
-                : `登录 ${appName}`}
-            </h1>
+              {/* Step 1 右栏：纯白细线分割账号清单 */}
+              <div className="w-full min-w-0 lg:pt-2">
+                {error && (
+                  <div
+                    role="alert"
+                    className="anim-fade-in mb-4 flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[13px] text-[var(--err)]"
+                  >
+                    <Icon icon="lucide:alert-circle" width={16} height={16} className="shrink-0" />
+                    <span>{error}</span>
+                  </div>
+                )}
 
-            {displayUser && (
-              <div className="mt-5">
-                {isMiniapp ? (
-                  <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] py-1 pl-1.5 pr-3 text-[13.5px] font-medium text-[var(--ink-1)]">
-                    <Avatar
-                      src={displayUser.avatar_url}
-                      name={displayUser.name || displayUser.preferred_username || '用户'}
-                      size="sm"
-                      className="!h-5 !w-5 !text-[10px]"
-                    />
-                    <span className="max-w-[230px] truncate">
-                      {displayUser.email || displayUser.preferred_username || '已登录账号'}
-                    </span>
+                {fetchingInfo && pickerAccounts.length === 0 ? (
+                  <div className="flex min-h-[160px] items-center justify-center py-8">
+                    <span className="text-[13.5px] text-[var(--ink-3)]">正在加载账号列表…</span>
                   </div>
                 ) : (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
+                  <div className="border-t border-transparent">
+                    {pickerAccounts.map((acc) => {
+                      const accName = acc.display_name || acc.username;
+                      const accSecondary = acc.email || (acc.username ? `@${acc.username}` : '');
+                      return (
+                        <button
+                          key={acc.user_id || acc.username}
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleSelectAccount(acc.user_id)}
+                          className="flex w-full cursor-pointer items-center gap-3.5 border-b border-[var(--border-hairline)] px-2 py-3.5 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75 disabled:pointer-events-none disabled:opacity-60"
+                        >
+                          <Avatar
+                            src={acc.avatar_url}
+                            name={accName}
+                            size="sm"
+                            className="!h-8 !w-8 shrink-0 !text-[12px]"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[14.5px] font-medium leading-[1.35] text-[var(--ink-1)]">
+                              {accName}
+                            </div>
+                            {accSecondary && (
+                              <div className="mt-0.5 truncate text-[12.5px] leading-[1.35] text-[var(--ink-2)]">
+                                {accSecondary}
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+
+                    <button
+                      type="button"
+                      disabled={!canAddMore || isBusy}
+                      onClick={handleConsentAddAccount}
+                      className="flex w-full cursor-pointer items-center gap-3.5 border-b border-[var(--border-hairline)] px-2 py-3.5 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75 disabled:pointer-events-none disabled:opacity-55"
+                    >
+                      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center text-[var(--ink-2)]">
+                        <Icon icon="lucide:circle-user-round" width={20} height={20} />
+                      </span>
+                      <span className="text-[14.5px] font-medium text-[var(--ink-1)]">
+                        {canAddMore ? '使用其他账号' : `已达账号上限（${maxAccounts} 个）`}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              {/* Step 2 左栏：登录应用名 + 可点击退回选号的账号药丸 */}
+              <div className="min-w-0">
+                <h1 className="text-[32px] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)] sm:text-[36px] sm:leading-[1.222] 2xl:text-[44px] 2xl:leading-[1.182]">
+                  {hasExtendedScope
+                    ? `“${appName}”想要访问您的 SSO 账号`
+                    : `登录${appName}`}
+                </h1>
+
+                {displayUser && (
+                  <div className="mt-5">
+                    {isMiniapp ? (
+                      <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] py-1 pl-1.5 pr-3 text-[13.5px] font-medium text-[var(--ink-1)]">
+                        <Avatar
+                          src={displayUser.avatar_url}
+                          name={displayUser.name || displayUser.preferred_username || '用户'}
+                          size="sm"
+                          className="!h-5 !w-5 !text-[10px]"
+                        />
+                        <span className="max-w-[230px] truncate">
+                          {displayUser.email || displayUser.preferred_username || '已登录账号'}
+                        </span>
+                      </div>
+                    ) : (
                       <button
                         type="button"
                         disabled={isBusy}
-                        aria-label="切换授权账号"
+                        onClick={() => void handleBackToPicker()}
+                        aria-label="更换授权账号"
+                        title="点击切换其他账号"
                         className="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] py-1 pl-1.5 pr-3 text-[13.5px] font-medium text-[var(--ink-1)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         <Avatar
@@ -369,205 +520,178 @@ function ConsentContent() {
                           className="shrink-0 text-[var(--ink-2)]"
                         />
                       </button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" sideOffset={8} className="w-[280px]">
-                      {otherAccounts.length > 0 && (
-                        <>
-                          <DropdownMenuLabel>切换到其他已登录账号</DropdownMenuLabel>
-                          {otherAccounts.map((acc) => {
-                            const accName = acc.display_name || acc.username;
-                            return (
-                              <DropdownMenuItem
-                                key={acc.user_id}
-                                onSelect={() => void handleConsentSwitchAccount(acc.user_id)}
-                                className="py-2"
-                              >
-                                <Avatar
-                                  src={acc.avatar_url}
-                                  name={accName}
-                                  size="sm"
-                                  className="!h-7 !w-7 shrink-0 !text-[11px]"
-                                />
-                                <div className="min-w-0 flex-1">
-                                  <div className="truncate text-[13px] font-medium text-[var(--ink-1)]">
-                                    {accName}
-                                  </div>
-                                  <div className="truncate text-[11.5px] text-[var(--ink-3)]">
-                                    {acc.email || `@${acc.username}`}
-                                  </div>
-                                </div>
-                              </DropdownMenuItem>
-                            );
-                          })}
-                          <DropdownMenuSeparator />
-                        </>
-                      )}
-                      <DropdownMenuItem
-                        disabled={!canAddMore}
-                        onSelect={handleConsentAddAccount}
-                        className="py-2"
-                      >
-                        <Icon icon="lucide:plus" width={15} height={15} className="text-[var(--accent)]" />
-                        <span>{canAddMore ? '使用其他账号登录' : `已达账号上限（${maxAccounts} 个）`}</span>
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                    )}
+                  </div>
                 )}
               </div>
-            )}
-          </div>
 
-          {/* 右栏：图标化权限清单与双等宽胶囊按钮 */}
-          <div className="w-full min-w-0">
-            {error && (
-              <div
-                role="alert"
-                className="mb-4 flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[13px] text-[var(--err)]"
-              >
-                <Icon icon="lucide:alert-circle" width={16} height={16} className="shrink-0" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            {success && (
-              <div className="mb-4 flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--ok)]/25 bg-[var(--ok-soft)] px-3.5 py-2.5 text-[13px] text-[var(--ok)]">
-                <Spinner size="sm" />
-                <span>{success}</span>
-              </div>
-            )}
-
-            {fetchingInfo ? (
-              <div className="flex min-h-[180px] items-center justify-center py-8">
-                <span className="text-[13.5px] text-[var(--ink-3)]">正在加载授权信息…</span>
-              </div>
-            ) : (
-              <div>
-                <h2 className="text-[15.5px] font-medium text-[var(--ink-1)]">
-                  {hasExtendedScope
-                    ? `选择“${appName}”可访问的信息`
-                    : '您将共享以下与您有关的信息'}
-                </h2>
-
-                <ul className="mt-4 divide-y divide-[var(--border-hairline)]">
-                  {scopeItems.map((item) => (
-                    <li key={item.key} className="flex items-start gap-3.5 py-3">
-                      <Icon
-                        icon={item.icon}
-                        width={20}
-                        height={20}
-                        className="mt-0.5 shrink-0 text-[var(--ink-2)]"
-                      />
-                      <div className="min-w-0">
-                        <div className="truncate text-[14px] font-medium text-[var(--ink-1)]">
-                          {item.primary}
-                        </div>
-                        <div className="mt-0.5 text-[12.5px] text-[var(--ink-3)]">
-                          {item.secondary}
-                        </div>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-
-                <p className="mt-5 text-[12.5px] leading-[1.65] text-[var(--ink-2)]">
-                  授权后，{appName} 将能够获取以上信息。您可以随时在 SSO 账号中心的「关联的应用」页面撤销授权。
-                </p>
-
-                {handoffUrl ? (
-                  <div className="mt-6 flex flex-col gap-2.5">
-                    <a
-                      href={handoffUrl}
-                      rel="noopener noreferrer"
-                      className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[var(--ink-btn)] px-5 text-[14px] font-medium text-[var(--on-ink-btn)] transition hover:bg-[var(--accent-hover)]"
-                    >
-                      <Icon icon="lucide:external-link" width={15} height={15} />
-                      <span>立即返回 {appName}</span>
-                    </a>
-                    <p className="text-center text-[12px] text-[var(--ink-3)]">
-                      如系统未自动返回应用，请点击上方按钮手动跳转。
-                    </p>
+              {/* Step 2 右栏：无分割线权限项、三行清爽说明、双等宽描边胶囊按钮 */}
+              <div className="flex w-full min-w-0 flex-col">
+                {error && (
+                  <div
+                    role="alert"
+                    className="anim-fade-in mb-4 flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[13px] text-[var(--err)]"
+                  >
+                    <Icon icon="lucide:alert-circle" width={16} height={16} className="shrink-0" />
+                    <span>{error}</span>
                   </div>
-                ) : useNativeFormRedirect ? (
-                  <div className="mt-7 grid grid-cols-2 gap-3">
-                    <form
-                      method="POST"
-                      action="/api/oauth/consent/deny"
-                      onSubmit={() => {
-                        setError(null);
-                        setSubmittingAction('deny');
-                        setLoading(true);
-                      }}
-                    >
-                      <input type="hidden" name="client_id" value={consent?.client_id || ''} />
-                      <input type="hidden" name="state" value={consent?.state || ''} />
-                      <Button
-                        type="submit"
-                        variant="secondary"
-                        shape="pill"
-                        fullWidth
-                        loading={submittingAction === 'deny'}
-                        disabled={loading || !!success || !consent}
-                        className="h-10"
-                      >
-                        取消
-                      </Button>
-                    </form>
-                    <form
-                      method="POST"
-                      action="/api/oauth/consent/approve"
-                      onSubmit={() => {
-                        setError(null);
-                        setSubmittingAction('approve');
-                        setLoading(true);
-                      }}
-                    >
-                      <input type="hidden" name="client_id" value={consent?.client_id || ''} />
-                      <input type="hidden" name="state" value={consent?.state || ''} />
-                      {rawScopes.map((scope) => (
-                        <input key={scope} type="hidden" name="scopes" value={scope} />
-                      ))}
-                      <Button
-                        type="submit"
-                        variant="primary"
-                        shape="pill"
-                        fullWidth
-                        loading={submittingAction === 'approve'}
-                        disabled={loading || !!success || !consent}
-                        className="h-10"
-                      >
-                        继续
-                      </Button>
-                    </form>
+                )}
+
+                {success && (
+                  <div className="anim-fade-in mb-4 flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--ok)]/25 bg-[var(--ok-soft)] px-3.5 py-2.5 text-[13px] text-[var(--ok)]">
+                    <Spinner size="sm" />
+                    <span>{success}</span>
+                  </div>
+                )}
+
+                {fetchingInfo ? (
+                  <div className="flex min-h-[180px] items-center justify-center py-8">
+                    <span className="text-[13.5px] text-[var(--ink-3)]">正在加载授权信息…</span>
                   </div>
                 ) : (
-                  <div className="mt-7 grid grid-cols-2 gap-3">
-                    <Button
-                      variant="secondary"
-                      shape="pill"
-                      fullWidth
-                      onClick={handleDeny}
-                      loading={submittingAction === 'deny'}
-                      disabled={loading || !!success || !consent}
-                      className="h-10"
-                    >
-                      取消
-                    </Button>
-                    <Button
-                      variant="primary"
-                      shape="pill"
-                      fullWidth
-                      onClick={handleApprove}
-                      loading={submittingAction === 'approve'}
-                      disabled={loading || !!success || !consent}
-                      className="h-10"
-                    >
-                      继续
-                    </Button>
+                  <div className="flex flex-1 flex-col">
+                    <h2 className="text-[18px] font-normal leading-[1.4] text-[var(--ink-1)]">
+                      {hasExtendedScope
+                        ? `选择“${appName}”可访问的信息`
+                        : '您将共享以下与您有关的信息'}
+                    </h2>
+
+                    <ul className="mt-5 flex flex-col gap-5">
+                      {scopeItems.map((item) => (
+                        <li key={item.key} className="flex items-start gap-3.5">
+                          <Icon
+                            icon={item.icon}
+                            width={20}
+                            height={20}
+                            className="mt-0.5 shrink-0 text-[var(--ink-2)]"
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate text-[14.5px] font-normal leading-[1.4] text-[var(--ink-1)]">
+                              {item.primary}
+                            </div>
+                            <div className="mt-0.5 text-[12.5px] leading-[1.4] text-[var(--ink-2)]">
+                              {item.secondary}
+                            </div>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+
+                    <div className="mt-7 space-y-2.5 text-[13px] leading-[1.6] text-[var(--ink-2)]">
+                      <p>授权后，{appName} 将按其隐私政策与服务条款使用上述信息。</p>
+                      <p>
+                        您可以随时在{' '}
+                        <a
+                          href="/authorized-apps"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-medium text-[var(--accent)] hover:underline"
+                        >
+                          SSO 账号
+                        </a>{' '}
+                        中进行更改。
+                      </p>
+                      <p>
+                        详细了解
+                        <a
+                          href="/api/docs/ai"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-medium text-[var(--accent)] hover:underline"
+                        >
+                          “使用 SSO 账号登录”功能
+                        </a>
+                        。
+                      </p>
+                    </div>
+
+                    {handoffUrl ? (
+                      <div className="mt-8 flex flex-col gap-2.5">
+                        <a
+                          href={handoffUrl}
+                          rel="noopener noreferrer"
+                          className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[var(--ink-btn)] px-5 text-[14px] font-medium text-[var(--on-ink-btn)] transition hover:bg-[var(--accent-hover)]"
+                        >
+                          <Icon icon="lucide:external-link" width={15} height={15} />
+                          <span>立即返回 {appName}</span>
+                        </a>
+                        <p className="text-center text-[12px] text-[var(--ink-3)]">
+                          如系统未自动返回应用，请点击上方按钮手动跳转。
+                        </p>
+                      </div>
+                    ) : useNativeFormRedirect ? (
+                      <div className="mt-8 grid grid-cols-2 gap-3.5">
+                        <form
+                          method="POST"
+                          action="/api/oauth/consent/deny"
+                          onSubmit={() => {
+                            setError(null);
+                            setSubmittingAction('deny');
+                            setLoading(true);
+                          }}
+                        >
+                          <input type="hidden" name="client_id" value={consent?.client_id || ''} />
+                          <input type="hidden" name="state" value={consent?.state || ''} />
+                          <button
+                            type="submit"
+                            disabled={loading || !!success || !consent}
+                            className={GOOGLE_OUTLINE_PILL_CLASS}
+                          >
+                            {submittingAction === 'deny' && <Spinner size="sm" />}
+                            <span>取消</span>
+                          </button>
+                        </form>
+                        <form
+                          method="POST"
+                          action="/api/oauth/consent/approve"
+                          onSubmit={() => {
+                            setError(null);
+                            setSubmittingAction('approve');
+                            setLoading(true);
+                          }}
+                        >
+                          <input type="hidden" name="client_id" value={consent?.client_id || ''} />
+                          <input type="hidden" name="state" value={consent?.state || ''} />
+                          {rawScopes.map((scope) => (
+                            <input key={scope} type="hidden" name="scopes" value={scope} />
+                          ))}
+                          <button
+                            type="submit"
+                            disabled={loading || !!success || !consent}
+                            className={GOOGLE_OUTLINE_PILL_CLASS}
+                          >
+                            {submittingAction === 'approve' && <Spinner size="sm" />}
+                            <span>继续</span>
+                          </button>
+                        </form>
+                      </div>
+                    ) : (
+                      <div className="mt-8 grid grid-cols-2 gap-3.5">
+                        <button
+                          type="button"
+                          onClick={handleDeny}
+                          disabled={loading || !!success || !consent}
+                          className={GOOGLE_OUTLINE_PILL_CLASS}
+                        >
+                          {submittingAction === 'deny' && <Spinner size="sm" />}
+                          <span>取消</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleApprove}
+                          disabled={loading || !!success || !consent}
+                          className={GOOGLE_OUTLINE_PILL_CLASS}
+                        >
+                          {submittingAction === 'approve' && <Spinner size="sm" />}
+                          <span>继续</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
-            )}
-          </div>
+            </>
+          )}
         </div>
       </main>
 
