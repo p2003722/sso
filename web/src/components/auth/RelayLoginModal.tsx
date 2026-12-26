@@ -12,6 +12,7 @@ import {
   getSocialProviderDisplay,
 } from '@/lib/social-providers';
 import { useAuth } from '@/hooks/useAuth';
+import { buildPasskeyPromptUrl, shouldPromptPasskeyEnroll } from '@/lib/passkey-prompt';
 import { cn, navigateAfterAuth } from '@/lib/utils';
 
 type RelayStatus = 'pending' | 'awaiting_confirm' | 'approved' | 'denied' | 'expired' | 'consumed';
@@ -182,7 +183,14 @@ export default function RelayLoginModal({
         }
 
         if (!data.app_auth_flow) {
-          await refreshUser();
+          const authedUser = await refreshUser();
+          onClose();
+          if (shouldPromptPasskeyEnroll(authedUser)) {
+            router.replace(buildPasskeyPromptUrl(redirectUrl));
+            return;
+          }
+          navigateAfterAuth(router, redirectUrl, { fromLogin: true });
+          return;
         }
         onClose();
         navigateAfterAuth(router, redirectUrl, { fromLogin: true });

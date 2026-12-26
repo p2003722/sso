@@ -881,7 +881,16 @@ func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 		userCopy.AvatarURL = frontendURL + userCopy.AvatarURL
 	}
 
-	writeJSON(w, http.StatusOK, &userCopy)
+	var pkCount int64
+	h.db.Model(&database.UserPasskey{}).Where("user_id = ?", user.ID).Count(&pkCount)
+
+	writeJSON(w, http.StatusOK, struct {
+		database.User
+		HasPasskey bool `json:"has_passkey"`
+	}{
+		User:       userCopy,
+		HasPasskey: pkCount > 0,
+	})
 }
 
 // CheckUsername handles GET /api/auth/check-username.

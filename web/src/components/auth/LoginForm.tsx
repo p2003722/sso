@@ -27,6 +27,7 @@ import {
 } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
 import { useWebOTP } from '@/hooks/useWebOTP';
+import { buildPasskeyPromptUrl, shouldPromptPasskeyEnroll } from '@/lib/passkey-prompt';
 
 type LoginStep = 'identifier' | 'passkey' | 'password' | 'methods' | 'email_code' | 'sms_code';
 type StepDirection = 'forward' | 'backward';
@@ -642,7 +643,11 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       }
 
       if (!data.app_auth_flow) {
-        await refreshUser();
+        const authedUser = await refreshUser();
+        if (shouldPromptPasskeyEnroll(authedUser)) {
+          router.replace(buildPasskeyPromptUrl(getRedirectUrl()));
+          return;
+        }
       }
       navigateAfterAuth(router, getRedirectUrl(), { fromLogin: true });
     } catch (err) {

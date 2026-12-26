@@ -43,6 +43,9 @@ const AUTH_COPY: Record<string, { title: string; subtitle?: string }> = {
     title: '恢复账号',
     subtitle: '撤销待注销申请并恢复您的统一账号',
   },
+  '/passkey-prompt': {
+    title: '更快登录',
+  },
 };
 
 const COPYRIGHT_TEXT = process.env.NEXT_PUBLIC_COPYRIGHT || '© 2026 SSO Portal';

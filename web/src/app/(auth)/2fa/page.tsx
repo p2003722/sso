@@ -21,6 +21,7 @@ import {
 } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
 import { useWebOTP } from '@/hooks/useWebOTP';
+import { buildPasskeyPromptUrl, shouldPromptPasskeyEnroll } from '@/lib/passkey-prompt';
 
 type VerifyMethod = 'totp' | 'phone' | 'email';
 
@@ -323,7 +324,11 @@ function TwoFactorForm() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || data.message || '验证失败');
 
-      await refreshUser();
+      const authedUser = await refreshUser();
+      if (shouldPromptPasskeyEnroll(authedUser)) {
+        router.replace(buildPasskeyPromptUrl(redirectUrl));
+        return;
+      }
       navigateAfterAuth(router, redirectUrl, { fromLogin: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : '验证失败，请重试');

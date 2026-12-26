@@ -10,6 +10,7 @@ export interface User {
   status: 'active' | 'disabled';
   email_verified: boolean;
   phone_verified: boolean;
+  has_passkey?: boolean;
   created_at: string;
   updated_at: string;
   last_login_at?: string;

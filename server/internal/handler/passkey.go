@@ -131,27 +131,14 @@ func (h *PasskeyHandler) RegisterInit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Password    string `json:"password"`
-		Method      string `json:"method"`
-		Code        string `json:"code"`
-		VerifyToken string `json:"verify_token"`
+		Password        string `json:"password"`
+		Method          string `json:"method"`
+		Code            string `json:"code"`
+		VerifyToken     string `json:"verify_token"`
+		PostLoginEnroll bool   `json:"post_login_enroll"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求参数错误"})
-		return
-	}
-
-	// 1、生成通行密钥需要验证密码+2fa
-	deviceID := h.getOrSetDeviceID(w, r)
-	if err := h.authService.VerifySecurityAction(user.ID, req.Password, req.Method, req.Code, req.VerifyToken, deviceID); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-
-	wAuthn, err := h.passkeyService.GetWebAuthn(r.Context(), r)
-	if err != nil {
-		log.Printf("[PASSKEY] failed to initialize webauthn: %v", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "初始化 WebAuthn 失败"})
 		return
 	}
 
@@ -159,6 +146,30 @@ func (h *PasskeyHandler) RegisterInit(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("[PASSKEY] failed to get user credentials: %v", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "读取凭证失败"})
+		return
+	}
+
+	// 刚登录 5 分钟内且尚无任何通行密钥时，允许通过引导页直接创建首把通行密钥
+	session := middleware.SessionFromContext(r.Context())
+	allowPostLoginEnroll := req.PostLoginEnroll &&
+		session != nil &&
+		session.UserID == user.ID &&
+		time.Since(session.CreatedAt) <= 5*time.Minute &&
+		len(credentials) == 0
+
+	if !allowPostLoginEnroll {
+		// 1、生成通行密钥需要验证密码+2fa
+		deviceID := h.getOrSetDeviceID(w, r)
+		if err := h.authService.VerifySecurityAction(user.ID, req.Password, req.Method, req.Code, req.VerifyToken, deviceID); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+
+	wAuthn, err := h.passkeyService.GetWebAuthn(r.Context(), r)
+	if err != nil {
+		log.Printf("[PASSKEY] failed to initialize webauthn: %v", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "初始化 WebAuthn 失败"})
 		return
 	}
 
@@ -236,7 +247,11 @@ func (h *PasskeyHandler) RegisterConfirm(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	h.authService.LogAudit(user.ID, "bind_passkey", ExtractIP(r), r.UserAgent(), map[string]interface{}{"display_name": displayName})
+	meta := map[string]interface{}{"display_name": displayName}
+	if source := strings.TrimSpace(r.URL.Query().Get("source")); source == "post_login_prompt" {
+		meta["source"] = source
+	}
+	h.authService.LogAudit(user.ID, "bind_passkey", ExtractIP(r), r.UserAgent(), meta)
 	writeJSON(w, http.StatusOK, map[string]string{"message": "通行密钥绑定成功"})
 }
 

@@ -574,13 +574,17 @@
     from { opacity: 0; transform: translateY(6px); }
     to { opacity: 1; transform: translateY(0); }
   }
+  @keyframes dashboardEnter {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
   @keyframes popoverIn {
-    from { opacity: 0; transform: scale(0.97); }
-    to { opacity: 1; transform: scale(1); }
+    from { opacity: 0; transform: scale(0.96) translateY(-4px); }
+    to { opacity: 1; transform: scale(1) translateY(0); }
   }
   @keyframes popoverOut {
-    from { opacity: 1; transform: scale(1); }
-    to { opacity: 0; transform: scale(0.97); }
+    from { opacity: 1; transform: scale(1) translateY(0); }
+    to { opacity: 0; transform: scale(0.96) translateY(-4px); }
   }
   @keyframes modalShakeX {
     0%, 100% { transform: translateX(0); }
@@ -598,10 +602,10 @@
     100% { background-position: -100% 0; }
   }
 
-  .anim-overlay[data-state="open"] { animation: overlayFadeIn 180ms var(--ease-out) forwards; }
-  .anim-overlay[data-state="closed"] { animation: overlayFadeOut 150ms var(--ease-out) forwards; }
-  .anim-modal[data-state="open"] { animation: modalIn 220ms var(--ease-out) forwards; }
-  .anim-modal[data-state="closed"] { animation: modalOut 160ms var(--ease-out) forwards; }
+  .anim-overlay[data-state="open"] { animation: overlayFadeIn 180ms cubic-bezier(0.2, 0, 0, 1) forwards; }
+  .anim-overlay[data-state="closed"] { animation: overlayFadeOut 150ms cubic-bezier(0.2, 0, 0, 1) forwards; }
+  .anim-modal[data-state="open"] { animation: modalIn 220ms cubic-bezier(0.2, 0, 0, 1) forwards; }
+  .anim-modal[data-state="closed"] { animation: modalOut 160ms cubic-bezier(0.2, 0, 0, 1) forwards; }
   .anim-drawer-right[data-state="open"] { animation: drawerIn 260ms var(--ease-drawer) forwards; }
   .anim-drawer-right[data-state="closed"] { animation: drawerOut 200ms var(--ease-drawer) forwards; }
   .anim-drawer-left[data-state="open"] { animation: drawerInLeft 260ms var(--ease-drawer) forwards; }
@@ -613,9 +617,11 @@
   }
 
   .anim-modal-shake { animation: modalShakeX 380ms var(--ease-out) both !important; }
-  .anim-popover[data-state="open"] { animation: popoverIn 150ms var(--ease-out) forwards; }
-  .anim-popover[data-state="closed"] { animation: popoverOut 120ms var(--ease-out) forwards; }
-  .anim-page-in { animation: pageFadeUp 240ms var(--ease-out) both; }
+  .anim-popover { animation: popoverIn 180ms cubic-bezier(0.2, 0, 0, 1) both; }
+  .anim-popover[data-state="open"] { animation: popoverIn 180ms cubic-bezier(0.2, 0, 0, 1) forwards; }
+  .anim-popover[data-state="closed"] { animation: popoverOut 120ms cubic-bezier(0.2, 0, 0, 1) forwards; }
+  .anim-page-in { animation: pageFadeUp 240ms cubic-bezier(0.2, 0, 0, 1) both; }
+  .anim-dashboard-enter { animation: dashboardEnter 240ms cubic-bezier(0.2, 0, 0, 1) both; }
   .anim-spin { animation: spinSlow 0.8s linear infinite; }
 
   .anim-skeleton {
@@ -1326,7 +1332,8 @@
   .anim-step-exit-forward,
   .anim-step-exit-backward,
   .anim-step-forward,
-  .anim-step-backward {
+  .anim-step-backward,
+  .anim-dashboard-enter {
     animation: none !important;
     transform: none !important;
     opacity: 1 !important;

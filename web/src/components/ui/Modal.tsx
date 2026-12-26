@@ -70,21 +70,21 @@ export default function Modal({
             }
           }}
           className={cn(
-            'anim-modal fixed z-[1001] flex max-h-[88dvh] w-full flex-col overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-elevated)] shadow-[var(--shadow-overlay)] outline-none',
-            'bottom-0 left-0 right-0 rounded-t-[var(--rad-lg)] sm:bottom-auto sm:left-1/2 sm:right-auto sm:top-1/2 sm:w-[92vw] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[var(--rad-lg)]',
+            'anim-modal fixed z-[1001] flex max-h-[88dvh] w-full flex-col overflow-hidden bg-[var(--bg-surface)] shadow-[var(--shadow-overlay)] outline-none dark:ring-1 dark:ring-white/[0.08]',
+            'bottom-0 left-0 right-0 rounded-t-[28px] sm:bottom-auto sm:left-1/2 sm:right-auto sm:top-1/2 sm:w-[92vw] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[28px]',
             SIZE_CLASSES[size],
           )}
         >
           {title ? (
-            <div className="flex shrink-0 items-center justify-between gap-4 border-b border-[var(--border-hairline)] px-6 py-4">
-              <Dialog.Title className="text-[17px] font-semibold tracking-[-0.01em] text-[var(--ink-1)]">
+            <div className="flex shrink-0 items-center justify-between gap-4 px-6 pb-2 pt-6">
+              <Dialog.Title className="text-[19px] font-medium tracking-[-0.01em] text-[var(--ink-1)]">
                 {title}
               </Dialog.Title>
               <Dialog.Close asChild>
                 <button
                   type="button"
                   aria-label="关闭"
-                  className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[var(--rad-sm)] border border-transparent bg-transparent text-[var(--ink-3)] transition-colors duration-150 hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
+                  className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-transparent bg-transparent text-[var(--ink-2)] transition-colors duration-150 hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
                 >
                   <Icon icon="lucide:x" width={16} height={16} />
                 </button>
@@ -95,7 +95,7 @@ export default function Modal({
           )}
 
           {description ? (
-            <Dialog.Description className="px-6 pt-3 text-[13px] text-[var(--ink-3)]">
+            <Dialog.Description className="px-6 pt-1 text-[13.5px] leading-relaxed text-[var(--ink-2)]">
               {description}
             </Dialog.Description>
           ) : (
@@ -104,7 +104,7 @@ export default function Modal({
             </Dialog.Description>
           )}
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 pb-[calc(20px+env(safe-area-inset-bottom,0px))] sm:pb-6">
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-[calc(24px+env(safe-area-inset-bottom,0px))] pt-4 sm:pb-6">
             {children}
           </div>
         </Dialog.Content>

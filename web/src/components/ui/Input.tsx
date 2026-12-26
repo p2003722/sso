@@ -70,12 +70,12 @@ const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
           aria-describedby={describedBy}
           aria-invalid={ariaInvalid ?? (error ? true : undefined)}
           className={cn(
-            'h-10 w-full rounded-[var(--rad-sm)] border bg-[var(--bg-surface)] px-3.5 text-[16px] sm:text-[14px] text-[var(--ink-1)] outline-none transition-[border-color,box-shadow,background-color] duration-150 ease-[var(--ease-out)] placeholder:text-[var(--ink-3)] hover:not(:disabled):border-[var(--border-strong)] focus:outline-none disabled:cursor-not-allowed disabled:bg-[var(--bg-sunken)] disabled:text-[var(--ink-3)]',
+            'h-11 w-full rounded-[8px] border bg-[var(--bg-surface)] px-3.5 text-[16px] sm:text-[14px] text-[var(--ink-1)] outline-none transition-[border-color,box-shadow,background-color] duration-150 ease-[var(--ease-out)] placeholder:text-[var(--ink-3)] hover:not(:disabled):border-[var(--border-strong)] focus:outline-none disabled:cursor-not-allowed disabled:bg-[var(--bg-sunken)] disabled:text-[var(--ink-3)]',
             icon && 'pl-9',
             isPasswordField && 'pr-10',
             error
-              ? 'border-[var(--err)] focus:border-[var(--err)] focus:shadow-[0_0_0_3px_var(--err-soft)]'
-              : 'border-[var(--border-default)] focus:border-[var(--accent)] focus:shadow-[0_0_0_3px_var(--accent-soft)] user-invalid:border-[var(--err)]',
+              ? 'border-[var(--err)] ring-1 ring-[var(--err)] focus:border-[var(--err)] focus:ring-1 focus:ring-[var(--err)]'
+              : 'border-[var(--border-default)] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] user-invalid:border-[var(--err)]',
             className,
           )}
           {...props}
@@ -87,7 +87,7 @@ const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
             disabled={props.disabled}
             aria-label={showPassword ? '隐藏密码' : '显示密码'}
             aria-pressed={showPassword}
-            className="absolute right-1.5 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[var(--rad-xs)] text-[var(--ink-3)] transition-colors duration-150 hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)] disabled:pointer-events-none disabled:opacity-40"
+            className="absolute right-1.5 top-1/2 inline-flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors duration-150 hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)] disabled:pointer-events-none disabled:opacity-40"
           >
             <Icon
               icon={showPassword ? 'lucide:eye-off' : 'lucide:eye'}
@@ -99,8 +99,13 @@ const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
         )}
       </div>
       {error && (
-        <span id={errorId} role="alert" className="text-[12px] text-[var(--err)]">
-          {error}
+        <span
+          id={errorId}
+          role="alert"
+          className="flex items-center gap-1.5 text-[12px] text-[var(--err)]"
+        >
+          <Icon icon="lucide:alert-circle" width={14} height={14} className="shrink-0" aria-hidden="true" />
+          <span>{error}</span>
         </span>
       )}
       {hint && !error && (
@@ -118,7 +123,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
       <textarea
         ref={ref}
         className={cn(
-          'w-full rounded-[var(--rad-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-[14px] sm:text-[13px] leading-relaxed text-[var(--ink-1)] placeholder:text-[var(--ink-3)] transition-[border-color,box-shadow] duration-150 focus:border-[var(--accent)] focus:shadow-[0_0_0_3px_var(--accent-soft)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50',
+          'w-full rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-[14px] sm:text-[13.5px] leading-relaxed text-[var(--ink-1)] placeholder:text-[var(--ink-3)] transition-[border-color,box-shadow] duration-150 hover:not(:disabled):border-[var(--border-strong)] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50',
           className,
         )}
         {...props}

@@ -21,7 +21,7 @@ interface AuthContextValue {
   error: string | null;
   login: (data: LoginRequest) => Promise<{ requires_2fa?: boolean; user_id?: string }>;
   logout: () => Promise<void>;
-  refreshUser: () => Promise<void>;
+  refreshUser: () => Promise<User | null>;
   register: (data: RegisterRequest) => Promise<void>;
 }
 
@@ -32,20 +32,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchUser = useCallback(async () => {
+  const fetchUser = useCallback(async (): Promise<User | null> => {
     try {
       setLoading(true);
       const res = await fetch('/api/auth/me', { credentials: 'include' });
       if (res.ok) {
-        const data = await res.json();
+        const data = (await res.json()) as User;
         setUser(data);
         setError(null);
+        return data;
       } else {
         setUser(null);
+        return null;
       }
     } catch (err) {
       devError('获取用户信息失败:', err);
       setUser(null);
+      return null;
     } finally {
       setLoading(false);
     }
@@ -69,7 +72,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setUser(null);
           if (typeof window !== 'undefined') {
             const path = window.location.pathname;
-            if (!path.startsWith('/login') && !path.startsWith('/register') && !path.startsWith('/forgot-password') && !path.startsWith('/reset-password') && !path.startsWith('/auth/relay')) {
+            if (!path.startsWith('/login') && !path.startsWith('/register') && !path.startsWith('/forgot-password') && !path.startsWith('/reset-password') && !path.startsWith('/auth/relay') && !path.startsWith('/passkey-prompt')) {
               window.location.href = `/login?redirect=${encodeURIComponent(path + window.location.search)}`;
             }
           }
@@ -79,7 +82,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             setUser(null);
             if (typeof window !== 'undefined') {
               const path = window.location.pathname;
-              if (!path.startsWith('/login') && !path.startsWith('/register') && !path.startsWith('/forgot-password') && !path.startsWith('/reset-password') && !path.startsWith('/auth/relay')) {
+              if (!path.startsWith('/login') && !path.startsWith('/register') && !path.startsWith('/forgot-password') && !path.startsWith('/reset-password') && !path.startsWith('/auth/relay') && !path.startsWith('/passkey-prompt')) {
                 window.location.href = `/login?redirect=${encodeURIComponent(path + window.location.search)}`;
               }
             }

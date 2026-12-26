@@ -100,9 +100,8 @@ export function AuthCardProvider({ children }: { children: ReactNode }) {
   const [hasNavigated, setHasNavigated] = useState(false);
   const navigatingRef = useRef(false);
   const busyTokenRef = useRef(0);
-  const headerTokenRef = useRef(0);
+  const headerOwnerPathRef = useRef('');
   const navBusyTokenRef = useRef<number | null>(null);
-  const navHeaderTokenRef = useRef<number | null>(null);
 
   const setBusy = useCallback((next: boolean) => {
     busyTokenRef.current += 1;
@@ -115,7 +114,8 @@ export function AuthCardProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setHeaderOverride = useCallback((next: AuthCardHeaderOverride | null) => {
-    headerTokenRef.current += 1;
+    headerOwnerPathRef.current =
+      next === null ? '' : typeof window !== 'undefined' ? window.location.pathname : '';
     setHeaderOverrideState(next);
   }, []);
 
@@ -130,7 +130,6 @@ export function AuthCardProvider({ children }: { children: ReactNode }) {
         router.prefetch(href);
         busyTokenRef.current += 1;
         navBusyTokenRef.current = busyTokenRef.current;
-        navHeaderTokenRef.current = headerTokenRef.current;
         setBusyState(true);
         await delayMs(minMs);
         // 保持 busy=true（白幕与进度条不中断），旧双栏在白幕下顺滑退场后再切路由
@@ -142,7 +141,6 @@ export function AuthCardProvider({ children }: { children: ReactNode }) {
       } catch {
         busyTokenRef.current += 1;
         navBusyTokenRef.current = null;
-        navHeaderTokenRef.current = null;
         setBusyState(false);
         setRouteExiting(false);
         navigatingRef.current = false;
@@ -152,20 +150,18 @@ export function AuthCardProvider({ children }: { children: ReactNode }) {
     [pathname, router],
   );
 
-  // 路由切换完成后重置忙态与退场状态（若新路由已接管进度条或自行设置标题覆写则保留）
+  // 路由切换完成后重置忙态与退场状态（仅清理属于上一路由的旧标题覆写，保留新路由首帧设置）
   useEffect(() => {
     navigatingRef.current = false;
     const expectedBusyToken =
       navBusyTokenRef.current !== null ? navBusyTokenRef.current : busyTokenRef.current;
-    const expectedHeaderToken =
-      navHeaderTokenRef.current !== null ? navHeaderTokenRef.current : headerTokenRef.current;
     navBusyTokenRef.current = null;
-    navHeaderTokenRef.current = null;
     const timer = window.setTimeout(() => {
       if (busyTokenRef.current === expectedBusyToken) {
         setBusyState(false);
       }
-      if (headerTokenRef.current === expectedHeaderToken) {
+      if (headerOwnerPathRef.current && headerOwnerPathRef.current !== pathname) {
+        headerOwnerPathRef.current = '';
         setHeaderOverrideState(null);
       }
       setRouteExiting(false);

@@ -8,7 +8,9 @@ import { Icon } from '@iconify/react';
 import { useAuth } from '@/hooks/useAuth';
 import { api } from '@/lib/api';
 import { BrandMark } from '@/components/ui/BrandMark';
+import { GoogleProgressBar } from '@/components/ui/GoogleProgressBar';
 import ThemeToggle from '@/components/ui/ThemeToggle';
+import AccountPopover from '@/components/layout/AccountPopover';
 import { HeadSlot, ModulesSlot } from '@/components/layout/ModulesContext';
 import { cn } from '@/lib/utils';
 
@@ -173,9 +175,21 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
   const { user, isAdmin, logout } = useAuth();
   const collapsed = useSyncExternalStore(subscribeRail, getRailSnapshot, getServerRailSnapshot);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [routeBusy, setRouteBusy] = useState(false);
   const [counts, setCounts] = useState<{ sessions?: number; users?: number }>({});
 
   const isAccountHome = pathname === '/home';
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setRouteBusy(false), 140);
+    return () => window.clearTimeout(timer);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!routeBusy) return;
+    const fallback = window.setTimeout(() => setRouteBusy(false), 4000);
+    return () => window.clearTimeout(fallback);
+  }, [routeBusy]);
 
   useEffect(() => {
     let active = true;
@@ -215,8 +229,12 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
   };
 
   const visibleSections = SECTIONS.filter((sec) => !sec.adminOnly || isAdmin);
-  const displayName = user?.display_name || user?.username || '当前用户';
-  const initials = displayName.slice(0, 1).toUpperCase();
+
+  const triggerRouteTransition = (href: string) => {
+    if (href !== pathname) {
+      setRouteBusy(true);
+    }
+  };
 
   const renderSidebarBody = (inDrawer: boolean) => (
     <div className="flex h-full w-64 max-w-[84vw] shrink-0 flex-col justify-between bg-[var(--bg-canvas)]">
@@ -224,7 +242,10 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
       <div className="flex h-16 shrink-0 items-center justify-between gap-2 px-5">
         <Link
           href="/home"
-          onClick={() => inDrawer && setMobileOpen(false)}
+          onClick={() => {
+            triggerRouteTransition('/home');
+            if (inDrawer) setMobileOpen(false);
+          }}
           className="flex min-w-0 items-center gap-2.5 text-[var(--ink-1)] transition-opacity hover:opacity-80"
         >
           <BrandMark size={26} />
@@ -271,10 +292,13 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
                   <Link
                     key={item.href}
                     href={item.href}
-                    onClick={() => inDrawer && setMobileOpen(false)}
+                    onClick={() => {
+                      triggerRouteTransition(item.href);
+                      if (inDrawer) setMobileOpen(false);
+                    }}
                     aria-current={isActive ? 'page' : undefined}
                     className={cn(
-                      'group inline-flex w-fit max-w-full items-center gap-3 whitespace-nowrap rounded-full py-1 pl-1 pr-4 text-[13.5px] transition-colors',
+                      'group inline-flex w-fit max-w-full items-center gap-3 whitespace-nowrap rounded-full py-1 pl-1 pr-4 text-[13.5px] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)] active:scale-[0.98]',
                       isActive
                         ? 'bg-[var(--bg-active)] font-medium text-[var(--nav-active-ink)]'
                         : 'font-normal text-[var(--ink-1)] hover:bg-[var(--bg-hover)]',
@@ -338,9 +362,18 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
 
   return (
     <div className="flex min-h-[100dvh] w-full flex-col bg-[var(--bg-canvas)] text-[var(--ink-1)] md:flex-row">
+      {/* 路由切换时顶部 4px Google 双层蓝流光进度条 */}
+      <div className="pointer-events-none fixed inset-x-0 top-0 z-50 h-1">
+        <GoogleProgressBar active={routeBusy} label="正在切换页面" />
+      </div>
+
       {/* 移动端粘性顶栏 */}
       <header className="sticky top-0 z-40 flex h-14 shrink-0 items-center justify-between gap-2 bg-[var(--bg-canvas)]/92 px-4 backdrop-blur-md md:hidden">
-        <Link href="/home" className="flex min-w-0 shrink-0 items-center gap-2 text-[var(--ink-1)]">
+        <Link
+          href="/home"
+          onClick={() => triggerRouteTransition('/home')}
+          className="flex min-w-0 shrink-0 items-center gap-2 text-[var(--ink-1)]"
+        >
           <BrandMark size={24} />
           <span className="truncate text-[15px] font-medium tracking-[-0.01em]">SSO 账号</span>
         </Link>
@@ -355,6 +388,12 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
             <Icon icon="lucide:search" width={17} height={17} />
           </button>
           <ThemeToggle buttonClassName="h-9 w-9 text-[var(--ink-2)] hover:text-[var(--ink-1)] hover:bg-[var(--bg-hover)]" />
+          <AccountPopover
+            user={user}
+            isAdmin={isAdmin}
+            onLogout={handleLogout}
+            onNavigate={triggerRouteTransition}
+          />
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
@@ -426,36 +465,32 @@ export default function WorkspaceShell({ onOpenPalette, children }: WorkspaceShe
 
           <div className="flex shrink-0 items-center gap-1.5">
             <ThemeToggle buttonClassName="h-9 w-9 text-[var(--ink-2)] hover:text-[var(--ink-1)] hover:bg-[var(--bg-hover)]" />
-            <button
-              type="button"
-              onClick={() => void handleLogout()}
-              title="退出登录"
-              aria-label="退出登录"
-              className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--err-soft)] hover:text-[var(--err)]"
+            <a
+              href="/api/docs/ai"
+              target="_blank"
+              rel="noreferrer"
+              aria-label="接入文档与帮助"
+              title="接入文档与帮助"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
             >
-              <Icon icon="lucide:log-out" width={16} height={16} />
-            </button>
-            <Link
-              href="/home"
-              title={displayName}
-              aria-label="返回账号首页"
-              className="ml-1 inline-flex h-8 w-8 shrink-0 overflow-hidden rounded-full ring-2 ring-transparent transition hover:ring-[var(--border-default)]"
-            >
-              {user?.avatar_url ? (
-                <img src={user.avatar_url} alt={displayName} className="h-full w-full object-cover" />
-              ) : (
-                <span className="inline-flex h-full w-full items-center justify-center bg-[var(--ink-btn)] text-[12px] font-medium text-[var(--on-ink-btn)]">
-                  {initials}
-                </span>
-              )}
-            </Link>
+              <Icon icon="lucide:circle-help" width={18} height={18} />
+            </a>
+            <AccountPopover
+              user={user}
+              isAdmin={isAdmin}
+              onLogout={handleLogout}
+              onNavigate={triggerRouteTransition}
+            />
           </div>
         </header>
 
         {/* 智能宽度分级：无 ModulesPortal 时清爽居中单列 (max-w-[780px])；有 ModulesPortal 时 xl 自动三栏 (max-w-[1280px]) */}
-        <main className="anim-page-in mx-auto w-full max-w-[780px] min-w-0 flex-1 px-4 pb-10 pt-2 sm:px-6 lg:px-8 has-[.modules-sticky:not(:empty)]:max-w-[1280px]">
+        <main className="mx-auto w-full max-w-[780px] min-w-0 flex-1 px-4 pb-10 pt-2 sm:px-6 lg:px-8 has-[.modules-sticky:not(:empty)]:max-w-[1280px]">
           <HeadSlot />
-          <div className="grid grid-cols-1 gap-6 xl:has-[.modules-sticky:not(:empty)]:grid-cols-[minmax(0,1fr)_288px]">
+          <div
+            key={pathname}
+            className="anim-dashboard-enter grid grid-cols-1 gap-6 xl:has-[.modules-sticky:not(:empty)]:grid-cols-[minmax(0,1fr)_288px]"
+          >
             <div className="@container min-w-0">{children}</div>
             <ModulesSlot />
           </div>

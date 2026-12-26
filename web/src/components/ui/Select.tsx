@@ -48,9 +48,9 @@ export default function Select({
       <SelectPrimitive.Trigger
         style={style}
         className={cn(
-          'inline-flex h-10 w-full cursor-pointer select-none items-center justify-between gap-2 rounded-[var(--rad-sm)] border bg-[var(--bg-surface)] px-3.5 text-left text-[13px] text-[var(--ink-1)] outline-none transition-[border-color,box-shadow,background-color] duration-150 ease-[var(--ease-out)] hover:not(:disabled):border-[var(--border-strong)] focus:border-[var(--accent)] focus:shadow-[0_0_0_3px_var(--accent-soft)] disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-[var(--bg-sunken)] disabled:text-[var(--ink-3)] disabled:opacity-60',
+          'inline-flex h-11 w-full cursor-pointer select-none items-center justify-between gap-2 rounded-[8px] border bg-[var(--bg-surface)] px-3.5 text-left text-[13.5px] text-[var(--ink-1)] outline-none transition-[border-color,box-shadow,background-color] duration-150 ease-[var(--ease-out)] hover:not(:disabled):border-[var(--border-strong)] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-[var(--bg-sunken)] disabled:text-[var(--ink-3)] disabled:opacity-60',
           isOpen
-            ? 'border-[var(--accent)] shadow-[0_0_0_3px_var(--accent-soft)]'
+            ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]'
             : 'border-[var(--border-default)]',
           className,
         )}
@@ -80,7 +80,7 @@ export default function Select({
           style={{
             minWidth: 'var(--radix-select-trigger-width)',
           }}
-          className="anim-popover z-[9999] max-h-[320px] max-w-[440px] overflow-hidden rounded-[var(--rad-md)] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-overlay)]"
+          className="anim-popover z-[9999] max-h-[320px] max-w-[440px] overflow-hidden rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-1.5 shadow-[var(--shadow-overlay)]"
         >
           <SelectPrimitive.Viewport className="flex flex-col gap-0.5">
             {options.map((option) => (
