@@ -27,8 +27,9 @@ const subscribeTheme = (callback: () => void) => {
 const getServerThemeMode = (): ThemeMode => 'system';
 
 interface ThemeToggleProps {
-  placement?: 'top' | 'bottom' | 'bottom-end' | 'top-end';
+  placement?: 'top' | 'top-start' | 'top-end' | 'bottom' | 'bottom-start' | 'bottom-end';
   compact?: boolean;
+  showLabel?: boolean;
   className?: string;
   buttonClassName?: string;
   style?: CSSProperties;
@@ -47,6 +48,7 @@ const THEME_OPTIONS: { value: ThemeMode; label: string; icon: string }[] = [
 export default function ThemeToggle({
   placement = 'bottom-end',
   compact = false,
+  showLabel = false,
   className,
   buttonClassName,
   style,
@@ -71,7 +73,10 @@ export default function ThemeToggle({
     window.dispatchEvent(new Event('sso:theme-change'));
   };
 
-  const resolvedSide = placement === 'top' || placement === 'top-end' ? 'top' : 'bottom';
+  const resolvedSide =
+    placement === 'top' || placement === 'top-start' || placement === 'top-end' ? 'top' : 'bottom';
+  const resolvedAlign =
+    placement === 'top-start' || placement === 'bottom-start' ? 'start' : 'end';
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
@@ -82,8 +87,10 @@ export default function ThemeToggle({
           title="切换外观主题"
           style={style}
           className={cn(
-            'inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full border border-transparent bg-transparent transition-colors duration-150',
-            compact ? 'h-7 w-7' : 'h-9 w-9',
+            showLabel
+              ? 'inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 text-[12px] text-[var(--ink-2)] transition-colors duration-150 hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]'
+              : 'inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full border border-transparent bg-transparent transition-colors duration-150',
+            !showLabel && (compact ? 'h-7 w-7' : 'h-9 w-9'),
             buttonClassName
               ? buttonClassName
               : cn(
@@ -95,20 +102,32 @@ export default function ThemeToggle({
         >
           <Icon
             icon="lucide:sun"
-            width={compact ? 14 : 17}
-            height={compact ? 14 : 17}
+            width={showLabel ? 14 : compact ? 14 : 17}
+            height={showLabel ? 14 : compact ? 14 : 17}
             className="dark:hidden"
           />
           <Icon
             icon="lucide:moon"
-            width={compact ? 14 : 17}
-            height={compact ? 14 : 17}
+            width={showLabel ? 14 : compact ? 14 : 17}
+            height={showLabel ? 14 : compact ? 14 : 17}
             className="hidden dark:block"
           />
+          {showLabel && (
+            <>
+              <span className="dark:hidden">浅色外观</span>
+              <span className="hidden dark:inline">深色外观</span>
+              <Icon icon="lucide:chevron-down" width={12} height={12} className="opacity-70" />
+            </>
+          )}
         </button>
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent side={resolvedSide} align="end" sideOffset={8} className="min-w-[144px]">
+      <DropdownMenuContent
+        side={resolvedSide}
+        align={resolvedAlign}
+        sideOffset={8}
+        className="min-w-[144px]"
+      >
         {THEME_OPTIONS.map((option) => {
           const isSelected = option.value === themeMode;
           return (

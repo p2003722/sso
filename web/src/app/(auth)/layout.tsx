@@ -7,11 +7,11 @@ import ThemeToggle from '@/components/ui/ThemeToggle';
 const AUTH_COPY: Record<string, { title: string; subtitle: string }> = {
   '/login': {
     title: '登录',
-    subtitle: '使用你的统一账号，继续访问服务与账单。',
+    subtitle: '使用你的 SSO 账号',
   },
   '/register': {
     title: '创建账号',
-    subtitle: '注册新账号，通行全部自托管应用。',
+    subtitle: '创建你的 SSO 账号，通行全部应用',
   },
   '/forgot-password': {
     title: '找回密码',
@@ -59,21 +59,18 @@ export default function AuthLayout({
 
   return (
     <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-8 sm:px-6">
-      <main className="anim-page-in w-full max-w-[940px] rounded-[28px] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-ambient)] sm:p-10 lg:p-12">
-        <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[0.82fr_1.18fr] lg:gap-14">
-          <div className="min-w-0 lg:pt-2">
-            <div className="inline-flex items-center gap-3">
-              <BrandMark
-                size={44}
-                className="rounded-[13px] !bg-[var(--contrast-btn)] !text-[var(--on-contrast-btn)] shadow-[0_6px_18px_rgb(15_23_42/0.14)] ring-4 ring-[var(--bg-sunken)]"
-              />
-              <span className="text-[13px] font-medium text-[var(--ink-2)]">SSO 账号中心</span>
-            </div>
+      <main className="anim-page-in w-full max-w-[960px] rounded-[28px] bg-[var(--bg-surface)] p-7 sm:p-10 lg:px-11 lg:py-10 dark:ring-1 dark:ring-white/[0.06]">
+        <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[0.86fr_1.14fr] lg:gap-12">
+          <div className="min-w-0">
+            <BrandMark
+              size={40}
+              className="rounded-[12px] !bg-[var(--contrast-btn)] !text-[var(--on-contrast-btn)]"
+            />
 
-            <h1 className="mt-6 text-[clamp(28px,3.2vw,36px)] font-normal leading-[1.2] tracking-normal text-[var(--ink-1)]">
+            <h1 className="mt-5 text-[clamp(28px,3.2vw,36px)] font-normal leading-[1.2] tracking-normal text-[var(--ink-1)]">
               {copy.title}
             </h1>
-            <p className="mt-3 max-w-[30ch] text-[15px] leading-[1.6] text-[var(--ink-2)]">
+            <p className="mt-3 max-w-[28ch] text-[15px] leading-[1.6] text-[var(--ink-2)]">
               {copy.subtitle}
             </p>
           </div>
@@ -82,8 +79,10 @@ export default function AuthLayout({
         </div>
       </main>
 
-      <footer className="mt-5 flex w-full max-w-[940px] flex-wrap items-center justify-between gap-3 px-2 text-[12px] text-[var(--ink-3)]">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <footer className="mt-4 flex w-full max-w-[960px] flex-wrap items-center justify-between gap-3 px-2 text-[12px] text-[var(--ink-3)]">
+        <ThemeToggle showLabel placement="top-start" />
+
+        <div className="flex flex-wrap items-center gap-5">
           <a
             href="/.well-known/openid-configuration"
             target="_blank"
@@ -92,7 +91,6 @@ export default function AuthLayout({
           >
             OIDC 发现
           </a>
-          <span aria-hidden="true">·</span>
           <a
             href="/api/docs/ai"
             target="_blank"
@@ -101,10 +99,8 @@ export default function AuthLayout({
           >
             接入文档
           </a>
-          <ThemeToggle buttonClassName="h-8 w-8 text-[var(--ink-2)] hover:text-[var(--ink-1)] hover:bg-[var(--bg-hover)]" />
+          <span className="tnum">{COPYRIGHT_TEXT}</span>
         </div>
-
-        <span className="tnum">统一身份认证中心 · {COPYRIGHT_TEXT}</span>
       </footer>
     </div>
   );

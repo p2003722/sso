@@ -16,6 +16,8 @@ interface RegisterAvatarPickerProps {
   customDataUrl: string;
   onChange: (next: { mode: RegisterAvatarMode; customDataUrl: string }) => void;
   disabled?: boolean;
+  /** 紧凑单行模式（用于注册页降低视觉噪声） */
+  compact?: boolean;
 }
 
 const ALLOWED_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
@@ -34,6 +36,7 @@ export default function RegisterAvatarPicker({
   customDataUrl,
   onChange,
   disabled = false,
+  compact = false,
 }: RegisterAvatarPickerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [cropperOpen, setCropperOpen] = useState(false);
@@ -104,6 +107,95 @@ export default function RegisterAvatarPicker({
     reader.readAsDataURL(blob);
   };
 
+  const hasPreviewName = Boolean(previewName && previewName.trim());
+
+  const renderAvatarPreview = (sizePx: number, avatarSize: 'sm' | 'lg') => {
+    if (effectiveSrc || hasPreviewName) {
+      return <Avatar src={effectiveSrc} name={previewName?.trim() || ''} size={avatarSize} />;
+    }
+    return (
+      <span
+        className="inline-flex shrink-0 items-center justify-center rounded-full bg-[var(--bg-sunken)] text-[var(--ink-3)]"
+        style={{ width: sizePx, height: sizePx }}
+        aria-hidden="true"
+      >
+        <Icon icon="lucide:user" width={compact ? 16 : 20} height={compact ? 16 : 20} />
+      </span>
+    );
+  };
+
+  if (compact) {
+    return (
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center justify-between gap-3 rounded-[12px] bg-[var(--bg-sunken)]/60 px-3.5 py-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={triggerPick}
+              disabled={disabled}
+              aria-label="选择账号头像"
+              className="shrink-0 cursor-pointer rounded-full border-0 bg-transparent p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed"
+            >
+              {renderAvatarPreview(32, 'sm')}
+            </button>
+            <span className="truncate text-[12.5px] text-[var(--ink-2)]">
+              {mode === 'custom' && customDataUrl
+                ? '已选择自定义头像'
+                : '默认自动生成头像（选填）'}
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2 text-[12.5px]">
+            <button
+              type="button"
+              onClick={triggerPick}
+              disabled={disabled}
+              className="cursor-pointer font-medium text-[var(--accent)] transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {mode === 'custom' && customDataUrl ? '更换' : '上传头像'}
+            </button>
+            {mode !== 'default' && (
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => onChange({ mode: 'default', customDataUrl: '' })}
+                className="cursor-pointer text-[var(--ink-3)] transition-colors hover:text-[var(--ink-1)] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                重置
+              </button>
+            )}
+          </div>
+        </div>
+
+        {localError && (
+          <p role="alert" className="pl-1 text-[12px] text-[var(--err)]">
+            {localError}
+          </p>
+        )}
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/gif,image/webp"
+          onChange={handleFileChange}
+          className="hidden"
+        />
+
+        <AvatarCropper
+          open={cropperOpen}
+          onClose={() => {
+            setCropperOpen(false);
+            setSourceDataUrl('');
+          }}
+          imageSrc={sourceDataUrl}
+          onCrop={handleCropped}
+          outputType="image/jpeg"
+          quality={0.9}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-1.5">
       <span className="text-[13px] font-medium text-[var(--ink-1)]">账号头像（选填）</span>
@@ -115,7 +207,7 @@ export default function RegisterAvatarPicker({
           aria-label="选择账号头像"
           className="group relative shrink-0 cursor-pointer rounded-full border-0 bg-transparent p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed"
         >
-          <Avatar src={effectiveSrc} name={previewName || '新'} size="lg" />
+          {renderAvatarPreview(48, 'lg')}
           <span
             aria-hidden="true"
             className="absolute bottom-0 right-0 flex h-5 w-5 items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--bg-elevated)] text-[var(--ink-2)] shadow-[var(--shadow-ambient)] transition-colors group-hover:text-[var(--accent)]"

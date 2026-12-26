@@ -166,17 +166,6 @@ export default function RegisterForm() {
       )}
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-        <RegisterAvatarPicker
-          previewName={username}
-          mode={avatarMode}
-          customDataUrl={avatarDataUrl}
-          onChange={({ mode, customDataUrl }) => {
-            setAvatarMode(mode);
-            setAvatarDataUrl(customDataUrl);
-          }}
-          disabled={loading}
-        />
-
         <div className="flex flex-col gap-1">
           <Input
             label="用户名"
@@ -195,14 +184,10 @@ export default function RegisterForm() {
             }}
             onBlur={handleUsernameBlur}
             error={fieldErrors.username}
+            className="h-12 rounded-[10px]"
             required
             autoFocus
           />
-          {!fieldErrors.username && (
-            <p className="pl-1 text-[12px] text-[var(--ink-3)]">
-              只能包含英文字母、数字和下划线，不区分大小写
-            </p>
-          )}
           {username && username.length >= 3 && USERNAME_REGEX.test(username) && !fieldErrors.username && (
             <div className="pl-1 text-[12.5px]">
               {checkingUsername ? (
@@ -223,7 +208,7 @@ export default function RegisterForm() {
         </div>
 
         <Input
-          label="邮箱 (选填)"
+          label="邮箱（选填）"
           name="email"
           type="email"
           autoComplete="email"
@@ -233,56 +218,74 @@ export default function RegisterForm() {
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           error={fieldErrors.email}
+          className="h-12 rounded-[10px]"
         />
 
         <div className="flex flex-col gap-2">
-          <Input
-            label="密码"
-            name="new-password"
-            type="password"
-            autoComplete="new-password"
-            enterKeyHint="next"
-            placeholder="至少 8 个字符"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            error={fieldErrors.password}
-            required
-          />
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <Input
+              label="密码"
+              name="new-password"
+              type="password"
+              autoComplete="new-password"
+              enterKeyHint="next"
+              placeholder="至少 8 个字符"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              error={fieldErrors.password}
+              className="h-12 rounded-[10px]"
+              required
+            />
+            <Input
+              label="确认密码"
+              name="confirm-password"
+              type="password"
+              autoComplete="new-password"
+              enterKeyHint="done"
+              placeholder="请再次输入密码"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              error={fieldErrors.confirmPassword}
+              className="h-12 rounded-[10px]"
+              required
+            />
+          </div>
           <PasswordStrength password={password} />
         </div>
 
-        <Input
-          label="确认密码"
-          name="confirm-password"
-          type="password"
-          autoComplete="new-password"
-          enterKeyHint="done"
-          placeholder="请再次输入密码"
-          value={confirmPassword}
-          onChange={(e) => setConfirmPassword(e.target.value)}
-          error={fieldErrors.confirmPassword}
-          required
+        <RegisterAvatarPicker
+          compact
+          previewName={username}
+          mode={avatarMode}
+          customDataUrl={avatarDataUrl}
+          onChange={({ mode, customDataUrl }) => {
+            setAvatarMode(mode);
+            setAvatarDataUrl(customDataUrl);
+          }}
+          disabled={loading}
         />
 
-        <Button
-          type="submit"
-          variant="primary"
-          fullWidth
-          size="lg"
-          loading={loading}
-          disabled={loading || checkingUsername || usernameAvailable === false}
-          className="mt-1"
-        >
-          注册
-        </Button>
-      </form>
+        {/* Google 黄金底栏：左弱链接、右紧凑短蓝胶囊 */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-4">
+          <Link
+            href="/login"
+            className="rounded-full px-3 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+          >
+            已有账号？登录
+          </Link>
 
-      <div className="mt-7 text-center text-[13.5px] text-[var(--ink-2)]">
-        已有账号？{' '}
-        <Link href="/login" className="font-medium text-[var(--accent)] hover:underline">
-          立即登录
-        </Link>
-      </div>
+          <Button
+            type="submit"
+            variant="primary"
+            size="md"
+            loading={loading}
+            disabled={loading || checkingUsername || usernameAvailable === false}
+            className="h-10 px-7"
+          >
+            注册
+          </Button>
+        </div>
+      </form>
     </div>
   );
 }

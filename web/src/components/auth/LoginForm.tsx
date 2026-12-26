@@ -450,6 +450,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                   placeholder="请输入用户名、邮箱地址或手机号"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  className="h-12 rounded-[10px]"
                   required
                 />
                 <Input
@@ -461,15 +462,47 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                   placeholder="请输入密码"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  className="h-12 rounded-[10px]"
                   required
                 />
-                <div className="flex justify-end">
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[13px]">
                   <Link
                     href="/forgot-password"
-                    className="text-[13px] font-medium text-[var(--accent)] hover:underline"
+                    className="font-medium text-[var(--accent)] hover:underline"
                   >
                     忘记密码？
                   </Link>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-[var(--ink-2)]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('email_code');
+                        setError('');
+                        setCode('');
+                      }}
+                      className="cursor-pointer transition-colors hover:text-[var(--accent)]"
+                    >
+                      邮箱验证码
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('sms_code');
+                        setError('');
+                        setCode('');
+                      }}
+                      className="cursor-pointer transition-colors hover:text-[var(--accent)]"
+                    >
+                      短信验证码
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRelayModalOpen(true)}
+                      className="cursor-pointer transition-colors hover:text-[var(--accent)]"
+                    >
+                      跨端接力
+                    </button>
+                  </div>
                 </div>
               </>
             )}
@@ -486,6 +519,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                   placeholder="请输入邮箱地址"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  className="h-12 rounded-[10px]"
                   required
                   autoFocus
                 />
@@ -503,6 +537,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                       placeholder="请输入验证码"
                       value={code}
                       onChange={(e) => setCode(e.target.value)}
+                      className="h-12 rounded-[10px]"
                       required
                     />
                   </div>
@@ -511,7 +546,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                     variant="secondary"
                     onClick={sendCode}
                     disabled={countdown > 0 || !email}
-                    className="tnum shrink-0"
+                    className="tnum h-12 shrink-0 rounded-[10px]"
                   >
                     {countdown > 0 ? `${countdown}s` : '获取验证码'}
                   </Button>
@@ -531,6 +566,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                   placeholder="请输入手机号"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
+                  className="h-12 rounded-[10px]"
                   required
                   autoFocus
                 />
@@ -548,6 +584,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                       placeholder="请输入验证码"
                       value={code}
                       onChange={(e) => setCode(e.target.value)}
+                      className="h-12 rounded-[10px]"
                       required
                     />
                   </div>
@@ -556,7 +593,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                     variant="secondary"
                     onClick={sendCode}
                     disabled={countdown > 0 || !phone}
-                    className="tnum shrink-0"
+                    className="tnum h-12 shrink-0 rounded-[10px]"
                   >
                     {countdown > 0 ? `${countdown}s` : '获取验证码'}
                   </Button>
@@ -589,74 +626,44 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
             )}
 
             {activeTab !== 'webauthn' && (
-              <div
-                className={
-                  activeTab === 'password' && webAuthnSupported
-                    ? 'mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-2'
-                    : 'mt-2'
-                }
-              >
-                <Button
-                  type="submit"
-                  variant="primary"
-                  fullWidth
-                  size="lg"
-                  loading={loading}
-                >
-                  登录
-                </Button>
-
-                {activeTab === 'password' && webAuthnSupported && (
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={handlePasskeyLogin}
-                    className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[var(--contrast-btn)] px-5 text-[14.5px] font-medium text-[var(--on-contrast-btn)] transition hover:opacity-90 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                {!embedded ? (
+                  <Link
+                    href="/register"
+                    className="rounded-full px-3 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
                   >
-                    <Icon icon="lucide:fingerprint" width={17} height={17} />
-                    <span>通过通行密钥登录</span>
-                  </button>
+                    创建账号
+                  </Link>
+                ) : (
+                  <span />
                 )}
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {activeTab === 'password' && webAuthnSupported && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={handlePasskeyLogin}
+                      className="inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--contrast-btn)] px-4 text-[13.5px] font-medium text-[var(--on-contrast-btn)] transition hover:opacity-90 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Icon icon="lucide:fingerprint" width={16} height={16} />
+                      <span>通行密钥</span>
+                    </button>
+                  )}
+
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="md"
+                    loading={loading}
+                    className="h-10 px-7"
+                  >
+                    登录
+                  </Button>
+                </div>
               </div>
             )}
           </form>
-
-          {/* 轻量次级验证方式切换行 */}
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[12.5px] text-[var(--ink-2)]">
-            {activeTab !== 'email_code' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('email_code');
-                  setError('');
-                  setCode('');
-                }}
-                className="cursor-pointer transition-colors hover:text-[var(--accent)]"
-              >
-                邮箱验证码登录
-              </button>
-            )}
-            {activeTab !== 'sms_code' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('sms_code');
-                  setError('');
-                  setCode('');
-                }}
-                className="cursor-pointer transition-colors hover:text-[var(--accent)]"
-              >
-                短信验证码登录
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setRelayModalOpen(true)}
-              className="cursor-pointer transition-colors hover:text-[var(--accent)]"
-            >
-              跨端链接接力
-            </button>
-          </div>
 
           {activeProviders.length > 0 && (
             <>
@@ -675,18 +682,6 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
             activeProviders={activeProviders}
             redirectUrl={getRedirectUrl()}
           />
-
-          {!embedded && (
-            <div className="mt-6 flex items-center justify-between border-t border-[var(--border-hairline)] pt-4 text-[13.5px]">
-              <Link
-                href="/register"
-                className="rounded-full px-2.5 py-1.5 font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
-              >
-                创建账号
-              </Link>
-              <span className="text-[12px] text-[var(--ink-3)]">受安全加密保护</span>
-            </div>
-          )}
         </>
       )}
     </div>
