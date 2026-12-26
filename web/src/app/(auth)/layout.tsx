@@ -1,10 +1,15 @@
 'use client';
 
+import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { Icon } from '@iconify/react';
+import { AuthCardProvider, useAuthCard } from '@/contexts/AuthCardContext';
+import Avatar from '@/components/ui/Avatar';
 import { BrandMark } from '@/components/ui/BrandMark';
 import ThemeToggle from '@/components/ui/ThemeToggle';
+import { cn } from '@/lib/utils';
 
-const AUTH_COPY: Record<string, { title: string; subtitle: string }> = {
+const AUTH_COPY: Record<string, { title: string; subtitle?: string }> = {
   '/login': {
     title: '登录',
     subtitle: '使用你的 SSO 账号',
@@ -41,41 +46,83 @@ const AUTH_COPY: Record<string, { title: string; subtitle: string }> = {
 
 const COPYRIGHT_TEXT = process.env.NEXT_PUBLIC_COPYRIGHT || '© 2026 SSO Portal';
 
-/**
- * 认证页统一外壳（Google 2026 无顶栏纯白双栏卡片）：
- * - 全屏 #f0f4f9 / #0f1012 画布，无多余导航栏与竖分割线
- * - 左栏展示自有光谱点阵小徽标 + 页面动态主标题 + 短副文
- * - 卡外底部保留协议发现/文档链接、主题切换与版权信息
- */
-export default function AuthLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+function AuthCardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() || '/login';
-  const copy =
+  const { busy, headerOverride } = useAuthCard();
+  const defaultCopy =
     Object.entries(AUTH_COPY).find(([prefix]) => pathname.startsWith(prefix))?.[1] ||
     AUTH_COPY['/login'];
 
+  const title = headerOverride?.title ?? defaultCopy.title;
+  const subtitle =
+    headerOverride && 'subtitle' in headerOverride ? headerOverride.subtitle : defaultCopy.subtitle;
+  const accountChip = headerOverride?.accountChip || null;
+
   return (
     <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-8 sm:px-6">
-      <main className="anim-page-in w-full max-w-[960px] rounded-[28px] bg-[var(--bg-surface)] p-7 sm:p-10 lg:px-11 lg:py-10 dark:ring-1 dark:ring-white/[0.06]">
-        <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[0.86fr_1.14fr] lg:gap-12">
+      <main className="anim-page-in relative w-full max-w-[960px] overflow-hidden rounded-[28px] bg-[var(--bg-surface)] p-7 sm:p-10 lg:px-11 lg:py-10 dark:ring-1 dark:ring-white/[0.06]">
+        {/* Google 顶部 4px 双段不确定蓝进度条 */}
+        {busy && (
+          <div className="g-progress-track" role="progressbar" aria-label="正在处理">
+            <span className="g-progress-bar-1" />
+            <span className="g-progress-bar-2" />
+          </div>
+        )}
+
+        <div
+          className={cn(
+            'grid grid-cols-1 items-start gap-8 transition-opacity duration-150 lg:grid-cols-[0.86fr_1.14fr] lg:gap-12',
+            busy && 'pointer-events-none select-none opacity-45',
+          )}
+        >
           <div className="min-w-0">
-            <BrandMark
-              size={40}
-              className="rounded-[12px] !bg-[var(--contrast-btn)] !text-[var(--on-contrast-btn)]"
-            />
+            <Link
+              href="/"
+              aria-label="返回 SSO 账号介绍页"
+              className="inline-flex rounded-[12px] transition-opacity hover:opacity-85"
+            >
+              <BrandMark
+                size={40}
+                className="rounded-[12px] !bg-[var(--contrast-btn)] !text-[var(--on-contrast-btn)]"
+              />
+            </Link>
 
             <h1 className="mt-5 text-[clamp(28px,3.2vw,36px)] font-normal leading-[1.2] tracking-normal text-[var(--ink-1)]">
-              {copy.title}
+              {title}
             </h1>
-            <p className="mt-3 max-w-[28ch] text-[15px] leading-[1.6] text-[var(--ink-2)]">
-              {copy.subtitle}
-            </p>
+            {subtitle && (
+              <p className="mt-3 max-w-[28ch] text-[15px] leading-[1.6] text-[var(--ink-2)]">
+                {subtitle}
+              </p>
+            )}
+
+            {accountChip && (
+              <div className="mt-4">
+                <button
+                  type="button"
+                  onClick={accountChip.onClick}
+                  title="点击切换其他账号"
+                  className="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] py-1 pl-1.5 pr-3 text-[13.5px] font-medium text-[var(--ink-1)] transition-colors hover:bg-[var(--bg-hover)]"
+                >
+                  <Avatar
+                    src={accountChip.avatarUrl}
+                    name={accountChip.name || accountChip.label}
+                    size="sm"
+                    className="!h-5 !w-5 !text-[10px]"
+                  />
+                  <span className="max-w-[220px] truncate">{accountChip.label}</span>
+                  <Icon
+                    icon="lucide:chevron-down"
+                    width={14}
+                    height={14}
+                    className="shrink-0 text-[var(--ink-2)]"
+                  />
+                </button>
+              </div>
+            )}
           </div>
 
-          <div className="w-full min-w-0">{children}</div>
+          <div className="w-full min-w-0 overflow-hidden">{children}</div>
         </div>
       </main>
 
@@ -103,5 +150,20 @@ export default function AuthLayout({
         </div>
       </footer>
     </div>
+  );
+}
+
+/**
+ * 认证页统一外壳（Google 2026 双栏卡片 + 顶部蓝进度条 + 白幕 + 左栏账号切换药丸）。
+ */
+export default function AuthLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <AuthCardProvider>
+      <AuthCardShell>{children}</AuthCardShell>
+    </AuthCardProvider>
   );
 }

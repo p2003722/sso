@@ -9,10 +9,12 @@ import Button from '@/components/ui/Button';
 import PasswordStrength from '@/components/ui/PasswordStrength';
 import RegisterAvatarPicker, { type RegisterAvatarMode } from '@/components/auth/RegisterAvatarPicker';
 import { useAuth } from '@/hooks/useAuth';
+import { useAuthCard, waitMinTransition } from '@/contexts/AuthCardContext';
 
 export default function RegisterForm() {
   const router = useRouter();
   const { refreshUser } = useAuth();
+  const { setBusy } = useAuthCard();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -125,19 +127,23 @@ export default function RegisterForm() {
     if (!validate()) return;
 
     setLoading(true);
+    setBusy(true);
     try {
-      const res = await fetch('/api/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({
-          username,
-          email,
-          password,
-          confirm_password: confirmPassword,
-          ...(avatarMode === 'custom' && avatarDataUrl ? { avatar_data: avatarDataUrl } : {}),
+      const res = await waitMinTransition(
+        fetch('/api/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({
+            username,
+            email,
+            password,
+            confirm_password: confirmPassword,
+            ...(avatarMode === 'custom' && avatarDataUrl ? { avatar_data: avatarDataUrl } : {}),
+          }),
         }),
-      });
+        280,
+      );
 
       const data = await res.json();
       if (!res.ok) {
@@ -148,6 +154,7 @@ export default function RegisterForm() {
       router.replace('/home');
     } catch (err) {
       setError(err instanceof Error ? err.message : '注册失败，请重试');
+      setBusy(false);
     } finally {
       setLoading(false);
     }

@@ -1,6 +1,13 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback, useSyncExternalStore, type FormEvent } from 'react';
+import {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  useSyncExternalStore,
+  type FormEvent,
+} from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Icon } from '@iconify/react';
@@ -9,6 +16,7 @@ import Button from '@/components/ui/Button';
 import SocialLoginButtons from './SocialLoginButtons';
 import RelayLoginModal from './RelayLoginModal';
 import WeChatSeamlessGuide from './WeChatSeamlessGuide';
+import { useAuthCard, waitMinTransition, delayMs } from '@/contexts/AuthCardContext';
 import {
   validateRedirect,
   navigateAfterAuth,
@@ -20,7 +28,21 @@ import {
 import { useAuth } from '@/hooks/useAuth';
 import { useWebOTP } from '@/hooks/useWebOTP';
 
-type LoginTab = 'password' | 'email_code' | 'sms_code' | 'webauthn';
+type LoginStep = 'identifier' | 'passkey' | 'password' | 'methods' | 'email_code' | 'sms_code';
+type StepDirection = 'forward' | 'backward';
+
+interface IdentifiedAccount {
+  identifier: string;
+  display_label: string;
+  display_name: string;
+  avatar_url: string;
+  has_passkey: boolean;
+  has_password: boolean;
+  has_email: boolean;
+  has_phone: boolean;
+  masked_email: string;
+  masked_phone: string;
+}
 
 const subscribeNoop = () => () => {};
 const getWebAuthnSupported = () =>
@@ -29,13 +51,33 @@ const getWebAuthnSupported = () =>
   Boolean(navigator.credentials?.get);
 const getServerWebAuthnSupported = () => false;
 
+/**
+ * Google Identifier-First 两步分步登录表单：
+ * - 第一屏仅输入账号（用户名 / 邮箱 / 手机号），调用 POST /api/auth/identify 探测存在性与 Passkey 状态
+ * - 切步时联动 AuthCardContext 展示顶部 4px 双段蓝进度条 + 白幕（保底 280ms），并以方向感知左右飞入动画切换
+ * - 完整保留 Passkey Conditional UI、微信无感、跨端接力、第三方登录、2FA 与短信 WebOTP
+ */
 export default function LoginForm({ embedded = false }: { embedded?: boolean }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { refreshUser } = useAuth();
-  const [activeTab, setActiveTab] = useState<LoginTab>('password');
+  const { setBusy, setHeaderOverride } = useAuthCard();
+
+  const [step, setStep] = useState<LoginStep>('identifier');
+  const [direction, setDirection] = useState<StepDirection>('forward');
+  const [prevVerifyStep, setPrevVerifyStep] = useState<'passkey' | 'password' | 'email_code' | 'sms_code'>('password');
+  const [identified, setIdentified] = useState<IdentifiedAccount | null>(null);
+
+  const [identifierInput, setIdentifierInput] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [countdown, setCountdown] = useState(0);
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [passkeyStatus, setPasskeyStatus] = useState<'idle' | 'verifying' | 'failed'>('idle');
   const [forceShowPasswordLogin, setForceShowPasswordLogin] = useState(false);
 
   const seamlessParam = searchParams.get('seamless');
@@ -56,6 +98,17 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     getServerWebAuthnSupported,
   );
 
+  const getRedirectUrl = useCallback(() => {
+    return validateRedirect(searchParams.get('redirect') || searchParams.get('return_to'));
+  }, [searchParams]);
+
+  const { abort: abortWebOtp } = useWebOTP({
+    active: step === 'sms_code' && (!isSeamlessMode || forceShowPasswordLogin),
+    triggerKey: smsOtpTrigger,
+    onCode: (otpCode) => setCode(otpCode),
+  });
+
+  // 初始化登录态检查与第三方渠道列表
   useEffect(() => {
     let active = true;
     const redirect = validateRedirect(searchParams.get('redirect') || searchParams.get('return_to'));
@@ -86,21 +139,68 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     };
   }, [router, searchParams, refreshUser]);
 
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [password, setPassword] = useState('');
-  const [code, setCode] = useState('');
-  const [countdown, setCountdown] = useState(0);
+  const handleSwitchAccount = useCallback(async () => {
+    passkeyAbortRef.current?.abort();
+    passkeyAbortRef.current = null;
+    setError('');
+    setPassword('');
+    setCode('');
+    setPasskeyStatus('idle');
+    setBusy(true);
+    await delayMs(220);
+    setDirection('backward');
+    setStep('identifier');
+    setBusy(false);
+  }, [setBusy]);
 
-  const getRedirectUrl = useCallback(() => {
-    return validateRedirect(searchParams.get('redirect') || searchParams.get('return_to'));
-  }, [searchParams]);
+  // 同步认证卡片左栏标题、副文案与账号切换药丸
+  useEffect(() => {
+    if (embedded) return;
+    if (isSeamlessMode && !forceShowPasswordLogin) {
+      setHeaderOverride(null);
+      return;
+    }
 
-  const { abort: abortWebOtp } = useWebOTP({
-    active: activeTab === 'sms_code' && (!isSeamlessMode || forceShowPasswordLogin),
-    triggerKey: smsOtpTrigger,
-    onCode: (otpCode) => setCode(otpCode),
-  });
+    if (step === 'identifier' || !identified) {
+      setHeaderOverride(null);
+      return;
+    }
+
+    const chip = {
+      label: identified.display_label || identified.identifier,
+      avatarUrl: identified.avatar_url,
+      name: identified.display_name || identified.display_label || identified.identifier,
+      onClick: () => void handleSwitchAccount(),
+    };
+
+    if (step === 'passkey') {
+      setHeaderOverride({
+        title: '验证身份',
+        subtitle: '为了确保您的账号安全，系统希望确认是您本人在操作',
+        accountChip: chip,
+      });
+    } else if (step === 'methods') {
+      setHeaderOverride({
+        title: '验证身份',
+        subtitle: '选择一种方式确认是您本人在操作',
+        accountChip: chip,
+      });
+    } else {
+      setHeaderOverride({
+        title: '欢迎',
+        subtitle: undefined,
+        accountChip: chip,
+      });
+    }
+  }, [
+    embedded,
+    forceShowPasswordLogin,
+    handleSwitchAccount,
+    identified,
+    isSeamlessMode,
+    setHeaderOverride,
+    step,
+  ]);
 
   const submitPasskeyAssertion = useCallback(
     async (assertion: PublicKeyCredential, rpId?: string) => {
@@ -158,10 +258,10 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     submitPasskeyAssertionRef.current = submitPasskeyAssertion;
   }, [submitPasskeyAssertion]);
 
-  // 在密码登录页挂载后立即静默启用 Passkey Conditional UI（自动填充下拉提示）
+  // 在第一屏挂载后静默启用 Passkey Conditional UI（自动填充下拉提示）
   useEffect(() => {
     if (!webAuthnSupported) return;
-    if (activeTab !== 'password') return;
+    if (step !== 'identifier') return;
     if (isSeamlessMode && !forceShowPasswordLogin) return;
 
     const ac = new AbortController();
@@ -208,16 +308,18 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         if (!assertion || ac.signal.aborted) return;
         setError('');
         setLoading(true);
+        setBusy(true);
         try {
           await submitPasskeyAssertionRef.current(assertion, rpId);
         } catch (err: unknown) {
           devError('条件通行密钥登录失败:', err);
           setError(formatWebAuthnError(err));
+          setBusy(false);
         } finally {
           setLoading(false);
         }
       } catch {
-        // 静默忽略中止、取消或不支持 Conditional UI 的异常，不干扰常规输入
+        // 静默忽略中止、取消或不支持 Conditional UI 的异常
       }
     })();
 
@@ -227,46 +329,132 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         passkeyAbortRef.current = null;
       }
     };
-  }, [activeTab, isSeamlessMode, forceShowPasswordLogin, webAuthnSupported]);
+  }, [step, isSeamlessMode, forceShowPasswordLogin, webAuthnSupported, setBusy]);
 
-  const handlePasskeyLogin = async () => {
-    // 显式触发前先中止后台 Conditional UI 请求，防止 OperationError 并发冲突
-    passkeyAbortRef.current?.abort();
-    passkeyAbortRef.current = null;
+  const handlePasskeyLogin = useCallback(
+    async (opts?: { fromAuto?: boolean }) => {
+      // 显式触发前先中止后台 Conditional UI 请求，防止 OperationError 并发冲突
+      passkeyAbortRef.current?.abort();
+      passkeyAbortRef.current = null;
+
+      setError('');
+      setPasskeyStatus('verifying');
+      setLoading(true);
+      if (!opts?.fromAuto) {
+        setBusy(true);
+      }
+      try {
+        const initRes = await fetch('/api/auth/passkey/login/init', {
+          method: 'POST',
+          credentials: 'include',
+        });
+        if (!initRes.ok) {
+          const errData = await initRes.json();
+          throw new Error(errData.error || '获取免密登录参数失败');
+        }
+        const options = await initRes.json();
+        const rpId = typeof options.publicKey?.rpId === 'string' ? options.publicKey.rpId : undefined;
+
+        options.publicKey.challenge = base64UrlToBuffer(options.publicKey.challenge);
+        if (options.publicKey.allowCredentials) {
+          for (const cred of options.publicKey.allowCredentials) {
+            cred.id = base64UrlToBuffer(cred.id);
+          }
+        }
+
+        const assertion = (await navigator.credentials.get({
+          publicKey: options.publicKey,
+        })) as PublicKeyCredential;
+
+        if (!assertion) {
+          throw new Error('未获取到登录凭证');
+        }
+
+        await submitPasskeyAssertion(assertion, rpId);
+      } catch (err: unknown) {
+        devError('免密登录失败:', err);
+        setPasskeyStatus('failed');
+        setError(formatWebAuthnError(err));
+        setBusy(false);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [setBusy, submitPasskeyAssertion],
+  );
+
+  // 带顶部蓝进度条与白幕节奏的切步函数
+  const transitionToStep = useCallback(
+    async (nextStep: LoginStep, nextDirection: StepDirection, ms = 260) => {
+      setError('');
+      setBusy(true);
+      await delayMs(ms);
+      setDirection(nextDirection);
+      setStep(nextStep);
+      setBusy(false);
+      if (nextStep === 'passkey') {
+        void handlePasskeyLogin({ fromAuto: true });
+      }
+    },
+    [handlePasskeyLogin, setBusy],
+  );
+
+  // Step 1 提交：探测账号存在性与验证方式
+  const handleIdentifySubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = identifierInput.trim();
+    if (!trimmed) {
+      setError('请输入用户名、邮箱或手机号');
+      return;
+    }
 
     setError('');
     setLoading(true);
+    setBusy(true);
     try {
-      const initRes = await fetch('/api/auth/passkey/login/init', {
-        method: 'POST',
-        credentials: 'include',
-      });
-      if (!initRes.ok) {
-        const errData = await initRes.json();
-        throw new Error(errData.error || '获取免密登录参数失败');
+      const res = await waitMinTransition(
+        fetch('/api/auth/identify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ identifier: trimmed }),
+        }),
+        280,
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || '查询账号失败，请重试');
       }
-      const options = await initRes.json();
-      const rpId = typeof options.publicKey?.rpId === 'string' ? options.publicKey.rpId : undefined;
-
-      options.publicKey.challenge = base64UrlToBuffer(options.publicKey.challenge);
-      if (options.publicKey.allowCredentials) {
-        for (const cred of options.publicKey.allowCredentials) {
-          cred.id = base64UrlToBuffer(cred.id);
-        }
-      }
-
-      const assertion = (await navigator.credentials.get({
-        publicKey: options.publicKey,
-      })) as PublicKeyCredential;
-
-      if (!assertion) {
-        throw new Error('未获取到登录凭证');
+      if (!data.exists) {
+        setError('找不到您的 SSO 账号');
+        setBusy(false);
+        return;
       }
 
-      await submitPasskeyAssertion(assertion, rpId);
-    } catch (err: unknown) {
-      devError('免密登录失败:', err);
-      setError(formatWebAuthnError(err));
+      const acc = data as IdentifiedAccount;
+      setIdentified(acc);
+      setEmail(acc.display_label.includes('@') ? acc.display_label : '');
+      setPhone(/^\+?\d{6,}$/.test(acc.display_label) ? acc.display_label : '');
+      setPassword('');
+      setCode('');
+
+      setDirection('forward');
+      if (acc.has_passkey && webAuthnSupported) {
+        setPrevVerifyStep('passkey');
+        setStep('passkey');
+        setBusy(false);
+        void handlePasskeyLogin({ fromAuto: true });
+      } else if (acc.has_password !== false) {
+        setPrevVerifyStep('password');
+        setStep('password');
+        setBusy(false);
+      } else {
+        setStep('methods');
+        setBusy(false);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '查询账号失败，请重试');
+      setBusy(false);
     } finally {
       setLoading(false);
     }
@@ -274,8 +462,8 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
   const sendCode = async () => {
     try {
-      const target = activeTab === 'email_code' ? email : phone;
-      const type = activeTab === 'email_code' ? 'email_login' : 'sms_login';
+      const target = step === 'email_code' ? email : phone;
+      const type = step === 'email_code' ? 'email_login' : 'sms_login';
 
       const res = await fetch('/api/auth/send-code', {
         method: 'POST',
@@ -289,7 +477,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         throw new Error(data.error || '验证码发送失败，请重试');
       }
 
-      if (activeTab === 'sms_code') {
+      if (step === 'sms_code') {
         setSmsOtpTrigger((n) => n + 1);
       }
 
@@ -308,20 +496,21 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     }
   };
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleAuthSubmit = async (e: FormEvent) => {
     e.preventDefault();
     abortWebOtp();
     setError('');
     setLoading(true);
+    setBusy(true);
 
     try {
       let endpoint = '/api/auth/login';
       const body: Record<string, string> = {};
 
-      if (activeTab === 'password') {
-        body.email = email;
+      if (step === 'password') {
+        body.email = identified?.display_label || identifierInput.trim();
         body.password = password;
-      } else if (activeTab === 'email_code') {
+      } else if (step === 'email_code') {
         endpoint = '/api/auth/login/code';
         body.target = email;
         body.code = code;
@@ -337,12 +526,15 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         body.redirect = redirectParam;
       }
 
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify(body),
-      });
+      const res = await waitMinTransition(
+        fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify(body),
+        }),
+        280,
+      );
 
       const data = await res.json();
 
@@ -351,7 +543,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
           const redirect = searchParams.get('redirect') || '';
           const redirectQuery = redirect ? `&redirect=${encodeURIComponent(redirect)}` : '';
           router.push(
-            `/recover-account?user_id=${encodeURIComponent(data.user_id || '')}&username=${encodeURIComponent(email || phone || '')}&temp_token=${encodeURIComponent(data.temp_token || '')}${redirectQuery}`,
+            `/recover-account?user_id=${encodeURIComponent(data.user_id || '')}&username=${encodeURIComponent(body.email || body.target || '')}&temp_token=${encodeURIComponent(data.temp_token || '')}${redirectQuery}`,
           );
           return;
         }
@@ -359,12 +551,16 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       }
 
       if (data.requires_2fa) {
-        router.push(`/2fa?user_id=${data.user_id}&temp_token=${data.temp_token}&redirect=${encodeURIComponent(getRedirectUrl())}`);
+        router.push(
+          `/2fa?user_id=${data.user_id}&temp_token=${data.temp_token}&redirect=${encodeURIComponent(getRedirectUrl())}`,
+        );
         return;
       }
 
       if (data.requires_2fa_setup) {
-        router.push(`/2fa/setup?user_id=${data.user_id}&temp_token=${data.temp_token}&redirect=${encodeURIComponent(getRedirectUrl())}`);
+        router.push(
+          `/2fa/setup?user_id=${data.user_id}&temp_token=${data.temp_token}&redirect=${encodeURIComponent(getRedirectUrl())}`,
+        );
         return;
       }
 
@@ -374,327 +570,448 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       navigateAfterAuth(router, getRedirectUrl(), { fromLogin: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : '登录失败，请重试');
+      setBusy(false);
     } finally {
       setLoading(false);
     }
   };
 
+  const openMethodsPicker = () => {
+    passkeyAbortRef.current?.abort();
+    passkeyAbortRef.current = null;
+    if (step !== 'identifier' && step !== 'methods') {
+      setPrevVerifyStep(step);
+    }
+    void transitionToStep('methods', 'forward', 240);
+  };
+
+  const stepAnimClass = direction === 'forward' ? 'anim-step-forward' : 'anim-step-backward';
+
+  if (isSeamlessMode && !forceShowPasswordLogin) {
+    return (
+      <WeChatSeamlessGuide
+        redirectUrl={getRedirectUrl()}
+        onSwitchToPasswordLogin={() => setForceShowPasswordLogin(true)}
+      />
+    );
+  }
+
   return (
     <div className="w-full min-w-0">
-      {isSeamlessMode && !forceShowPasswordLogin ? (
-        <WeChatSeamlessGuide
-          redirectUrl={getRedirectUrl()}
-          onSwitchToPasswordLogin={() => setForceShowPasswordLogin(true)}
-        />
-      ) : (
-        <>
-          {isSeamlessMode && (
-            <div className="mb-4">
-              <button
-                type="button"
-                onClick={() => setForceShowPasswordLogin(false)}
-                className="inline-flex cursor-pointer items-center gap-1 text-[13px] font-medium text-[var(--accent)] hover:underline"
-              >
-                <Icon icon="lucide:arrow-left" width={14} height={14} />
-                <span>返回微信无感登录</span>
-              </button>
-            </div>
-          )}
-
-          {activeTab !== 'password' && (
-            <div className="mb-4">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('password');
-                  setError('');
-                  setCode('');
-                }}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-full py-1 text-[13px] font-medium text-[var(--accent)] hover:underline"
-              >
-                <Icon icon="lucide:arrow-left" width={14} height={14} />
-                <span>返回密码登录</span>
-              </button>
-              <p className="mt-1 text-[13px] text-[var(--ink-3)]">
-                {activeTab === 'email_code'
-                  ? '输入已绑定邮箱接收登录验证码'
-                  : activeTab === 'sms_code'
-                    ? '输入已绑定手机号接收短信验证码'
-                    : '使用设备指纹、面容或安全密钥免密验证'}
-              </p>
-            </div>
-          )}
-
-          {error && (
-            <div
-              role="alert"
-              className="mb-4 flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[13px] text-[var(--err)]"
-            >
-              <Icon icon="lucide:alert-circle" width={16} height={16} className="shrink-0" aria-hidden="true" />
-              <span>{error}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-            {activeTab === 'password' && (
-              <>
-                <Input
-                  label="用户名 / 邮箱 / 手机号"
-                  name="username"
-                  type="text"
-                  autoComplete="username webauthn"
-                  spellCheck={false}
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  enterKeyHint="next"
-                  placeholder="请输入用户名、邮箱地址或手机号"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="h-12 rounded-[10px]"
-                  required
-                />
-                <Input
-                  label="密码"
-                  name="password"
-                  type="password"
-                  autoComplete="current-password"
-                  enterKeyHint="done"
-                  placeholder="请输入密码"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="h-12 rounded-[10px]"
-                  required
-                />
-                <div className="-mt-1.5 flex items-center">
-                  <Link
-                    href="/forgot-password"
-                    className="text-[13px] font-medium text-[var(--accent)] hover:underline"
-                  >
-                    忘记密码？
-                  </Link>
-                </div>
-              </>
-            )}
-
-            {activeTab === 'email_code' && (
-              <>
-                <Input
-                  label="邮箱"
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  spellCheck={false}
-                  enterKeyHint="next"
-                  placeholder="请输入邮箱地址"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="h-12 rounded-[10px]"
-                  required
-                  autoFocus
-                />
-                <div className="flex items-end gap-2">
-                  <div className="min-w-0 flex-1">
-                    <Input
-                      label="验证码"
-                      name="otp"
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      pattern="[0-9]*"
-                      maxLength={6}
-                      enterKeyHint="done"
-                      placeholder="请输入验证码"
-                      value={code}
-                      onChange={(e) => setCode(e.target.value)}
-                      className="h-12 rounded-[10px]"
-                      required
-                    />
-                  </div>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={sendCode}
-                    disabled={countdown > 0 || !email}
-                    className="tnum h-12 shrink-0 rounded-[10px]"
-                  >
-                    {countdown > 0 ? `${countdown}s` : '获取验证码'}
-                  </Button>
-                </div>
-              </>
-            )}
-
-            {activeTab === 'sms_code' && (
-              <>
-                <Input
-                  label="手机号"
-                  name="tel"
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel"
-                  enterKeyHint="next"
-                  placeholder="请输入手机号"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  className="h-12 rounded-[10px]"
-                  required
-                  autoFocus
-                />
-                <div className="flex items-end gap-2">
-                  <div className="min-w-0 flex-1">
-                    <Input
-                      label="验证码"
-                      name="otp"
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      pattern="[0-9]*"
-                      maxLength={6}
-                      enterKeyHint="done"
-                      placeholder="请输入验证码"
-                      value={code}
-                      onChange={(e) => setCode(e.target.value)}
-                      className="h-12 rounded-[10px]"
-                      required
-                    />
-                  </div>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={sendCode}
-                    disabled={countdown > 0 || !phone}
-                    className="tnum h-12 shrink-0 rounded-[10px]"
-                  >
-                    {countdown > 0 ? `${countdown}s` : '获取验证码'}
-                  </Button>
-                </div>
-              </>
-            )}
-
-            {activeTab === 'webauthn' && (
-              <div className="my-2 flex flex-col items-center justify-center rounded-[var(--rad-lg)] border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-6 py-8 text-center">
-                <button
-                  type="button"
-                  onClick={handlePasskeyLogin}
-                  disabled={loading}
-                  aria-label="发起通行密钥验证"
-                  className="mb-4 flex h-16 w-16 cursor-pointer items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--bg-sunken)] text-[var(--accent)] transition-colors duration-150 hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:pointer-events-none disabled:opacity-50"
-                >
-                  <Icon icon="lucide:key-round" width={28} height={28} />
-                </button>
-                <p className="text-[13.5px] font-medium text-[var(--ink-2)]">
-                  正在准备通行密钥验证…
-                </p>
-                <button
-                  type="button"
-                  onClick={handlePasskeyLogin}
-                  className="mt-2 cursor-pointer text-[13px] font-semibold text-[var(--accent)] underline underline-offset-4"
-                >
-                  点击此处重试
-                </button>
-              </div>
-            )}
-
-            {activeTab !== 'webauthn' && (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                {!embedded ? (
-                  <Link
-                    href="/register"
-                    className="-ml-3 rounded-full px-3 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
-                  >
-                    创建账号
-                  </Link>
-                ) : (
-                  <span />
-                )}
-
-                <div className="flex flex-wrap items-center gap-2.5">
-                  {activeTab === 'password' && webAuthnSupported && (
-                    <button
-                      type="button"
-                      disabled={loading}
-                      onClick={handlePasskeyLogin}
-                      className="inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] px-4 text-[13.5px] font-medium text-[var(--ink-1)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <Icon icon="lucide:fingerprint" width={16} height={16} />
-                      <span>通行密钥</span>
-                    </button>
-                  )}
-
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    size="md"
-                    loading={loading}
-                    className="h-10 px-7"
-                  >
-                    登录
-                  </Button>
-                </div>
-              </div>
-            )}
-          </form>
-
-          {/* 次级验证方式规整到底部细线区，文字左缘与表单严格共线 */}
-          <div className="mt-6 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-t border-[var(--border-hairline)] pt-4 text-[12.5px] text-[var(--ink-3)]">
-            <span className="mr-0.5">其他方式</span>
-            {activeTab !== 'email_code' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('email_code');
-                  setError('');
-                  setCode('');
-                }}
-                className="cursor-pointer text-[var(--ink-2)] transition-colors hover:text-[var(--accent)]"
-              >
-                邮箱验证码
-              </button>
-            )}
-            {activeTab !== 'email_code' && activeTab !== 'sms_code' && (
-              <span aria-hidden="true">·</span>
-            )}
-            {activeTab !== 'sms_code' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('sms_code');
-                  setError('');
-                  setCode('');
-                }}
-                className="cursor-pointer text-[var(--ink-2)] transition-colors hover:text-[var(--accent)]"
-              >
-                短信验证码
-              </button>
-            )}
-            <span aria-hidden="true">·</span>
-            <button
-              type="button"
-              onClick={() => setRelayModalOpen(true)}
-              className="cursor-pointer text-[var(--ink-2)] transition-colors hover:text-[var(--accent)]"
-            >
-              跨端接力
-            </button>
-          </div>
-
-          {activeProviders.length > 0 && (
-            <>
-              <div className="my-5 flex items-center gap-3 text-[12px] text-[var(--ink-3)]">
-                <div className="h-px flex-1 bg-[var(--border-hairline)]" />
-                <span>或使用以下方式登录</span>
-                <div className="h-px flex-1 bg-[var(--border-hairline)]" />
-              </div>
-              <SocialLoginButtons activeProviders={activeProviders} />
-            </>
-          )}
-
-          <RelayLoginModal
-            open={relayModalOpen}
-            onClose={() => setRelayModalOpen(false)}
-            activeProviders={activeProviders}
-            redirectUrl={getRedirectUrl()}
-          />
-        </>
+      {isSeamlessMode && (
+        <div className="mb-4">
+          <button
+            type="button"
+            onClick={() => setForceShowPasswordLogin(false)}
+            className="inline-flex cursor-pointer items-center gap-1 text-[13px] font-medium text-[var(--accent)] hover:underline"
+          >
+            <Icon icon="lucide:arrow-left" width={14} height={14} />
+            <span>返回微信无感登录</span>
+          </button>
+        </div>
       )}
+
+      <div key={step} className={stepAnimClass}>
+        {error && (
+          <div
+            role="alert"
+            className="mb-4 flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[13px] text-[var(--err)]"
+          >
+            <Icon icon="lucide:alert-circle" width={16} height={16} className="shrink-0" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {/* Step 1：仅输入账号（对齐 Google 图 6） */}
+        {step === 'identifier' && (
+          <form onSubmit={handleIdentifySubmit} className="flex flex-col gap-4">
+            <Input
+              label="用户名、邮箱或手机号"
+              name="username"
+              type="text"
+              autoComplete="username webauthn"
+              spellCheck={false}
+              autoCapitalize="none"
+              autoCorrect="off"
+              enterKeyHint="next"
+              placeholder="请输入用户名、邮箱地址或手机号"
+              value={identifierInput}
+              onChange={(e) => {
+                setIdentifierInput(e.target.value);
+                if (error) setError('');
+              }}
+              className="h-12 rounded-[10px]"
+              autoFocus
+              required
+            />
+
+            <div className="-mt-1.5 flex items-center">
+              <Link
+                href="/forgot-password"
+                className="text-[13px] font-medium text-[var(--accent)] hover:underline"
+              >
+                忘记密码？
+              </Link>
+            </div>
+
+            <p className="mt-1 text-[13px] leading-[1.6] text-[var(--ink-2)]">
+              如非个人设备，请使用无痕模式登录。也可使用{' '}
+              <button
+                type="button"
+                onClick={() => setRelayModalOpen(true)}
+                className="cursor-pointer font-medium text-[var(--accent)] hover:underline"
+              >
+                跨端链接接力
+              </button>
+              {webAuthnSupported && (
+                <>
+                  {' · '}
+                  <button
+                    type="button"
+                    onClick={() => void handlePasskeyLogin()}
+                    className="cursor-pointer font-medium text-[var(--accent)] hover:underline"
+                  >
+                    直接用通行密钥登录
+                  </button>
+                </>
+              )}
+            </p>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              {!embedded ? (
+                <Link
+                  href="/register"
+                  className="-ml-3 rounded-full px-3 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+                >
+                  创建账号
+                </Link>
+              ) : (
+                <span />
+              )}
+
+              <Button
+                type="submit"
+                variant="primary"
+                size="md"
+                loading={loading}
+                className="h-10 px-7"
+              >
+                下一步
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {/* Step 2A：通行密钥自动验证（对齐 Google 图 1 / 图 2） */}
+        {step === 'passkey' && (
+          <div className="flex min-h-[192px] flex-col justify-between gap-8 py-1">
+            <div>
+              <h2 className="text-[18px] font-medium leading-[1.35] text-[var(--ink-1)]">
+                {passkeyStatus === 'failed' ? '通行密钥验证未完成' : '正在验证您的身份…'}
+              </h2>
+              <p className="mt-2 text-[14px] leading-[1.6] text-[var(--ink-2)]">
+                {passkeyStatus === 'failed'
+                  ? '您可以重新唤起设备通行密钥，或点击右下角选择其他验证方式。'
+                  : '请使用您的通行密钥（指纹、面容或安全密钥）完成登录'}
+              </p>
+
+              {passkeyStatus === 'failed' && (
+                <div className="mt-5 flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void handlePasskeyLogin()}
+                    className="inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] px-5 text-[13.5px] font-medium text-[var(--ink-1)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <Icon icon="lucide:fingerprint" width={16} height={16} />
+                    <span>重新验证通行密钥</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={openMethodsPicker}
+                className="cursor-pointer rounded-full px-3 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+              >
+                更多验证方法
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Step 2B：密码验证屏 */}
+        {step === 'password' && (
+          <form onSubmit={handleAuthSubmit} className="flex flex-col gap-4">
+            <Input
+              label="输入您的密码"
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              enterKeyHint="done"
+              placeholder="请输入密码"
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (error) setError('');
+              }}
+              className="h-12 rounded-[10px]"
+              autoFocus
+              required
+            />
+
+            <div className="-mt-1.5 flex items-center">
+              <Link
+                href="/forgot-password"
+                className="text-[13px] font-medium text-[var(--accent)] hover:underline"
+              >
+                忘记密码？
+              </Link>
+            </div>
+
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={openMethodsPicker}
+                className="-ml-3 cursor-pointer rounded-full px-3 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+              >
+                尝试其他方式
+              </button>
+
+              <Button
+                type="submit"
+                variant="primary"
+                size="md"
+                loading={loading}
+                className="h-10 px-7"
+              >
+                登录
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {/* Step 2C：选择其他验证方式（2px 微缝清爽清单） */}
+        {step === 'methods' && (
+          <div className="flex flex-col gap-4">
+            <div className="m3-seg-list">
+              {webAuthnSupported && identified?.has_passkey && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPrevVerifyStep('passkey');
+                    void transitionToStep('passkey', 'forward', 240);
+                  }}
+                  className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Icon icon="lucide:fingerprint" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
+                    <div className="min-w-0">
+                      <div className="text-[14px] font-medium text-[var(--ink-1)]">使用通行密钥</div>
+                      <div className="text-[12px] text-[var(--ink-3)]">通过设备指纹、面容或安全密钥验证</div>
+                    </div>
+                  </div>
+                  <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
+                </button>
+              )}
+
+              {identified?.has_password !== false && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPrevVerifyStep('password');
+                    void transitionToStep('password', 'forward', 240);
+                  }}
+                  className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Icon icon="lucide:key-round" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
+                    <div className="min-w-0">
+                      <div className="text-[14px] font-medium text-[var(--ink-1)]">输入密码</div>
+                      <div className="text-[12px] text-[var(--ink-3)]">使用已设置的账号登录密码</div>
+                    </div>
+                  </div>
+                  <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCode('');
+                  setPrevVerifyStep('email_code');
+                  void transitionToStep('email_code', 'forward', 240);
+                }}
+                className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <Icon icon="lucide:mail" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-medium text-[var(--ink-1)]">邮箱验证码</div>
+                    <div className="truncate text-[12px] text-[var(--ink-3)]">
+                      {identified?.masked_email || '使用已绑定邮箱接收验证码'}
+                    </div>
+                  </div>
+                </div>
+                <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCode('');
+                  setPrevVerifyStep('sms_code');
+                  void transitionToStep('sms_code', 'forward', 240);
+                }}
+                className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <Icon icon="lucide:smartphone" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-medium text-[var(--ink-1)]">短信验证码</div>
+                    <div className="truncate text-[12px] text-[var(--ink-3)]">
+                      {identified?.masked_phone || '使用已绑定手机号接收验证码'}
+                    </div>
+                  </div>
+                </div>
+                <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setRelayModalOpen(true)}
+                className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <Icon icon="lucide:qr-code" width={18} height={18} className="shrink-0 text-[var(--accent)]" />
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-medium text-[var(--ink-1)]">跨端链接接力</div>
+                    <div className="text-[12px] text-[var(--ink-3)]">在已登录设备上扫码或打开链接批准</div>
+                  </div>
+                </div>
+                <Icon icon="lucide:chevron-right" width={16} height={16} className="shrink-0 text-[var(--ink-3)]" />
+              </button>
+            </div>
+
+            <div className="mt-1 flex items-center">
+              <button
+                type="button"
+                onClick={() => void transitionToStep(prevVerifyStep, 'backward', 220)}
+                className="-ml-3 cursor-pointer rounded-full px-3 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+              >
+                返回
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Step 2D：邮箱 / 短信验证码登录屏 */}
+        {(step === 'email_code' || step === 'sms_code') && (
+          <form onSubmit={handleAuthSubmit} className="flex flex-col gap-4">
+            {step === 'email_code' ? (
+              <Input
+                label="邮箱"
+                name="email"
+                type="email"
+                autoComplete="email"
+                spellCheck={false}
+                enterKeyHint="next"
+                placeholder={identified?.masked_email || '请输入已绑定邮箱地址'}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="h-12 rounded-[10px]"
+                required
+                autoFocus={!email}
+              />
+            ) : (
+              <Input
+                label="手机号"
+                name="tel"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                enterKeyHint="next"
+                placeholder={identified?.masked_phone || '请输入已绑定手机号'}
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                className="h-12 rounded-[10px]"
+                required
+                autoFocus={!phone}
+              />
+            )}
+
+            <div className="flex items-end gap-2">
+              <div className="min-w-0 flex-1">
+                <Input
+                  label="验证码"
+                  name="otp"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="[0-9]*"
+                  maxLength={6}
+                  enterKeyHint="done"
+                  placeholder="请输入验证码"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  className="h-12 rounded-[10px]"
+                  required
+                  autoFocus={Boolean(step === 'email_code' ? email : phone)}
+                />
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={sendCode}
+                disabled={countdown > 0 || !(step === 'email_code' ? email : phone)}
+                className="tnum h-12 shrink-0 rounded-[10px]"
+              >
+                {countdown > 0 ? `${countdown}s` : '获取验证码'}
+              </Button>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={openMethodsPicker}
+                className="-ml-3 cursor-pointer rounded-full px-3 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+              >
+                尝试其他方式
+              </button>
+
+              <Button
+                type="submit"
+                variant="primary"
+                size="md"
+                loading={loading}
+                className="h-10 px-7"
+              >
+                登录
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {/* 第一屏底部保留第三方快捷登录渠道（若后台有配置） */}
+        {step === 'identifier' && activeProviders.length > 0 && (
+          <>
+            <div className="my-5 flex items-center gap-3 text-[12px] text-[var(--ink-3)]">
+              <div className="h-px flex-1 bg-[var(--border-hairline)]" />
+              <span>或使用以下方式登录</span>
+              <div className="h-px flex-1 bg-[var(--border-hairline)]" />
+            </div>
+            <SocialLoginButtons activeProviders={activeProviders} />
+          </>
+        )}
+      </div>
+
+      <RelayLoginModal
+        open={relayModalOpen}
+        onClose={() => setRelayModalOpen(false)}
+        activeProviders={activeProviders}
+        redirectUrl={getRedirectUrl()}
+      />
     </div>
   );
 }

@@ -3,20 +3,14 @@ import type { NextRequest } from 'next/server';
 
 export function proxy(request: NextRequest) {
   const sessionCookie = request.cookies.get('sso_session');
-  const { pathname, searchParams } = request.nextUrl;
+  const { pathname } = request.nextUrl;
 
-  // 根路径直接按登录态分流（对齐 Google / Microsoft 账号中心）：
-  // 已登录直入 /home，未登录直跳 /login 并透传 redirect 深链参数
+  // 根路径：已登录直接进入 /home，未登录放行渲染极简介绍页（对齐 Google myaccount.google.com/intro）
   if (pathname === '/') {
     if (sessionCookie) {
       return NextResponse.redirect(new URL('/home', request.url));
     }
-    const loginUrl = new URL('/login', request.url);
-    const redirectParam = searchParams.get('redirect');
-    if (redirectParam) {
-      loginUrl.searchParams.set('redirect', redirectParam);
-    }
-    return NextResponse.redirect(loginUrl);
+    return NextResponse.next();
   }
 
   // 检查需要登录的路径

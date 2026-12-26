@@ -875,6 +875,75 @@ func (h *AuthHandler) CheckEmail(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Identify handles POST /api/auth/identify（Google 式两步登录第一屏：探测账号存在性与可用验证方式）。
+// 为防止通过用户名反查他人完整邮箱/手机，仅返回脱敏联系方式及与输入相匹配的规范标识。
+func (h *AuthHandler) Identify(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Identifier string `json:"identifier"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
+		return
+	}
+
+	identifier := strings.TrimSpace(req.Identifier)
+	if identifier == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请输入用户名、邮箱或手机号"})
+		return
+	}
+
+	var user database.User
+	err := h.db.Where("LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) OR phone = ?", identifier, identifier, identifier).First(&user).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"exists": false,
+		})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "查询账号失败"})
+		return
+	}
+
+	if !user.IsActive {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "该账号已被停用，请联系管理员"})
+		return
+	}
+
+	if user.LockedUntil != nil && time.Now().Before(*user.LockedUntil) {
+		writeJSON(w, http.StatusLocked, map[string]string{"error": "登录失败次数过多，账号已暂时锁定，请稍后再试"})
+		return
+	}
+
+	var passkeyCount int64
+	if err := h.db.Model(&database.UserPasskey{}).Where("user_id = ?", user.ID).Count(&passkeyCount).Error; err != nil {
+		passkeyCount = 0
+	}
+
+	displayLabel := user.Username
+	if user.Email != "" && strings.EqualFold(identifier, user.Email) {
+		displayLabel = user.Email
+	} else if user.Phone != "" && identifier == user.Phone {
+		displayLabel = user.Phone
+	} else if displayLabel == "" {
+		displayLabel = identifier
+	}
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"exists":        true,
+		"identifier":    identifier,
+		"display_label": displayLabel,
+		"display_name":  user.DisplayName,
+		"avatar_url":    user.AvatarURL,
+		"has_passkey":   passkeyCount > 0,
+		"has_password":  user.PasswordHash != "",
+		"has_email":     user.Email != "",
+		"has_phone":     user.Phone != "",
+		"masked_email":  MaskEmail(user.Email),
+		"masked_phone":  MaskPhone(user.Phone),
+	})
+}
+
 // RecoverAccount handles POST /api/auth/recover-account.
 func (h *AuthHandler) RecoverAccount(w http.ResponseWriter, r *http.Request) {
 	var req struct {

@@ -107,6 +107,7 @@ func New(
 		// Auth routes (public)
 		r.Route("/auth", func(r chi.Router) {
 			r.With(authRateLimiter.Limit).Post("/register", authHandler.Register)
+			r.With(authRateLimiter.Limit).Post("/identify", authHandler.Identify)
 			r.With(authRateLimiter.Limit).Post("/login", authHandler.Login)
 			r.With(authRateLimiter.Limit).Post("/login/code", authHandler.LoginWithCode)
 			r.With(codeRateLimiter.Limit).Post("/send-code", authHandler.SendCode)
