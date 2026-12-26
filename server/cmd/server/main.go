@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -206,7 +206,7 @@ func main() {
 	}()
 
 	// Start HTTP server
-	addr := fmt.Sprintf(":%s", cfg.ServerPort)
+	addr := net.JoinHostPort(cfg.ServerHost, cfg.ServerPort)
 	server := &http.Server{
 		Addr:              addr,
 		Handler:           r,

@@ -21,6 +21,7 @@ import (
 
 // Config holds all application configuration.
 type Config struct {
+	ServerHost    string
 	ServerPort    string
 	FrontendURL   string
 	DatabasePath  string
@@ -146,9 +147,17 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("invalid SESSION_EXPIRY: %w", err)
 	}
 
+	// 生产环境判定提前，供监听地址默认值与密钥基线校验共用
+	isProd := strings.EqualFold(getEnv("APP_ENV", "production"), "production")
+
 	serverPort := getEnv("SERVER_PORT", "8080")
 	if serverPort == "" {
 		return nil, fmt.Errorf("SERVER_PORT must not be empty")
+	}
+	// 开发环境默认绑定本机回环地址，避免 go run 临时二进制反复触发 Windows 防火墙弹窗
+	serverHost := strings.TrimSpace(os.Getenv("SERVER_HOST"))
+	if serverHost == "" && !isProd {
+		serverHost = "127.0.0.1"
 	}
 
 	// Load or generate RSA key pair for JWT signing (RS256)
@@ -198,7 +207,6 @@ func Load() (*Config, error) {
 	}
 
 	// 生产环境安全基线：禁止依赖任何硬编码默认密钥
-	isProd := strings.EqualFold(getEnv("APP_ENV", "production"), "production")
 	signKey := getEnv("SSO_SIGN_KEY", "")
 	if isProd {
 		if signKey == "" {
@@ -256,6 +264,7 @@ func Load() (*Config, error) {
 	}
 
 	cfg := &Config{
+		ServerHost:    serverHost,
 		ServerPort:    serverPort,
 		FrontendURL:   getEnv("FRONTEND_URL", "http://localhost:5173"),
 		DatabasePath:  getEnv("DATABASE_PATH", "./data/sso.db"),
