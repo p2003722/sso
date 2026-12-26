@@ -63,7 +63,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
 
   const variantClasses: Record<ButtonVariant, string> = {
     primary:
-      'border border-transparent bg-[var(--ink-btn)] text-[var(--on-ink-btn)] hover:bg-[var(--accent-hover)] active:bg-[var(--accent-active)]',
+      'border border-transparent bg-[var(--ink-btn)] text-[var(--on-ink-btn)] hover:bg-[var(--accent-hover)] hover:shadow-[0_1px_2px_rgb(0_0_0/0.28),0_1px_3px_1px_rgb(0_0_0/0.14)] active:bg-[var(--accent-active)] active:shadow-none',
     secondary:
       'border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-1)] hover:border-[var(--border-default)] hover:bg-[var(--bg-sunken)]',
     ghost:

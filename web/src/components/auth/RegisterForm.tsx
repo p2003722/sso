@@ -4,7 +4,7 @@ import { useState, useEffect, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
-import Input from '@/components/ui/Input';
+import M3TextField from '@/components/ui/M3TextField';
 import Button from '@/components/ui/Button';
 import PasswordStrength from '@/components/ui/PasswordStrength';
 import RegisterAvatarPicker, { type RegisterAvatarMode } from '@/components/auth/RegisterAvatarPicker';
@@ -142,7 +142,7 @@ export default function RegisterForm() {
             ...(avatarMode === 'custom' && avatarDataUrl ? { avatar_data: avatarDataUrl } : {}),
           }),
         }),
-        280,
+        2000,
       );
 
       const data = await res.json();
@@ -172,9 +172,9 @@ export default function RegisterForm() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+      <form onSubmit={handleSubmit} className="flex flex-col gap-5">
         <div className="flex flex-col gap-1">
-          <Input
+          <M3TextField
             label="用户名"
             name="username"
             type="text"
@@ -191,12 +191,11 @@ export default function RegisterForm() {
             }}
             onBlur={handleUsernameBlur}
             error={fieldErrors.username}
-            className="h-12 rounded-[10px]"
             required
             autoFocus
           />
           {username && username.length >= 3 && USERNAME_REGEX.test(username) && !fieldErrors.username && (
-            <div className="pl-1 text-[12.5px]">
+            <div className="mt-0.5 pl-4 text-[12px]">
               {checkingUsername ? (
                 <span className="text-[var(--ink-3)]">正在校验用户名可用性…</span>
               ) : usernameAvailable === true ? (
@@ -214,7 +213,7 @@ export default function RegisterForm() {
           )}
         </div>
 
-        <Input
+        <M3TextField
           label="邮箱（选填）"
           name="email"
           type="email"
@@ -225,12 +224,11 @@ export default function RegisterForm() {
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           error={fieldErrors.email}
-          className="h-12 rounded-[10px]"
         />
 
         <div className="flex flex-col gap-2">
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-            <Input
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <M3TextField
               label="密码"
               name="new-password"
               type="password"
@@ -240,10 +238,9 @@ export default function RegisterForm() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               error={fieldErrors.password}
-              className="h-12 rounded-[10px]"
               required
             />
-            <Input
+            <M3TextField
               label="确认密码"
               name="confirm-password"
               type="password"
@@ -253,7 +250,6 @@ export default function RegisterForm() {
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               error={fieldErrors.confirmPassword}
-              className="h-12 rounded-[10px]"
               required
             />
           </div>

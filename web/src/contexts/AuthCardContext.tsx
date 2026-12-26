@@ -76,9 +76,9 @@ export function useAuthCard() {
 }
 
 /**
- * 保底过渡时长助手：即使本地接口 10ms 返回，也让顶部蓝进度条流畅扫过一个完整节奏再切屏。
+ * 保底过渡时长助手：即使本地接口 10ms 返回，也让顶部 4px 渐变蓝流光条完整扫过约 2 秒再切屏。
  */
-export async function waitMinTransition<T>(promise: Promise<T>, minMs = 280): Promise<T> {
+export async function waitMinTransition<T>(promise: Promise<T>, minMs = 2000): Promise<T> {
   const start = Date.now();
   try {
     const result = await promise;
@@ -97,8 +97,8 @@ export async function waitMinTransition<T>(promise: Promise<T>, minMs = 280): Pr
 }
 
 /**
- * 简单延时（用于纯前端分步切换时触发清晰进度条节奏）。
+ * 简单延时（用于纯前端分步切换时播放清晰顶部流光与退场/飞入节奏）。
  */
-export function delayMs(ms = 280): Promise<void> {
+export function delayMs(ms = 1800): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }

@@ -122,7 +122,7 @@ function AuthCardShell({ children }: { children: React.ReactNode }) {
             )}
           </div>
 
-          <div className="w-full min-w-0 overflow-hidden">{children}</div>
+          <div className="w-full min-w-0">{children}</div>
         </div>
       </main>
 

@@ -1050,7 +1050,7 @@
   }
 }
 
-/* Google 卡片顶部 4px 双段不确定进度条与方向感知飞入动画（纯 GPU transform / opacity） */
+/* Google 卡片顶部 4px 双段渐变流光进度条与双阶段退场/飞入动画（纯 GPU transform / opacity） */
 @keyframes g-progress-indeterminate-1 {
   0% {
     transform: translateX(-35%) scaleX(0.35);
@@ -1075,10 +1075,32 @@
   }
 }
 
+@keyframes g-step-out-forward {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(-44px);
+  }
+}
+
+@keyframes g-step-out-backward {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(44px);
+  }
+}
+
 @keyframes g-step-in-forward {
   from {
     opacity: 0;
-    transform: translateX(36px);
+    transform: translateX(44px);
   }
   to {
     opacity: 1;
@@ -1089,12 +1111,33 @@
 @keyframes g-step-in-backward {
   from {
     opacity: 0;
-    transform: translateX(-36px);
+    transform: translateX(-44px);
   }
   to {
     opacity: 1;
     transform: translateX(0);
   }
+}
+
+/* 浏览器自动填充探测关键帧（供 M3TextField 自动上浮标签） */
+@keyframes m3-autofill-start {
+  from {
+    opacity: 0.999;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.m3-input:-webkit-autofill,
+.m3-input:-webkit-autofill:hover,
+.m3-input:-webkit-autofill:focus {
+  animation-name: m3-autofill-start;
+  animation-duration: 1ms;
+  -webkit-text-fill-color: var(--ink-1);
+  -webkit-box-shadow: 0 0 0 1000px var(--bg-surface) inset;
+  caret-color: var(--ink-1);
+  transition: background-color 9999s ease-out 0s;
 }
 
 .g-progress-track {
@@ -1113,30 +1156,54 @@
   position: absolute;
   inset: 0;
   transform-origin: left center;
-  background: var(--accent);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 18%, transparent) 0%,
+    var(--accent) 35%,
+    #4285f4 70%,
+    var(--accent) 100%
+  );
   will-change: transform;
 }
 
 .g-progress-bar-1 {
-  animation: g-progress-indeterminate-1 2.1s cubic-bezier(0.65, 0.815, 0.735, 0.395) infinite;
+  animation: g-progress-indeterminate-1 1.6s cubic-bezier(0.65, 0.815, 0.735, 0.395) infinite;
 }
 
 .g-progress-bar-2 {
-  animation: g-progress-indeterminate-2 2.1s cubic-bezier(0.165, 0.84, 0.44, 1) 1.15s infinite;
+  animation: g-progress-indeterminate-2 1.6s cubic-bezier(0.165, 0.84, 0.44, 1) 0.8s infinite;
+}
+
+.anim-step-exit-forward {
+  animation: g-step-out-forward 180ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.anim-step-exit-backward {
+  animation: g-step-out-backward 180ms cubic-bezier(0.4, 0, 1, 1) both;
 }
 
 .anim-step-forward {
-  animation: g-step-in-forward 260ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation: g-step-in-forward 300ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 
 .anim-step-backward {
-  animation: g-step-in-backward 260ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation: g-step-in-backward 300ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 
 /* 减弱动态效果完整降级 */
 @media (prefers-reduced-motion: reduce) {
-  .g-progress-bar-1,
-  .g-progress-bar-2,
+  .g-progress-bar-1 {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+    background: var(--accent) !important;
+  }
+  .g-progress-bar-2 {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+  .anim-step-exit-forward,
+  .anim-step-exit-backward,
   .anim-step-forward,
   .anim-step-backward {
     animation: none !important;

@@ -14,17 +14,17 @@ const COPYRIGHT_TEXT = process.env.NEXT_PUBLIC_COPYRIGHT || '© 2026 SSO Portal'
 
 const PILLARS = [
   {
-    title: '为您提供帮助',
+    title: '统一身份入口',
     bar: 'bg-[#0b57d0] dark:bg-[#a8c7fa]',
     desc: '登录 SSO 账号后，所有自研与自托管应用均可无缝协同工作，无需反复记忆多套密码，也能随时查看关联应用与跨应用账单。',
   },
   {
-    title: '为您贴心打造',
+    title: '多端一致体验',
     bar: 'bg-[#f9ab00] dark:bg-[#fdd663]',
     desc: '无论正在使用电脑、手机还是微信小程序，都可以通过同一个账号畅享一致的登录体验，并随时按需管理个人资料与活跃设备。',
   },
   {
-    title: '为您保驾护航',
+    title: '安全与隐私保护',
     bar: 'bg-[#1e8e3e] dark:bg-[#81c995]',
     desc: '支持硬件通行密钥、两步验证与异地登录风险检测，RS256 签名私钥始终隔离在服务端环境中，全面守护您的账号安全。',
   },
@@ -107,8 +107,14 @@ export default function IntroHomePage() {
                 onClick={scrollToPillars}
                 className="cursor-pointer text-[13.5px] text-[var(--ink-2)] transition-colors hover:text-[var(--ink-1)]"
               >
-                为您服务
+                安全与隐私
               </button>
+              <Link
+                href="/login"
+                className="text-[13.5px] text-[var(--ink-2)] transition-colors hover:text-[var(--ink-1)]"
+              >
+                通行密钥
+              </Link>
               <a
                 href="/api/docs/ai"
                 target="_blank"

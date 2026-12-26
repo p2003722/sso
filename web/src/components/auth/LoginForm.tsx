@@ -11,7 +11,7 @@ import {
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Icon } from '@iconify/react';
-import Input from '@/components/ui/Input';
+import M3TextField from '@/components/ui/M3TextField';
 import Button from '@/components/ui/Button';
 import SocialLoginButtons from './SocialLoginButtons';
 import RelayLoginModal from './RelayLoginModal';
@@ -54,7 +54,7 @@ const getServerWebAuthnSupported = () => false;
 /**
  * Google Identifier-First 两步分步登录表单：
  * - 第一屏仅输入账号（用户名 / 邮箱 / 手机号），调用 POST /api/auth/identify 探测存在性与 Passkey 状态
- * - 切步时联动 AuthCardContext 展示顶部 4px 双段蓝进度条 + 白幕（保底 280ms），并以方向感知左右飞入动画切换
+ * - 切步时联动 AuthCardContext 展示顶部 4px 双段渐变蓝流光进度条 + 白幕（保底 2000ms），并以双阶段退场/飞入切换
  * - 完整保留 Passkey Conditional UI、微信无感、跨端接力、第三方登录、2FA 与短信 WebOTP
  */
 export default function LoginForm({ embedded = false }: { embedded?: boolean }) {
@@ -65,6 +65,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
   const [step, setStep] = useState<LoginStep>('identifier');
   const [direction, setDirection] = useState<StepDirection>('forward');
+  const [exiting, setExiting] = useState(false);
   const [prevVerifyStep, setPrevVerifyStep] = useState<'passkey' | 'password' | 'email_code' | 'sms_code'>('password');
   const [identified, setIdentified] = useState<IdentifiedAccount | null>(null);
 
@@ -147,10 +148,13 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     setCode('');
     setPasskeyStatus('idle');
     setBusy(true);
-    await delayMs(220);
-    setDirection('backward');
-    setStep('identifier');
+    await delayMs(1600);
     setBusy(false);
+    setDirection('backward');
+    setExiting(true);
+    await delayMs(180);
+    setStep('identifier');
+    setExiting(false);
   }, [setBusy]);
 
   // 同步认证卡片左栏标题、副文案与账号切换药丸
@@ -383,15 +387,18 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     [setBusy, submitPasskeyAssertion],
   );
 
-  // 带顶部蓝进度条与白幕节奏的切步函数
+  // 带顶部渐变流光进度条与双阶段退场/飞入的切步函数
   const transitionToStep = useCallback(
-    async (nextStep: LoginStep, nextDirection: StepDirection, ms = 260) => {
+    async (nextStep: LoginStep, nextDirection: StepDirection, ms = 1800) => {
       setError('');
       setBusy(true);
       await delayMs(ms);
-      setDirection(nextDirection);
-      setStep(nextStep);
       setBusy(false);
+      setDirection(nextDirection);
+      setExiting(true);
+      await delayMs(180);
+      setStep(nextStep);
+      setExiting(false);
       if (nextStep === 'passkey') {
         void handlePasskeyLogin({ fromAuto: true });
       }
@@ -419,7 +426,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
           credentials: 'include',
           body: JSON.stringify({ identifier: trimmed }),
         }),
-        280,
+        2000,
       );
       const data = await res.json();
       if (!res.ok) {
@@ -438,19 +445,22 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       setPassword('');
       setCode('');
 
+      setBusy(false);
       setDirection('forward');
+      setExiting(true);
+      await delayMs(180);
       if (acc.has_passkey && webAuthnSupported) {
         setPrevVerifyStep('passkey');
         setStep('passkey');
-        setBusy(false);
+        setExiting(false);
         void handlePasskeyLogin({ fromAuto: true });
       } else if (acc.has_password !== false) {
         setPrevVerifyStep('password');
         setStep('password');
-        setBusy(false);
+        setExiting(false);
       } else {
         setStep('methods');
-        setBusy(false);
+        setExiting(false);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : '查询账号失败，请重试');
@@ -533,7 +543,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
           credentials: 'include',
           body: JSON.stringify(body),
         }),
-        280,
+        2000,
       );
 
       const data = await res.json();
@@ -582,10 +592,16 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     if (step !== 'identifier' && step !== 'methods') {
       setPrevVerifyStep(step);
     }
-    void transitionToStep('methods', 'forward', 240);
+    void transitionToStep('methods', 'forward', 1800);
   };
 
-  const stepAnimClass = direction === 'forward' ? 'anim-step-forward' : 'anim-step-backward';
+  const stepAnimClass = exiting
+    ? direction === 'forward'
+      ? 'anim-step-exit-forward'
+      : 'anim-step-exit-backward'
+    : direction === 'forward'
+      ? 'anim-step-forward'
+      : 'anim-step-backward';
 
   if (isSeamlessMode && !forceShowPasswordLogin) {
     return (
@@ -612,7 +628,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       )}
 
       <div key={step} className={stepAnimClass}>
-        {error && (
+        {error && step !== 'identifier' && step !== 'password' && (
           <div
             role="alert"
             className="mb-4 flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[13px] text-[var(--err)]"
@@ -622,10 +638,10 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
           </div>
         )}
 
-        {/* Step 1：仅输入账号（对齐 Google 图 6） */}
+        {/* Step 1：仅输入账号（1:1 对齐 Google M3 Outlined 与右下紧凑并排按钮） */}
         {step === 'identifier' && (
-          <form onSubmit={handleIdentifySubmit} className="flex flex-col gap-4">
-            <Input
+          <form onSubmit={handleIdentifySubmit} className="flex flex-col">
+            <M3TextField
               label="用户名、邮箱或手机号"
               name="username"
               type="text"
@@ -634,27 +650,26 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
               autoCapitalize="none"
               autoCorrect="off"
               enterKeyHint="next"
-              placeholder="请输入用户名、邮箱地址或手机号"
               value={identifierInput}
+              error={error || undefined}
               onChange={(e) => {
                 setIdentifierInput(e.target.value);
                 if (error) setError('');
               }}
-              className="h-12 rounded-[10px]"
               autoFocus
               required
             />
 
-            <div className="-mt-1.5 flex items-center">
+            <div className="mt-2.5 flex items-center">
               <Link
                 href="/forgot-password"
-                className="text-[13px] font-medium text-[var(--accent)] hover:underline"
+                className="text-[13.5px] font-medium text-[var(--accent)] hover:underline"
               >
                 忘记密码？
               </Link>
             </div>
 
-            <p className="mt-1 text-[13px] leading-[1.6] text-[var(--ink-2)]">
+            <p className="mt-8 text-[13px] leading-[1.6] text-[var(--ink-2)]">
               如非个人设备，请使用无痕模式登录。也可使用{' '}
               <button
                 type="button"
@@ -677,16 +692,14 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
               )}
             </p>
 
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-              {!embedded ? (
+            <div className="mt-8 flex flex-wrap items-center justify-end gap-4">
+              {!embedded && (
                 <Link
                   href="/register"
-                  className="-ml-3 rounded-full px-3 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+                  className="rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
                 >
                   创建账号
                 </Link>
-              ) : (
-                <span />
               )}
 
               <Button
@@ -694,7 +707,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 variant="primary"
                 size="md"
                 loading={loading}
-                className="h-10 px-7"
+                className="h-10 px-6"
               >
                 下一步
               </Button>
@@ -743,38 +756,37 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
         {/* Step 2B：密码验证屏 */}
         {step === 'password' && (
-          <form onSubmit={handleAuthSubmit} className="flex flex-col gap-4">
-            <Input
+          <form onSubmit={handleAuthSubmit} className="flex flex-col">
+            <M3TextField
               label="输入您的密码"
               name="password"
               type="password"
               autoComplete="current-password"
               enterKeyHint="done"
-              placeholder="请输入密码"
               value={password}
+              error={error || undefined}
               onChange={(e) => {
                 setPassword(e.target.value);
                 if (error) setError('');
               }}
-              className="h-12 rounded-[10px]"
               autoFocus
               required
             />
 
-            <div className="-mt-1.5 flex items-center">
+            <div className="mt-2.5 flex items-center">
               <Link
                 href="/forgot-password"
-                className="text-[13px] font-medium text-[var(--accent)] hover:underline"
+                className="text-[13.5px] font-medium text-[var(--accent)] hover:underline"
               >
                 忘记密码？
               </Link>
             </div>
 
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+            <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={openMethodsPicker}
-                className="-ml-3 cursor-pointer rounded-full px-3 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+                className="-ml-3 cursor-pointer rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
               >
                 尝试其他方式
               </button>
@@ -784,7 +796,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 variant="primary"
                 size="md"
                 loading={loading}
-                className="h-10 px-7"
+                className="h-10 px-6"
               >
                 登录
               </Button>
@@ -801,7 +813,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                   type="button"
                   onClick={() => {
                     setPrevVerifyStep('passkey');
-                    void transitionToStep('passkey', 'forward', 240);
+                    void transitionToStep('passkey', 'forward', 1800);
                   }}
                   className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
                 >
@@ -821,7 +833,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                   type="button"
                   onClick={() => {
                     setPrevVerifyStep('password');
-                    void transitionToStep('password', 'forward', 240);
+                    void transitionToStep('password', 'forward', 1800);
                   }}
                   className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
                 >
@@ -841,7 +853,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 onClick={() => {
                   setCode('');
                   setPrevVerifyStep('email_code');
-                  void transitionToStep('email_code', 'forward', 240);
+                  void transitionToStep('email_code', 'forward', 1800);
                 }}
                 className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
               >
@@ -862,7 +874,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 onClick={() => {
                   setCode('');
                   setPrevVerifyStep('sms_code');
-                  void transitionToStep('sms_code', 'forward', 240);
+                  void transitionToStep('sms_code', 'forward', 1800);
                 }}
                 className="m3-seg-item flex w-full cursor-pointer items-center justify-between gap-3 bg-[var(--bg-sunken)]/55 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
               >
@@ -897,7 +909,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
             <div className="mt-1 flex items-center">
               <button
                 type="button"
-                onClick={() => void transitionToStep(prevVerifyStep, 'backward', 220)}
+                onClick={() => void transitionToStep(prevVerifyStep, 'backward', 1600)}
                 className="-ml-3 cursor-pointer rounded-full px-3 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
               >
                 返回
@@ -908,9 +920,9 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
         {/* Step 2D：邮箱 / 短信验证码登录屏 */}
         {(step === 'email_code' || step === 'sms_code') && (
-          <form onSubmit={handleAuthSubmit} className="flex flex-col gap-4">
+          <form onSubmit={handleAuthSubmit} className="flex flex-col gap-5">
             {step === 'email_code' ? (
-              <Input
+              <M3TextField
                 label="邮箱"
                 name="email"
                 type="email"
@@ -920,12 +932,11 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 placeholder={identified?.masked_email || '请输入已绑定邮箱地址'}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="h-12 rounded-[10px]"
                 required
                 autoFocus={!email}
               />
             ) : (
-              <Input
+              <M3TextField
                 label="手机号"
                 name="tel"
                 type="tel"
@@ -935,15 +946,14 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 placeholder={identified?.masked_phone || '请输入已绑定手机号'}
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                className="h-12 rounded-[10px]"
                 required
                 autoFocus={!phone}
               />
             )}
 
-            <div className="flex items-end gap-2">
+            <div className="flex items-start gap-2.5">
               <div className="min-w-0 flex-1">
-                <Input
+                <M3TextField
                   label="验证码"
                   name="otp"
                   type="text"
@@ -952,10 +962,8 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                   pattern="[0-9]*"
                   maxLength={6}
                   enterKeyHint="done"
-                  placeholder="请输入验证码"
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
-                  className="h-12 rounded-[10px]"
                   required
                   autoFocus={Boolean(step === 'email_code' ? email : phone)}
                 />
@@ -965,17 +973,17 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 variant="secondary"
                 onClick={sendCode}
                 disabled={countdown > 0 || !(step === 'email_code' ? email : phone)}
-                className="tnum h-12 shrink-0 rounded-[10px]"
+                className="tnum h-14 shrink-0 rounded-[4px]"
               >
                 {countdown > 0 ? `${countdown}s` : '获取验证码'}
               </Button>
             </div>
 
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={openMethodsPicker}
-                className="-ml-3 cursor-pointer rounded-full px-3 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+                className="-ml-3 cursor-pointer rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
               >
                 尝试其他方式
               </button>
@@ -985,7 +993,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 variant="primary"
                 size="md"
                 loading={loading}
-                className="h-10 px-7"
+                className="h-10 px-6"
               >
                 登录
               </Button>
