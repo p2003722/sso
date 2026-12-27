@@ -76,7 +76,7 @@ func (p *AppleProvider) ExchangeCode(ctx context.Context, code, redirectURI stri
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("execute token request: %w", err)
 	}

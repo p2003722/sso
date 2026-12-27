@@ -18,6 +18,7 @@ import (
 	"sso-server/internal/config"
 	"sso-server/internal/crypto"
 	"sso-server/internal/database"
+	"sso-server/internal/netutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -82,7 +83,7 @@ func NewMiniAppService(db *gorm.DB, cfg *config.Config) *MiniAppService {
 	return &MiniAppService{
 		db:         db,
 		cfg:        cfg,
-		httpClient: &http.Client{Timeout: 10 * time.Second},
+		httpClient: netutil.NewResilientHTTPClient(10 * time.Second),
 		tokenCache: make(map[string]cachedWxToken),
 	}
 }

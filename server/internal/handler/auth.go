@@ -354,11 +354,45 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// validateLoginCodeTarget 校验登录场景（sms_login / email_login）的目标手机号或邮箱是否已绑定账号，
-// 若传入 identifier 则进一步核验目标与该账号绑定信息一致，防止向未绑定号码发码或越权混用他人凭证。
-func (h *AuthHandler) validateLoginCodeTarget(target, codeType, identifier string) (int, string) {
+// resolveAndValidateLoginCodeTarget 解析并校验登录场景（sms_login / email_login）的目标手机号或邮箱：
+// 1. 若 target 为空但已传入 identifier（两步登录已锁定账号），自动从账号资料读取已绑定的邮箱/手机号；
+// 2. 若显式传入 target，保持原有校验逻辑，防止向未绑定号码发码或越权混用他人凭证。
+func (h *AuthHandler) resolveAndValidateLoginCodeTarget(target, codeType, identifier string) (string, int, string) {
 	target = strings.TrimSpace(target)
 	identifier = strings.TrimSpace(identifier)
+
+	if codeType != "sms_login" && codeType != "email_login" {
+		return target, 0, ""
+	}
+
+	if target == "" {
+		if identifier == "" {
+			return "", http.StatusBadRequest, "目标和账号参数不能同时为空"
+		}
+		var identifiedUser database.User
+		err := h.db.Where("LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) OR phone = ?", identifier, identifier, identifier).First(&identifiedUser).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", http.StatusBadRequest, "找不到您的账号"
+		}
+		if err != nil {
+			return "", http.StatusInternalServerError, "查询账号失败"
+		}
+		if !identifiedUser.IsActive {
+			return "", http.StatusForbidden, "该账号已被停用，请联系管理员"
+		}
+		if codeType == "email_login" {
+			resolved := strings.TrimSpace(identifiedUser.Email)
+			if resolved == "" {
+				return "", http.StatusBadRequest, "当前账号未绑定邮箱"
+			}
+			return resolved, 0, ""
+		}
+		resolved := strings.TrimSpace(identifiedUser.Phone)
+		if resolved == "" {
+			return "", http.StatusBadRequest, "当前账号未绑定手机号"
+		}
+		return resolved, 0, ""
+	}
 
 	var targetUser database.User
 	var label string
@@ -371,29 +405,27 @@ func (h *AuthHandler) validateLoginCodeTarget(target, codeType, identifier strin
 	case "email_login":
 		label = "邮箱"
 		err = h.db.Where("LOWER(email) = LOWER(?)", target).First(&targetUser).Error
-	default:
-		return 0, ""
 	}
 
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return http.StatusBadRequest, "该" + label + "未绑定任何账号"
+		return "", http.StatusBadRequest, "该" + label + "未绑定任何账号"
 	}
 	if err != nil {
-		return http.StatusInternalServerError, "查询账号失败"
+		return "", http.StatusInternalServerError, "查询账号失败"
 	}
 	if !targetUser.IsActive {
-		return http.StatusForbidden, "该账号已被停用，请联系管理员"
+		return "", http.StatusForbidden, "该账号已被停用，请联系管理员"
 	}
 
 	if identifier != "" {
 		var identifiedUser database.User
 		idErr := h.db.Where("LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) OR phone = ?", identifier, identifier, identifier).First(&identifiedUser).Error
 		if idErr != nil || identifiedUser.ID != targetUser.ID {
-			return http.StatusBadRequest, "该" + label + "与当前账号绑定的" + label + "不一致"
+			return "", http.StatusBadRequest, "该" + label + "与当前账号绑定的" + label + "不一致"
 		}
 	}
 
-	return 0, ""
+	return target, 0, ""
 }
 
 // LoginWithCode handles POST /api/auth/login/code.
@@ -415,7 +447,8 @@ func (h *AuthHandler) LoginWithCode(w http.ResponseWriter, r *http.Request) {
 	req.Type = strings.TrimSpace(req.Type)
 	req.Identifier = strings.TrimSpace(req.Identifier)
 
-	if req.Target == "" || req.Code == "" || req.Type == "" {
+	isLoginCode := req.Type == "email_login" || req.Type == "sms_login"
+	if req.Code == "" || req.Type == "" || (req.Target == "" && (!isLoginCode || req.Identifier == "")) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "目标、验证码和类型参数均不能为空"})
 		return
 	}
@@ -423,10 +456,12 @@ func (h *AuthHandler) LoginWithCode(w http.ResponseWriter, r *http.Request) {
 	startedAt := time.Now()
 	defer h.enforceAuthTiming(r, startedAt)
 
-	if status, errMsg := h.validateLoginCodeTarget(req.Target, req.Type, req.Identifier); status != 0 {
+	resolvedTarget, status, errMsg := h.resolveAndValidateLoginCodeTarget(req.Target, req.Type, req.Identifier)
+	if status != 0 {
 		writeJSON(w, status, map[string]string{"error": errMsg})
 		return
 	}
+	req.Target = resolvedTarget
 
 	deviceID := h.getOrSetDeviceID(w, r)
 	app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, req.Redirect)
@@ -548,15 +583,18 @@ func (h *AuthHandler) SendCode(w http.ResponseWriter, r *http.Request) {
 	req.Type = strings.TrimSpace(req.Type)
 	req.Identifier = strings.TrimSpace(req.Identifier)
 
-	if req.Target == "" || req.Type == "" {
+	isLoginCode := req.Type == "email_login" || req.Type == "sms_login"
+	if req.Type == "" || (req.Target == "" && (!isLoginCode || req.Identifier == "")) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "目标和类型参数均不能为空"})
 		return
 	}
 
-	if status, errMsg := h.validateLoginCodeTarget(req.Target, req.Type, req.Identifier); status != 0 {
+	resolvedTarget, status, errMsg := h.resolveAndValidateLoginCodeTarget(req.Target, req.Type, req.Identifier)
+	if status != 0 {
 		writeJSON(w, status, map[string]string{"error": errMsg})
 		return
 	}
+	req.Target = resolvedTarget
 
 	var err error
 	switch {

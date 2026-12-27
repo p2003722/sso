@@ -54,7 +54,7 @@ func (p *FacebookProvider) ExchangeCode(ctx context.Context, code, redirectURI s
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("execute token request: %w", err)
 	}
@@ -97,7 +97,7 @@ func (p *FacebookProvider) GetUserInfo(ctx context.Context, token *TokenResponse
 	}
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("execute user info request: %w", err)
 	}

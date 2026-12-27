@@ -73,7 +73,7 @@ func (p *TwitterProvider) ExchangeCode(ctx context.Context, code, redirectURI st
 	req.Header.Set("Accept", "application/json")
 	req.SetBasicAuth(p.clientID, p.clientSecret)
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("execute token request: %w", err)
 	}
@@ -116,7 +116,7 @@ func (p *TwitterProvider) GetUserInfo(ctx context.Context, token *TokenResponse)
 	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("execute user info request: %w", err)
 	}

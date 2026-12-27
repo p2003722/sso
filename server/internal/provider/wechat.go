@@ -57,7 +57,7 @@ func (p *WeChatProvider) ExchangeCode(ctx context.Context, code, redirectURI str
 		return nil, fmt.Errorf("create token request: %w", err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("execute token request: %w", err)
 	}
@@ -107,7 +107,7 @@ func (p *WeChatProvider) GetUserInfo(ctx context.Context, token *TokenResponse) 
 		return nil, fmt.Errorf("create userinfo request: %w", err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("execute userinfo request: %w", err)
 	}

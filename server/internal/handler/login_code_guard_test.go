@@ -2,6 +2,8 @@ package handler
 
 import (
 	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -43,11 +45,22 @@ func setupLoginCodeGuardTestEnv(t *testing.T) (*AuthHandler, *gorm.DB) {
 		t.Fatalf("自动迁移失败: %v", err)
 	}
 
+	privKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("生成测试 RS256 密钥对失败: %v", err)
+	}
+	cfg := &config.Config{
+		JWTKeyID:      "test-login-code-kid",
+		JWTExpiry:     time.Hour,
+		JWTPrivateKey: privKey,
+		JWTPublicKey:  &privKey.PublicKey,
+	}
 	ipSvc := service.NewIPService("", "")
 	authSvc := service.NewAuthService(db, time.Hour, ipSvc)
+	tokenSvc := service.NewTokenService(db, cfg)
 	emailSvc := service.NewEmailService(db, config.SMTPConfig{})
 	smsSvc := service.NewSMSService(db, config.SMSConfig{})
-	h := NewAuthHandler(authSvc, nil, emailSvc, smsSvc, db, &config.Config{})
+	h := NewAuthHandler(authSvc, tokenSvc, emailSvc, smsSvc, db, cfg)
 	return h, db
 }
 
@@ -144,5 +157,19 @@ func TestLoginCodeGuard(t *testing.T) {
 	db.Model(&database.User{}).Count(&afterCount)
 	if afterCount != beforeCount {
 		t.Fatalf("未绑定手机号登录请求不得创建新用户: before=%d after=%d", beforeCount, afterCount)
+	}
+
+	// 7. 已锁定账号仅传 identifier（不传 target）即可直发并完成邮箱验证码登录（使用 bob 避开 alice 60 秒防刷限流）
+	rec = postJSON(h.SendCode, "/api/auth/send-code", `{"type":"email_login","identifier":"bob"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("仅传 identifier 发送 email_login 期望 200，实际 %d body=%s", rec.Code, rec.Body.String())
+	}
+	var latestVC database.VerificationCode
+	if err := db.Where("target = ? AND type = ? AND used = ?", "bob@example.com", "email_login", false).Order("created_at DESC").First(&latestVC).Error; err != nil {
+		t.Fatalf("期望为 bob@example.com 生成验证码，实际查询失败: %v", err)
+	}
+	rec = postJSON(h.LoginWithCode, "/api/auth/login/code", `{"code":"`+latestVC.Code+`","type":"email_login","identifier":"bob"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("仅传 identifier 与验证码登录期望 200，实际 %d body=%s", rec.Code, rec.Body.String())
 	}
 }

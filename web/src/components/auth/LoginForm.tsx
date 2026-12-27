@@ -94,8 +94,6 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
   const [identified, setIdentified] = useState<IdentifiedAccount | null>(null);
 
   const [identifierInput, setIdentifierInput] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [code, setCode] = useState('');
@@ -103,14 +101,12 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [codeFieldErrors, setCodeFieldErrors] = useState<{ contact?: string; otp?: string }>({});
+  const [codeFieldErrors, setCodeFieldErrors] = useState<{ otp?: string }>({});
   const [passkeyStatus, setPasskeyStatus] = useState<'idle' | 'verifying' | 'failed'>('idle');
   const [forceShowPasswordLogin, setForceShowPasswordLogin] = useState(false);
 
   const identifierRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
-  const emailRef = useRef<HTMLInputElement>(null);
-  const phoneRef = useRef<HTMLInputElement>(null);
   const otpRef = useRef<HTMLInputElement>(null);
 
   const seamlessParam = searchParams.get('seamless');
@@ -549,8 +545,6 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
       const acc = data as IdentifiedAccount;
       setIdentified(acc);
-      setEmail(acc.display_label.includes('@') ? acc.display_label : '');
-      setPhone(/^\+?\d{6,}$/.test(acc.display_label) ? acc.display_label : '');
       setPassword('');
       setCode('');
 
@@ -587,15 +581,14 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     setError('');
     setCodeFieldErrors({});
     try {
-      const target = (step === 'email_code' ? email : phone).trim();
       const type = step === 'email_code' ? 'email_login' : 'sms_login';
-      const identifier = identified?.display_label || identified?.identifier || identifierInput.trim();
+      const identifier = identified?.identifier || identified?.display_label || identifierInput.trim();
 
       const res = await fetch('/api/auth/send-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ target, type, identifier }),
+        body: JSON.stringify({ target: '', type, identifier }),
       });
 
       const data = await res.json();
@@ -619,17 +612,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       }, 1000);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '验证码发送失败，请重试';
-      if (
-        msg.includes('手机') ||
-        msg.includes('邮箱') ||
-        msg.includes('未绑定') ||
-        msg.includes('不一致')
-      ) {
-        setCodeFieldErrors({ contact: msg });
-        requestAnimationFrame(() => (step === 'email_code' ? emailRef : phoneRef).current?.focus());
-      } else {
-        setError(msg);
-      }
+      setError(msg);
     }
   };
 
@@ -646,21 +629,9 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         return;
       }
     } else if (step === 'email_code' || step === 'sms_code') {
-      const contactValue = (step === 'email_code' ? email : phone).trim();
-      const nextErrors: { contact?: string; otp?: string } = {};
-      if (!contactValue) {
-        nextErrors.contact = step === 'email_code' ? '请输入已绑定邮箱地址' : '请输入已绑定手机号';
-      }
       if (!code.trim()) {
-        nextErrors.otp = '请输入验证码';
-      }
-      if (nextErrors.contact || nextErrors.otp) {
-        setCodeFieldErrors(nextErrors);
-        if (nextErrors.contact) {
-          (step === 'email_code' ? emailRef : phoneRef).current?.focus();
-        } else {
-          otpRef.current?.focus();
-        }
+        setCodeFieldErrors({ otp: '请输入验证码' });
+        otpRef.current?.focus();
         return;
       }
     }
@@ -677,16 +648,16 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         body.password = password;
       } else if (step === 'email_code') {
         endpoint = '/api/auth/login/code';
-        body.target = email.trim();
+        body.target = '';
         body.code = code;
         body.type = 'email_login';
-        body.identifier = identified?.display_label || identified?.identifier || identifierInput.trim();
+        body.identifier = identified?.identifier || identified?.display_label || identifierInput.trim();
       } else {
         endpoint = '/api/auth/login/code';
-        body.target = phone.trim();
+        body.target = '';
         body.code = code;
         body.type = 'sms_login';
-        body.identifier = identified?.display_label || identified?.identifier || identifierInput.trim();
+        body.identifier = identified?.identifier || identified?.display_label || identifierInput.trim();
       }
       const redirectParam = searchParams.get('redirect') || searchParams.get('return_to') || '';
       if (redirectParam) {
@@ -763,18 +734,8 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         setError(msg);
         requestAnimationFrame(() => passwordRef.current?.focus());
       } else if (step === 'email_code' || step === 'sms_code') {
-        if (
-          msg.includes('手机') ||
-          msg.includes('邮箱') ||
-          msg.includes('未绑定') ||
-          msg.includes('不一致')
-        ) {
-          setCodeFieldErrors({ contact: msg });
-          requestAnimationFrame(() => (step === 'email_code' ? emailRef : phoneRef).current?.focus());
-        } else {
-          setCodeFieldErrors({ otp: msg });
-          requestAnimationFrame(() => otpRef.current?.focus());
-        }
+        setCodeFieldErrors({ otp: msg });
+        requestAnimationFrame(() => otpRef.current?.focus());
       } else {
         setError(msg);
       }
@@ -1129,25 +1090,6 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                   </button>
                 )}
 
-                {hasSocialProviders && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void navigateWithTransition(
-                        buildSocialLoginHref(rawRedirectParam, isAddAccount),
-                        'forward',
-                      )
-                    }
-                    className="flex w-full cursor-pointer items-start gap-4 rounded-[4px] px-2 py-4 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75"
-                  >
-                    <Icon icon="lucide:blocks" width={20} height={20} className="mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
-                    <div className="min-w-0">
-                      <div className="text-[15px] font-medium leading-[1.4] text-[var(--ink-1)]">使用第三方平台账号</div>
-                      <div className="mt-1 text-[13px] leading-[1.45] text-[var(--ink-2)]">通过微信、GitHub、Google 等已关联账号登录</div>
-                    </div>
-                  </button>
-                )}
-
                 {identified?.has_password !== false && (
                   <button
                     type="button"
@@ -1290,45 +1232,21 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
               )}
 
               {step === 'email_code' ? (
-                <M3TextField
-                  ref={emailRef}
-                  label="邮箱"
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  spellCheck={false}
-                  enterKeyHint="next"
-                  placeholder={identified?.masked_email || '请输入已绑定邮箱地址'}
-                  value={email}
-                  error={codeFieldErrors.contact}
-                  onChange={(e) => {
-                    setEmail(e.target.value);
-                    if (codeFieldErrors.contact) {
-                      setCodeFieldErrors((prev) => ({ ...prev, contact: undefined }));
-                    }
-                  }}
-                  autoFocus={!email}
-                />
+                <p className="text-[14px] leading-[1.6] text-[var(--ink-2)]">
+                  验证码将发送至您绑定的邮箱{' '}
+                  <span className="font-medium text-[var(--ink-1)]">
+                    {identified?.masked_email || '已绑定邮箱'}
+                  </span>
+                  ，请输入 6 位验证码确认身份。
+                </p>
               ) : (
-                <M3TextField
-                  ref={phoneRef}
-                  label="手机号"
-                  name="tel"
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel"
-                  enterKeyHint="next"
-                  placeholder={identified?.masked_phone || '请输入已绑定手机号'}
-                  value={phone}
-                  error={codeFieldErrors.contact}
-                  onChange={(e) => {
-                    setPhone(e.target.value);
-                    if (codeFieldErrors.contact) {
-                      setCodeFieldErrors((prev) => ({ ...prev, contact: undefined }));
-                    }
-                  }}
-                  autoFocus={!phone}
-                />
+                <p className="text-[14px] leading-[1.6] text-[var(--ink-2)]">
+                  验证码将发送至您绑定的手机{' '}
+                  <span className="font-medium text-[var(--ink-1)]">
+                    {identified?.masked_phone || '已绑定手机号'}
+                  </span>
+                  ，请输入 6 位验证码确认身份。
+                </p>
               )}
 
               <div className="flex items-start gap-2.5">
@@ -1344,21 +1262,22 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                     maxLength={6}
                     enterKeyHint="done"
                     value={code}
-                    error={codeFieldErrors.otp}
+                    error={codeFieldErrors.otp || error || undefined}
                     onChange={(e) => {
                       setCode(e.target.value);
                       if (codeFieldErrors.otp) {
                         setCodeFieldErrors((prev) => ({ ...prev, otp: undefined }));
                       }
+                      if (error) setError('');
                     }}
-                    autoFocus={Boolean(step === 'email_code' ? email : phone)}
+                    autoFocus
                   />
                 </div>
                 <Button
                   type="button"
                   variant="secondary"
                   onClick={sendCode}
-                  disabled={countdown > 0 || !(step === 'email_code' ? email : phone)}
+                  disabled={countdown > 0}
                   className="tnum h-14 shrink-0 rounded-[4px]"
                 >
                   {countdown > 0 ? `${countdown}s` : '获取验证码'}
