@@ -1,0 +1,458 @@
+package service
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"io"
+	"math/big"
+	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
+	"net"
+	"net/mail"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"sso-server/internal/config"
+)
+
+func assertRFCCompliantEML(t *testing.T, raw []byte, expectFromName, expectFromAddr, expectDomain, expectSubjectSubstr string, expectBodySubstrs []string) {
+	t.Helper()
+
+	// 1. 严格禁止裸 8-bit 字节与超长未折行文本
+	for i, b := range raw {
+		if b >= 128 {
+			t.Fatalf("原始 .eml 在字节偏移 %d 处检测到裸 8-bit 字节: 0x%02x", i, b)
+		}
+	}
+	lines := strings.Split(string(raw), "\r\n")
+	for idx, line := range lines {
+		if len(line) > 998 {
+			t.Fatalf("第 %d 行超出 RFC 5322 单行 998 字节上限: len=%d", idx+1, len(line))
+		}
+	}
+
+	// 2. 使用 net/mail 解析顶层邮件头
+	parsed, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("解析 .eml 失败: %v", err)
+	}
+
+	rawFrom := parsed.Header.Get("From")
+	if expectFromName != "" && !strings.Contains(rawFrom, expectFromAddr) {
+		t.Fatalf("From 头缺少邮箱地址 %q: %q", expectFromAddr, rawFrom)
+	}
+	if !isPureASCII(expectFromName) && !strings.Contains(strings.ToUpper(rawFrom), "=?UTF-8?B?") {
+		t.Fatalf("中文 From 显示名必须经 RFC 2047 Base64 编码，实际: %q", rawFrom)
+	}
+	fromAddr, err := mail.ParseAddress(rawFrom)
+	if err != nil {
+		t.Fatalf("解析 From 地址失败 (%q): %v", rawFrom, err)
+	}
+	if fromAddr.Name != expectFromName || fromAddr.Address != expectFromAddr {
+		t.Fatalf("From 解码不符: 期望 %q <%s>，实际 %q <%s>", expectFromName, expectFromAddr, fromAddr.Name, fromAddr.Address)
+	}
+
+	rawSubject := parsed.Header.Get("Subject")
+	if !strings.Contains(rawSubject, "=?UTF-8?") {
+		t.Fatalf("中文 Subject 必须经 RFC 2047 编码，实际: %q", rawSubject)
+	}
+	decodedSubject, err := (&mime.WordDecoder{}).DecodeHeader(rawSubject)
+	if err != nil {
+		t.Fatalf("解码 Subject 失败 (%q): %v", rawSubject, err)
+	}
+	if !strings.Contains(decodedSubject, expectSubjectSubstr) {
+		t.Fatalf("Subject 期望包含 %q，实际 %q", expectSubjectSubstr, decodedSubject)
+	}
+
+	if got := parsed.Header.Get("MIME-Version"); got != "1.0" {
+		t.Fatalf("MIME-Version 期望 1.0，实际 %q", got)
+	}
+	if _, err := parsed.Header.Date(); err != nil {
+		t.Fatalf("Date 头缺失或非 RFC 5322 格式 (%q): %v", parsed.Header.Get("Date"), err)
+	}
+	msgID := parsed.Header.Get("Message-ID")
+	if !strings.HasPrefix(msgID, "<") || !strings.HasSuffix(msgID, "@"+expectDomain+">") {
+		t.Fatalf("Message-ID 格式或域名不符，期望 <...@%s>，实际 %q", expectDomain, msgID)
+	}
+	if got := parsed.Header.Get("Auto-Submitted"); got != "auto-generated" {
+		t.Fatalf("Auto-Submitted 期望 auto-generated，实际 %q", got)
+	}
+
+	// 3. 校验 multipart/alternative 结构与双分片 Content-Transfer-Encoding
+	mediaType, params, err := mime.ParseMediaType(parsed.Header.Get("Content-Type"))
+	if err != nil {
+		t.Fatalf("解析顶层 Content-Type 失败: %v", err)
+	}
+	if mediaType != "multipart/alternative" || params["boundary"] == "" {
+		t.Fatalf("顶层 Content-Type 期望 multipart/alternative 且带 boundary，实际 %q params=%v", mediaType, params)
+	}
+
+	mr := multipart.NewReader(parsed.Body, params["boundary"])
+	type partInfo struct {
+		mediaType string
+		charset   string
+		cte       string
+		decoded   string
+	}
+	var parts []partInfo
+	for {
+		p, err := mr.NextRawPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("读取 multipart 分片失败: %v", err)
+		}
+		pmt, pparams, err := mime.ParseMediaType(p.Header.Get("Content-Type"))
+		if err != nil {
+			t.Fatalf("解析分片 Content-Type 失败: %v", err)
+		}
+		cte := strings.ToLower(p.Header.Get("Content-Transfer-Encoding"))
+		if cte != "quoted-printable" {
+			t.Fatalf("分片 %s 期望 Content-Transfer-Encoding: quoted-printable，实际 %q", pmt, cte)
+		}
+		decodedBytes, err := io.ReadAll(quotedprintable.NewReader(p))
+		if err != nil {
+			t.Fatalf("quoted-printable 解码分片 %s 失败: %v", pmt, err)
+		}
+		parts = append(parts, partInfo{
+			mediaType: pmt,
+			charset:   strings.ToLower(pparams["charset"]),
+			cte:       cte,
+			decoded:   string(decodedBytes),
+		})
+	}
+
+	if len(parts) != 2 {
+		t.Fatalf("期望严格包含 2 个分片（text/plain 与 text/html），实际 %d 个", len(parts))
+	}
+	if parts[0].mediaType != "text/plain" || parts[0].charset != "utf-8" {
+		t.Fatalf("第 1 个分片期望 text/plain; charset=UTF-8，实际 %s; charset=%s", parts[0].mediaType, parts[0].charset)
+	}
+	if parts[1].mediaType != "text/html" || parts[1].charset != "utf-8" {
+		t.Fatalf("第 2 个分片期望 text/html; charset=UTF-8，实际 %s; charset=%s", parts[1].mediaType, parts[1].charset)
+	}
+
+	for _, kw := range expectBodySubstrs {
+		if !strings.Contains(parts[0].decoded, kw) {
+			t.Fatalf("text/plain 分片缺少关键字 %q\n内容：\n%s", kw, parts[0].decoded)
+		}
+		if !strings.Contains(parts[1].decoded, kw) {
+			t.Fatalf("text/html 分片缺少关键字 %q\n内容：\n%s", kw, parts[1].decoded)
+		}
+	}
+
+	// 检查 HTML 精简度（避免旧版大段冗余样式）
+	if len(parts[1].decoded) > 2000 {
+		t.Fatalf("HTML 分片过于冗余，当前字节数 %d", len(parts[1].decoded))
+	}
+}
+
+func TestBuildVerificationEmail_EMLRFCCompliance(t *testing.T) {
+	svc := NewEmailService(nil, config.SMTPConfig{})
+	svc.SetDefaultFrontendURL("https://sso.pengyg.top")
+	fixedNow := time.Date(2026, 12, 27, 23, 45, 0, 0, time.FixedZone("CST", 8*3600))
+
+	cfg := config.SMTPConfig{
+		Host:     "smtp.pengyg.top",
+		Port:     "465",
+		Username: "sso@pengyg.top",
+		From:     "sso@pengyg.top",
+	}
+
+	// 1. 默认两步安全验证验证码邮件
+	raw, envFrom, envTo, ehloHost, err := svc.BuildVerificationEmailMessage(cfg, "user@outlook.com", "839204", "2fa_email", fixedNow)
+	if err != nil {
+		t.Fatalf("构造验证码邮件失败: %v", err)
+	}
+	if envFrom != "sso@pengyg.top" || envTo != "user@outlook.com" {
+		t.Fatalf("信封地址错误: from=%q to=%q", envFrom, envTo)
+	}
+	if ehloHost != "sso.pengyg.top" {
+		t.Fatalf("EHLO 主机名期望 sso.pengyg.top，实际 %q", ehloHost)
+	}
+	assertRFCCompliantEML(t, raw, DefaultMailBrandName, "sso@pengyg.top", "pengyg.top", "两步安全验证", []string{
+		"PengYG 账号中心",
+		"sso.pengyg.top",
+		"两步安全验证",
+		"839204",
+		"10 分钟",
+		"忽略本邮件",
+	})
+	t.Logf("生成验证码 .eml 长度: %d 字节，EHLO=%s\n--- .eml 样例 ---\n%s", len(raw), ehloHost, string(raw))
+
+	// 2. 自定义 SMTP_FROM_NAME 与 SMTP_HELO_HOST，且验证邮箱登录场景
+	customCfg := config.SMTPConfig{
+		Host:     "smtp.pengyg.top",
+		Port:     "465",
+		Username: "sso@pengyg.top",
+		From:     "sso@pengyg.top",
+		FromName: "青瓜统一认证",
+		HeloHost: "mail.pengyg.top",
+	}
+	raw2, _, _, ehlo2, err := svc.BuildVerificationEmailMessage(customCfg, "user@outlook.com", "104592", "email_login", fixedNow)
+	if err != nil {
+		t.Fatalf("构造自定义品牌邮件失败: %v", err)
+	}
+	if ehlo2 != "mail.pengyg.top" {
+		t.Fatalf("自定义 EHLO 主机名期望 mail.pengyg.top，实际 %q", ehlo2)
+	}
+	assertRFCCompliantEML(t, raw2, "青瓜统一认证", "sso@pengyg.top", "pengyg.top", "邮箱登录验证", []string{
+		"青瓜统一认证",
+		"sso.pengyg.top",
+		"邮箱登录验证",
+		"104592",
+	})
+
+	// 3. 已带显示名的 From 字符串
+	namedFromCfg := config.SMTPConfig{
+		Host:     "smtp.pengyg.top",
+		Port:     "465",
+		Username: "sso@pengyg.top",
+		From:     "\"PengYG Auth\" <sso@pengyg.top>",
+	}
+	raw3, envFrom3, _, _, err := svc.BuildVerificationEmailMessage(namedFromCfg, "user@outlook.com", "667788", "reset_email", fixedNow)
+	if err != nil {
+		t.Fatalf("构造带英文显示名邮件失败: %v", err)
+	}
+	if envFrom3 != "sso@pengyg.top" {
+		t.Fatalf("信封发件地址应剥离显示名，实际 %q", envFrom3)
+	}
+	parsed3, err := mail.ReadMessage(bytes.NewReader(raw3))
+	if err != nil {
+		t.Fatalf("解析 raw3 失败: %v", err)
+	}
+	addr3, err := mail.ParseAddress(parsed3.Header.Get("From"))
+	if err != nil || addr3.Name != "PengYG Auth" || addr3.Address != "sso@pengyg.top" {
+		t.Fatalf("英文显示名 From 解析异常: addr=%v err=%v", addr3, err)
+	}
+
+	// 4. 密码重置邮件与通用通知邮件同样合规
+	resetRaw, _, _, _, err := svc.BuildPasswordResetEmailMessage(cfg, "user@outlook.com", "https://sso.pengyg.top/auth/reset-password?token=abc123", fixedNow)
+	if err != nil {
+		t.Fatalf("构造密码重置邮件失败: %v", err)
+	}
+	assertRFCCompliantEML(t, resetRaw, DefaultMailBrandName, "sso@pengyg.top", "pengyg.top", "重置账号密码", []string{
+		"PengYG 账号中心",
+		"sso.pengyg.top",
+		"https://sso.pengyg.top/auth/reset-password?token=abc123",
+		"30 分钟",
+	})
+
+	notifyRaw, _, _, _, err := svc.BuildNotificationEmailMessage(cfg, "user@outlook.com", "【安全确认】测试应用 请求代您操作", "确认码：556677\n15 分钟内有效", fixedNow)
+	if err != nil {
+		t.Fatalf("构造通知邮件失败: %v", err)
+	}
+	assertRFCCompliantEML(t, notifyRaw, DefaultMailBrandName, "sso@pengyg.top", "pengyg.top", "安全确认", []string{
+		"PengYG 账号中心",
+		"sso.pengyg.top",
+		"556677",
+	})
+}
+
+func makeSelfSignedTLSCert(t *testing.T, dnsName string) (tls.Certificate, *x509.CertPool) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("生成测试 ECDSA 密钥失败: %v", err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: dnsName},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:     []string{dnsName},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatalf("签发自签测试证书失败: %v", err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("解析自签证书失败: %v", err)
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(cert)
+	return tls.Certificate{
+		Certificate: [][]byte{der},
+		PrivateKey:  priv,
+	}, pool
+}
+
+func startMockSMTPServer(t *testing.T, tlsCert *tls.Certificate) (addr string, getCaptured func() (cmds []string, data []byte)) {
+	t.Helper()
+	var ln net.Listener
+	var err error
+	if tlsCert != nil {
+		ln, err = tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{*tlsCert}})
+	} else {
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+	}
+	if err != nil {
+		t.Fatalf("启动 Mock SMTP 服务失败: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var mu sync.Mutex
+	var cmds []string
+	var dataBuf bytes.Buffer
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+
+		bw := bufio.NewWriter(conn)
+		br := bufio.NewReader(conn)
+		writeLine := func(s string) {
+			_, _ = bw.WriteString(s + "\r\n")
+			_ = bw.Flush()
+		}
+		writeLine("220 mock.pengyg.top ESMTP Ready")
+
+		inData := false
+		for {
+			line, err := br.ReadString('\n')
+			if err != nil {
+				return
+			}
+			if inData {
+				if line == ".\r\n" || line == ".\n" {
+					inData = false
+					writeLine("250 2.0.0 Ok: queued")
+					continue
+				}
+				mu.Lock()
+				if strings.HasPrefix(line, "..") {
+					line = line[1:]
+				}
+				dataBuf.WriteString(line)
+				mu.Unlock()
+				continue
+			}
+
+			trimmed := strings.TrimRight(line, "\r\n")
+			mu.Lock()
+			cmds = append(cmds, trimmed)
+			mu.Unlock()
+			upper := strings.ToUpper(trimmed)
+
+			switch {
+			case strings.HasPrefix(upper, "EHLO "):
+				writeLine("250-mock.pengyg.top")
+				writeLine("250-AUTH PLAIN")
+				writeLine("250 OK")
+			case strings.HasPrefix(upper, "AUTH PLAIN"):
+				writeLine("235 2.7.0 Authentication successful")
+			case strings.HasPrefix(upper, "MAIL FROM:"):
+				writeLine("250 2.1.0 Ok")
+			case strings.HasPrefix(upper, "RCPT TO:"):
+				writeLine("250 2.1.5 Ok")
+			case upper == "DATA":
+				inData = true
+				writeLine("354 End data with <CR><LF>.<CR><LF>")
+			case upper == "QUIT":
+				writeLine("221 2.0.0 Bye")
+				return
+			default:
+				writeLine("250 Ok")
+			}
+		}
+	}()
+
+	return ln.Addr().String(), func() ([]string, []byte) {
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), cmds...), append([]byte(nil), dataBuf.Bytes()...)
+	}
+}
+
+func TestSendSMTPMail_ImplicitTLS465AndPlain_NoLocalhostEHLO(t *testing.T) {
+	// 1. 隐式 TLS（465 语义）握手验证
+	cert, pool := makeSelfSignedTLSCert(t, "smtp.pengyg.top")
+	tlsAddr, getTLS := startMockSMTPServer(t, &cert)
+
+	svc := NewEmailService(nil, config.SMTPConfig{
+		Host:     "smtp.pengyg.top",
+		Port:     "465",
+		Username: "sso@pengyg.top",
+		Password: "secret",
+		From:     "sso@pengyg.top",
+	})
+	svc.SetDefaultFrontendURL("https://sso.pengyg.top")
+	svc.tlsConfigOverride = &tls.Config{
+		RootCAs:    pool,
+		ServerName: "smtp.pengyg.top",
+		MinVersion: tls.VersionTLS12,
+	}
+
+	msg, envFrom, envTo, ehloHost, err := svc.BuildVerificationEmailMessage(svc.smtp, "test@outlook.com", "246810", "2fa_email", time.Now())
+	if err != nil {
+		t.Fatalf("构造测试邮件失败: %v", err)
+	}
+	if err := svc.sendSMTPMail(tlsAddr, nil, envFrom, []string{envTo}, msg, "smtp.pengyg.top", "465", ehloHost); err != nil {
+		t.Fatalf("隐式 TLS 发送失败: %v", err)
+	}
+	cmds, data := getTLS()
+	if len(cmds) == 0 || cmds[0] != "EHLO sso.pengyg.top" {
+		t.Fatalf("465 TLS 首条命令期望 EHLO sso.pengyg.top，实际 cmds=%v", cmds)
+	}
+	for _, cmd := range cmds {
+		if strings.Contains(strings.ToLower(cmd), "localhost") {
+			t.Fatalf("SMTP 握手严禁出现 localhost: %v", cmds)
+		}
+	}
+	if !containsCmd(cmds, "MAIL FROM:<sso@pengyg.top>") || !containsCmd(cmds, "RCPT TO:<test@outlook.com>") {
+		t.Fatalf("信封命令不符合预期: %v", cmds)
+	}
+	assertRFCCompliantEML(t, data, DefaultMailBrandName, "sso@pengyg.top", "pengyg.top", "两步安全验证", []string{"246810", "sso.pengyg.top"})
+
+	// 2. 非 465 普通路径（587 语义，同样不得发 EHLO localhost）
+	plainAddr, getPlain := startMockSMTPServer(t, nil)
+	if err := svc.sendSMTPMail(plainAddr, nil, envFrom, []string{envTo}, msg, "smtp.pengyg.top", "587", ehloHost); err != nil {
+		t.Fatalf("587 路径发送失败: %v", err)
+	}
+	plainCmds, _ := getPlain()
+	if len(plainCmds) == 0 || plainCmds[0] != "EHLO sso.pengyg.top" {
+		t.Fatalf("587 首条命令期望 EHLO sso.pengyg.top，实际 cmds=%v", plainCmds)
+	}
+
+	// 3. 当调用方误传 localhost 作为 ehloHost 时，底层必须兜底纠正为非 localhost 域名
+	guardAddr, getGuard := startMockSMTPServer(t, nil)
+	if err := svc.sendSMTPMail(guardAddr, nil, envFrom, []string{envTo}, msg, "smtp.pengyg.top", "587", "localhost"); err != nil {
+		t.Fatalf("兜底 EHLO 测试发送失败: %v", err)
+	}
+	guardCmds, _ := getGuard()
+	if len(guardCmds) == 0 || guardCmds[0] != "EHLO "+DefaultMailSiteDomain {
+		t.Fatalf("localhost 兜底期望 EHLO %s，实际 cmds=%v", DefaultMailSiteDomain, guardCmds)
+	}
+}
+
+func containsCmd(cmds []string, target string) bool {
+	for _, c := range cmds {
+		if strings.EqualFold(c, target) {
+			return true
+		}
+	}
+	return false
+}

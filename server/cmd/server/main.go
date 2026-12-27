@@ -90,6 +90,8 @@ func main() {
 	userService := service.NewUserService(db, ipService)
 	oauthService := service.NewOAuthService(db)
 	emailService := service.NewEmailService(db, cfg.SMTP)
+	emailService.SetEncryptionKey(cfg.EncryptionKey)
+	emailService.SetDefaultFrontendURL(cfg.FrontendURL)
 	smsService := service.NewSMSService(db, cfg.SMS)
 	passkeyService := service.NewPasskeyService(db)
 	miniappService := service.NewMiniAppService(db, cfg)
@@ -440,6 +442,12 @@ func seedSystemSettings(db *gorm.DB, cfg *config.Config) {
 		seedSystemSetting(db, "smtp_password", cfg.SMTP.Password)
 	}
 	seedSystemSetting(db, "smtp_from", cfg.SMTP.From)
+	if cfg.SMTP.FromName != "" {
+		seedSystemSetting(db, "smtp_from_name", cfg.SMTP.FromName)
+	}
+	if cfg.SMTP.HeloHost != "" {
+		seedSystemSetting(db, "smtp_helo_host", cfg.SMTP.HeloHost)
+	}
 
 	// SMS presets
 	seedSystemSetting(db, "sms_provider", cfg.SMS.Provider)

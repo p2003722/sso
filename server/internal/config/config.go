@@ -120,6 +120,8 @@ type SMTPConfig struct {
 	Username string
 	Password string
 	From     string
+	FromName string // 可选：发件人显示名（环境变量 SMTP_FROM_NAME）
+	HeloHost string // 可选：SMTP EHLO 主机名（环境变量 SMTP_HELO_HOST）
 }
 
 // SMSConfig holds SMS provider configuration.
@@ -382,6 +384,8 @@ func Load() (*Config, error) {
 			Username: getEnv("SMTP_USERNAME", ""),
 			Password: getEnv("SMTP_PASSWORD", ""),
 			From:     getEnv("SMTP_FROM", "noreply@example.com"),
+			FromName: strings.TrimSpace(getEnv("SMTP_FROM_NAME", "")),
+			HeloHost: strings.TrimSpace(getEnv("SMTP_HELO_HOST", "")),
 		},
 		SMS: SMSConfig{
 			Provider:     getEnv("SMS_PROVIDER", "aliyun"),

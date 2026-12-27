@@ -964,6 +964,15 @@ func (h *AdminHandler) UpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 				}
 			}
 
+			// 校验 SMTP EHLO 主机名，禁止填入 localhost 或本地回环地址
+			if key == "smtp_helo_host" && val != "" {
+				helo := strings.ToLower(strings.TrimSpace(val))
+				if helo == "localhost" || helo == "localhost.localdomain" || helo == "127.0.0.1" || helo == "::1" {
+					return fmt.Errorf("SMTP EHLO 主机名不能为 localhost 或本地回环地址")
+				}
+				val = strings.TrimSpace(val)
+			}
+
 			if key == service.SettingPKCEMethodPolicy {
 				if val != service.PKCEPolicyS256Only && val != service.PKCEPolicyAllowPlain {
 					return fmt.Errorf("无效的 PKCE 校验策略，仅支持 s256_only 或 allow_plain")
