@@ -10,6 +10,7 @@ import Button from '@/components/ui/Button';
 import Select from '@/components/ui/Select';
 import Toast from '@/components/ui/Toast';
 import SecuritySkeleton from '@/components/skeleton/SecuritySkeleton';
+import MobileBackButton from '@/components/layout/MobileBackButton';
 import { formatAuditActionLabel } from '@/lib/audit-labels';
 import { readPageCache, writePageCache } from '@/lib/page-cache';
 import type { Passkey } from '@/types';
@@ -287,12 +288,15 @@ export default function SecurityPage() {
     <div className={initialCache ? 'mx-auto w-full max-w-[700px] pb-8 pt-2' : 'anim-content-reveal mx-auto w-full max-w-[700px] pb-8 pt-2'}>
       {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
 
-      <h1 className="text-[clamp(26px,3vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
-        安全性与登录
-      </h1>
+      <div className="flex items-center gap-2">
+        <MobileBackButton />
+        <h1 className="text-[clamp(24px,3vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
+          安全性与登录
+        </h1>
+      </div>
 
       {/* 顶部安全状态横幅（满分绿盾 / 未满分 44px 圆环） */}
-      <div className="m3-seg-card mt-5 flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+      <div className="m3-seg-card mt-4 flex flex-wrap items-center justify-between gap-4 px-5 py-4 md:mt-5">
         <div className="flex min-w-0 items-center gap-4">
           {securityScore === 100 ? (
             <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--ok-soft)] text-[var(--ok)]">

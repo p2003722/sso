@@ -14,6 +14,7 @@ import EmptyState from '@/components/ui/EmptyState';
 import AppLogo from '@/components/ui/AppLogo';
 import { AppCardsSkeleton } from '@/components/skeleton/CardListSkeleton';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
+import MobileBackButton from '@/components/layout/MobileBackButton';
 import { InfoModule, LinksModule, ActivityModule } from '@/components/layout/modules';
 import { readPageCache, writePageCache } from '@/lib/page-cache';
 import { paginate, pageAfterDelete } from '@/lib/pagination';
@@ -141,10 +142,13 @@ export default function AuthorizedAppsPage() {
 
       <PageHeadPortal>
         <div className="pb-1">
-          <h1 className="text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
-            应用授权管理
-          </h1>
-          <p className="mt-1 text-[14px] text-[var(--ink-2)]">
+          <div className="flex items-center gap-2">
+            <MobileBackButton />
+            <h1 className="truncate text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
+              应用授权管理
+            </h1>
+          </div>
+          <p className="mt-1 hidden text-[14px] text-[var(--ink-2)] md:block">
             查看和撤销您授权接入此账号的第三方及关联应用
           </p>
         </div>
@@ -162,16 +166,15 @@ export default function AuthorizedAppsPage() {
         </Card>
       ) : (
         <>
-          <Card
-            padding="none"
+          <div
             className={
               initialCache
-                ? 'divide-y divide-[var(--border-hairline)] overflow-hidden'
-                : 'anim-content-reveal divide-y divide-[var(--border-hairline)] overflow-hidden'
+                ? 'm3-seg-list'
+                : 'anim-content-reveal m3-seg-list'
             }
           >
             {paginatedApps.map((app) => (
-              <div key={app.consent_id} className="p-5 transition-colors hover:bg-[var(--bg-hover)]">
+              <div key={app.consent_id} className="m3-seg-item p-5 transition-colors hover:bg-[var(--bg-hover)]/45">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="flex min-w-0 items-center gap-3.5">
                     <AppLogo src={app.logo_url} name={app.app_name} size="md" />
@@ -238,7 +241,7 @@ export default function AuthorizedAppsPage() {
                 </div>
               </div>
             ))}
-          </Card>
+          </div>
 
           {apps.length > pageSize && (
             <Pagination

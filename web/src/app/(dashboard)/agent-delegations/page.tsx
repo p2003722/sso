@@ -13,6 +13,7 @@ import Pagination from '@/components/ui/Pagination';
 import EmptyState from '@/components/ui/EmptyState';
 import { AppCardsSkeleton } from '@/components/skeleton/CardListSkeleton';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
+import MobileBackButton from '@/components/layout/MobileBackButton';
 import { InfoModule, LinksModule, ActivityModule } from '@/components/layout/modules';
 import { paginate } from '@/lib/pagination';
 import { peekPrefetched } from '@/lib/prefetch-pool';
@@ -161,10 +162,13 @@ export default function AgentDelegationsPage() {
 
       <PageHeadPortal>
         <div className="pb-1">
-          <h1 className="text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
-            Agent 委托授权
-          </h1>
-          <p className="mt-1 text-[14px] text-[var(--ink-2)]">
+          <div className="flex items-center gap-2">
+            <MobileBackButton />
+            <h1 className="truncate text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
+              Agent 委托授权
+            </h1>
+          </div>
+          <p className="mt-1 hidden text-[14px] text-[var(--ink-2)] md:block">
             查看并处理 AI Agent 代表您发起的操作委托请求
           </p>
         </div>

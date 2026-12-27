@@ -11,6 +11,7 @@ import { Icon } from '@iconify/react';
 import AdminDashboardSkeleton from '@/components/skeleton/AdminDashboardSkeleton';
 import { formatProviderName } from '@/lib/utils';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
+import MobileBackButton from '@/components/layout/MobileBackButton';
 import { LinksModule, AdminActivityModule } from '@/components/layout/modules';
 import { peekPrefetched } from '@/lib/prefetch-pool';
 
@@ -470,8 +471,9 @@ export default function AdminDashboardPage() {
       {/* Header Banner */}
       <PageHeadPortal>
         <div className="pb-1">
-          <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <MobileBackButton />
+            <h1 className="truncate text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
               控制面板
             </h1>
             {loadedAt && (
@@ -481,7 +483,7 @@ export default function AdminDashboardPage() {
               </span>
             )}
           </div>
-          <p className="mt-1 text-[14px] text-[var(--ink-2)]">系统核心运行态势与管理控制中枢</p>
+          <p className="mt-1 hidden text-[14px] text-[var(--ink-2)] md:block">系统核心运行态势与管理控制中枢</p>
         </div>
       </PageHeadPortal>
 

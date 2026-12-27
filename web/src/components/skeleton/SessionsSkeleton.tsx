@@ -2,14 +2,18 @@
 
 import Skeleton from '@/components/ui/Skeleton';
 import Card from '@/components/ui/Card';
+import MobileBackButton from '@/components/layout/MobileBackButton';
 
 export default function SessionsSkeleton() {
   return (
     <div className="flex flex-col gap-5">
       <div className="flex items-center justify-between pb-1">
         <div>
-          <Skeleton variant="text" width="120px" height="28px" />
-          <Skeleton variant="text" width="200px" height="14px" className="mt-2" />
+          <div className="flex items-center gap-2">
+            <MobileBackButton />
+            <Skeleton variant="text" width="120px" height="28px" />
+          </div>
+          <Skeleton variant="text" width="200px" height="14px" className="mt-2 hidden md:block" />
         </div>
         <Skeleton variant="rectangular" width="144px" height="36px" borderRadius="var(--rad-sm)" />
       </div>

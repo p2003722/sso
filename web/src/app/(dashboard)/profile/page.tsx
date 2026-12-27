@@ -14,6 +14,7 @@ import Modal from '@/components/ui/Modal';
 import Spinner from '@/components/ui/Spinner';
 import Toast from '@/components/ui/Toast';
 import ProfileSkeleton from '@/components/skeleton/ProfileSkeleton';
+import MobileBackButton from '@/components/layout/MobileBackButton';
 import { GoogleMark, MicrosoftMark, XMark } from '@/components/icons/BrandMarks';
 import { useAuth } from '@/hooks/useAuth';
 import { readPageCache, writePageCache } from '@/lib/page-cache';
@@ -462,15 +463,18 @@ export default function ProfilePage() {
     <div className={initialCache ? 'mx-auto w-full max-w-[700px] pb-8 pt-2' : 'anim-content-reveal mx-auto w-full max-w-[700px] pb-8 pt-2'}>
       {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
 
-      <h1 className="text-[clamp(26px,3vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
-        个人信息
-      </h1>
-      <p className="mt-1.5 text-[14px] text-[var(--ink-2)]">
+      <div className="flex items-center gap-2">
+        <MobileBackButton />
+        <h1 className="text-[clamp(24px,3vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
+          个人信息
+        </h1>
+      </div>
+      <p className="mt-1.5 hidden text-[14px] text-[var(--ink-2)] md:block">
         管理你在各接入应用中展示的基本资料与联系方式
       </p>
 
       {/* 分组 1：Google 2026 2px 微缝分段独立白卡（零裸露输入框） */}
-      <div className="m3-seg-list mt-6">
+      <div className="m3-seg-list mt-4 md:mt-6">
         {/* 个人资料照片 */}
         <button
           type="button"
@@ -478,10 +482,10 @@ export default function ProfilePage() {
           onClick={() => document.getElementById('profile-avatar-upload')?.click()}
           className="m3-seg-item group flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.993]"
         >
-          <Icon icon="lucide:camera" width={20} height={20} className="shrink-0 text-[var(--ink-2)]" />
+          <Icon icon="lucide:camera" width={21} height={21} className="shrink-0 text-[var(--ink-1)]" />
           <div className="min-w-0 flex-1">
-            <div className="text-[14.5px] font-medium text-[var(--ink-1)]">个人资料照片</div>
-            <div className="mt-0.5 text-[13px] text-[var(--ink-3)]">
+            <div className="text-[15.5px] font-medium text-[var(--ink-1)]">个人资料照片</div>
+            <div className="mt-0.5 text-[13.5px] text-[var(--ink-2)]">
               点击上传并裁剪头像，用于识别你的统一账号
             </div>
           </div>
@@ -515,14 +519,14 @@ export default function ProfilePage() {
           }}
           className="m3-seg-item group flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.993]"
         >
-          <Icon icon="lucide:user-round" width={20} height={20} className="shrink-0 text-[var(--ink-2)]" />
+          <Icon icon="lucide:user-round" width={21} height={21} className="shrink-0 text-[var(--ink-1)]" />
           <div className="min-w-0 flex-1">
-            <div className="text-[14.5px] font-medium text-[var(--ink-1)]">昵称</div>
-            <div className="mt-0.5 truncate text-[13px] text-[var(--ink-2)]">
+            <div className="text-[15.5px] font-medium text-[var(--ink-1)]">昵称</div>
+            <div className="mt-0.5 truncate text-[13.5px] text-[var(--ink-2)]">
               {displayName || '未设置'}
             </div>
           </div>
-          <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5" />
+          <Icon icon="lucide:chevron-right" width={18} height={18} className="hidden shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5 sm:block" />
         </button>
 
         {/* 唯一用户名 */}
@@ -536,17 +540,17 @@ export default function ProfilePage() {
           }}
           className="m3-seg-item group flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.993]"
         >
-          <Icon icon="lucide:at-sign" width={20} height={20} className="shrink-0 text-[var(--ink-2)]" />
+          <Icon icon="lucide:at-sign" width={21} height={21} className="shrink-0 text-[var(--ink-1)]" />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[14.5px] font-medium text-[var(--ink-1)]">唯一用户名</span>
+              <span className="text-[15.5px] font-medium text-[var(--ink-1)]">唯一用户名</span>
               {originalUsername === 'admin' && <Badge variant="default">系统保留</Badge>}
             </div>
-            <div className="tnum mt-0.5 truncate text-[13px] text-[var(--ink-2)]">
+            <div className="tnum mt-0.5 truncate text-[13.5px] text-[var(--ink-2)]">
               @{username}
             </div>
           </div>
-          <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5" />
+          <Icon icon="lucide:chevron-right" width={18} height={18} className="hidden shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5 sm:block" />
         </button>
 
         {/* 电子邮箱 */}
@@ -555,10 +559,10 @@ export default function ProfilePage() {
           onClick={() => setContactModalType('email')}
           className="m3-seg-item group flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.993]"
         >
-          <Icon icon="lucide:mail" width={20} height={20} className="shrink-0 text-[var(--ink-2)]" />
+          <Icon icon="lucide:mail" width={21} height={21} className="shrink-0 text-[var(--ink-1)]" />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[14.5px] font-medium text-[var(--ink-1)]">电子邮箱</span>
+              <span className="text-[15.5px] font-medium text-[var(--ink-1)]">电子邮箱</span>
               {email ? (
                 <Badge variant={emailVerified ? 'success' : 'warning'}>
                   {emailVerified ? '已验证' : '未验证'}
@@ -567,11 +571,11 @@ export default function ProfilePage() {
                 <Badge variant="default">未绑定</Badge>
               )}
             </div>
-            <div className="tnum mt-0.5 truncate text-[13px] text-[var(--ink-2)]">
+            <div className="tnum mt-0.5 truncate text-[13.5px] text-[var(--ink-2)]">
               {email || '用于接收安全通知及邮箱验证码登录'}
             </div>
           </div>
-          <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5" />
+          <Icon icon="lucide:chevron-right" width={18} height={18} className="hidden shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5 sm:block" />
         </button>
 
         {/* 手机号码 */}
@@ -580,10 +584,10 @@ export default function ProfilePage() {
           onClick={() => setContactModalType('phone')}
           className="m3-seg-item group flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.993]"
         >
-          <Icon icon="lucide:smartphone" width={20} height={20} className="shrink-0 text-[var(--ink-2)]" />
+          <Icon icon="lucide:smartphone" width={21} height={21} className="shrink-0 text-[var(--ink-1)]" />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[14.5px] font-medium text-[var(--ink-1)]">手机号码</span>
+              <span className="text-[15.5px] font-medium text-[var(--ink-1)]">手机号码</span>
               {phone ? (
                 <Badge variant={phoneVerified ? 'success' : 'warning'}>
                   {phoneVerified ? '已验证' : '未验证'}
@@ -592,19 +596,19 @@ export default function ProfilePage() {
                 <Badge variant="default">未绑定</Badge>
               )}
             </div>
-            <div className="tnum mt-0.5 truncate text-[13px] text-[var(--ink-2)]">
+            <div className="tnum mt-0.5 truncate text-[13.5px] text-[var(--ink-2)]">
               {phone || '用于短信快捷登录及敏感操作确认'}
             </div>
           </div>
-          <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5" />
+          <Icon icon="lucide:chevron-right" width={18} height={18} className="hidden shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5 sm:block" />
         </button>
 
         {/* 注册时间（只读） */}
         <div className="m3-seg-item flex w-full items-center gap-4 px-5 py-4">
-          <Icon icon="lucide:calendar" width={20} height={20} className="shrink-0 text-[var(--ink-2)]" />
+          <Icon icon="lucide:calendar" width={21} height={21} className="shrink-0 text-[var(--ink-1)]" />
           <div className="min-w-0 flex-1">
-            <div className="text-[14.5px] font-medium text-[var(--ink-1)]">注册时间</div>
-            <div className="tnum mt-0.5 text-[13px] text-[var(--ink-2)]">
+            <div className="text-[15.5px] font-medium text-[var(--ink-1)]">注册时间</div>
+            <div className="tnum mt-0.5 text-[13.5px] text-[var(--ink-2)]">
               {createdAt ? new Date(createdAt).toLocaleDateString('zh-CN') : '—'}
             </div>
           </div>

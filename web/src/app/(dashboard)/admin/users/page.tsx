@@ -22,6 +22,7 @@ import Collapsible from '@/components/ui/Collapsible';
 import Select from '@/components/ui/Select';
 import { Icon } from '@iconify/react';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
+import MobileBackButton from '@/components/layout/MobileBackButton';
 import { InfoModule, AdminActivityModule } from '@/components/layout/modules';
 import SegmentedControl from '@/components/ui/SegmentedControl';
 import { peekPrefetched } from '@/lib/prefetch-pool';
@@ -1211,13 +1212,14 @@ export default function AdminUsersPage() {
       {/* Header Banner */}
       <PageHeadPortal>
         <div className="pb-1">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
+          <div className="flex flex-wrap items-center gap-2">
+            <MobileBackButton />
+            <h1 className="truncate text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
               用户资产与安全控制台
             </h1>
             <Badge variant="success">共 {total} 位用户</Badge>
           </div>
-          <p className="mt-1 text-[14px] text-[var(--ink-2)]">
+          <p className="mt-1 hidden text-[14px] text-[var(--ink-2)] md:block">
             全面管控全站数字身份凭证、多因素防御状态与会话生命周期
           </p>
         </div>
@@ -1284,8 +1286,8 @@ export default function AdminUsersPage() {
         />
       </div>
 
-      {/* Table */}
-      <Card padding="none" className="overflow-hidden">
+      {/* Table (桌面端宽表) */}
+      <Card padding="none" className="hidden overflow-hidden md:block">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[820px] border-collapse text-left text-[13px]">
             <thead>
@@ -1404,21 +1406,83 @@ export default function AdminUsersPage() {
             </tbody>
           </table>
         </div>
+      </Card>
 
-        {total > 0 && (
-          <div className="border-t border-[var(--border-hairline)] px-4 py-3">
-            <Pagination
-              page={usersPage}
-              total={total}
-              pageSize={pageSize}
-              onPageChange={handlePageChange}
-              onPageSizeChange={handlePageSizeChange}
-              pageSizeOptions={[10, 20, 50]}
-              loading={loading}
-            />
+      {/* 手机端微缝分段卡片 */}
+      <div className="md:hidden">
+        {users.length === 0 ? (
+          <div className="m3-seg-card">
+            <EmptyState size="md" title="未搜索到相关用户" />
+          </div>
+        ) : (
+          <div className="m3-seg-list">
+            {users.map((user) => (
+              <div
+                key={user.id}
+                className="m3-seg-item flex items-center justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-[var(--bg-hover)]/45"
+              >
+                <button
+                  type="button"
+                  onClick={() => openEditModal(user)}
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 border-0 bg-transparent p-0 text-left"
+                >
+                  <Avatar
+                    src={user.avatar_url}
+                    name={user.display_name || user.username}
+                    size="sm"
+                    className="!h-10 !w-10 shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-[15px] font-medium text-[var(--ink-1)]">
+                        {user.display_name || user.username}
+                      </span>
+                      <Badge variant={user.username === 'admin' ? 'success' : user.role === 'admin' ? 'primary' : 'default'}>
+                        {user.username === 'admin' ? '超管' : user.role === 'admin' ? '管理员' : '用户'}
+                      </Badge>
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px] text-[var(--ink-3)]">
+                      <span className="truncate">@{user.username}</span>
+                      <span>·</span>
+                      <span className={user.two_factor_enabled ? 'text-[var(--ok)]' : undefined}>
+                        {user.two_factor_enabled ? '已开 2FA' : '未开 2FA'}
+                      </span>
+                      {!user.is_active && (
+                        <>
+                          <span>·</span>
+                          <span className="text-[var(--err)]">已禁用</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </button>
+
+                <Switch
+                  size="sm"
+                  checked={user.is_active}
+                  disabled={isSuperAdminAccount(user) || currentUser?.id === user.id}
+                  onChange={() => toggleStatus(user)}
+                  ariaLabel={user.is_active ? '禁用用户' : '启用用户'}
+                />
+              </div>
+            ))}
           </div>
         )}
-      </Card>
+      </div>
+
+      {total > 0 && (
+        <div className="m3-seg-card px-4 py-3">
+          <Pagination
+            page={usersPage}
+            total={total}
+            pageSize={pageSize}
+            onPageChange={handlePageChange}
+            onPageSizeChange={handlePageSizeChange}
+            pageSizeOptions={[10, 20, 50]}
+            loading={loading}
+          />
+        </div>
+      )}
 
       {/* Custom Toast */}
       {toast && (

@@ -35,7 +35,7 @@ export function ModulesProvider({ children }: { children: ReactNode }) {
 export function HeadSlot() {
   const setHead = useContext(HeadPubCtx);
   return (
-    <div className="mb-6 empty:hidden">
+    <div className="mb-4 empty:hidden md:mb-6">
       <div ref={setHead} className="empty:hidden" />
     </div>
   );

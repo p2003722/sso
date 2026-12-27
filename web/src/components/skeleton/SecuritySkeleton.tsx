@@ -1,6 +1,7 @@
 'use client';
 
 import Skeleton from '@/components/ui/Skeleton';
+import MobileBackButton from '@/components/layout/MobileBackButton';
 
 /**
  * 安全性与登录页骨架屏（对齐 /security 居中单列 2px 微缝白卡）
@@ -12,10 +13,13 @@ export default function SecuritySkeleton() {
         正在加载安全设置…
       </span>
 
-      <Skeleton variant="text" width="152px" height="32px" />
+      <div className="flex items-center gap-2">
+        <MobileBackButton />
+        <Skeleton variant="text" width="152px" height="32px" />
+      </div>
 
       {/* 顶部安全评分横幅 */}
-      <div className="m3-seg-card mt-5 flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+      <div className="m3-seg-card mt-4 flex flex-wrap items-center justify-between gap-4 px-5 py-4 md:mt-5">
         <div className="flex min-w-0 flex-1 items-center gap-4">
           <Skeleton variant="circular" width="44px" height="44px" />
           <div className="flex min-w-0 flex-1 flex-col gap-2">

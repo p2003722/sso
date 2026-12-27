@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import * as Dialog from '@radix-ui/react-dialog';
 import { Icon } from '@iconify/react';
 import { useAuth } from '@/hooks/useAuth';
 import { api } from '@/lib/api';
@@ -208,7 +207,6 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
   } = useAuth();
   const collapsed = useSyncExternalStore(subscribeRail, getRailSnapshot, getServerRailSnapshot);
   const expandBtn = useAnimatedOpen(collapsed, 150);
-  const [mobileOpen, setMobileOpen] = useState(false);
   const [counts, setCounts] = useState<{ ownerId?: string; sessions?: number; users?: number }>({});
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
   const [navBusy, setNavBusy] = useState(false);
@@ -255,7 +253,6 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
         window.clearTimeout(navFallbackTimerRef.current);
         navFallbackTimerRef.current = null;
       }
-      setMobileOpen(false);
       setNavBusy(true);
       try {
         router.prefetch(nextHref);
@@ -388,7 +385,6 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
       const nextIsAdmin = nextAcc?.role === 'admin';
       const targetPath = pathname.startsWith('/admin') && !nextIsAdmin ? '/home' : pathname;
       await prefetchConsoleRoute(targetPath, { userId: targetUserId, isAdmin: nextIsAdmin });
-      setMobileOpen(false);
       setToast({ message: '已切换活跃账号', type: 'success' });
     } catch (err) {
       setToast({
@@ -406,7 +402,6 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
     try {
       const result = await logoutAccount(targetUserId);
       if (result.remainingCount === 0) {
-        setMobileOpen(false);
         router.replace('/login');
         return;
       }
@@ -424,48 +419,32 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
   };
 
   const handleLogoutAll = async () => {
-    setMobileOpen(false);
     await logoutAllAccounts();
     router.replace('/login');
   };
 
   const visibleSections = SECTIONS.filter((sec) => !sec.adminOnly || isAdmin);
 
-  const renderSidebarBody = (inDrawer: boolean) => (
-    <div className="flex h-full w-64 max-w-[84vw] shrink-0 flex-col justify-between bg-[var(--bg-canvas)]">
+  const renderSidebarBody = () => (
+    <div className="flex h-full w-64 shrink-0 flex-col justify-between bg-[var(--bg-canvas)]">
       <div className="flex h-16 shrink-0 items-center justify-between gap-2 px-5">
         <Link
           href="/home"
-          onClick={() => {
-            if (inDrawer) setMobileOpen(false);
-          }}
           className="flex min-w-0 items-center gap-2.5 text-[var(--ink-1)] transition-opacity hover:opacity-80"
         >
           <BrandMark size={26} />
           <span className="truncate text-[17px] font-medium tracking-[-0.01em]">SSO 账号</span>
         </Link>
 
-        {inDrawer ? (
-          <Dialog.Close asChild>
-            <button
-              type="button"
-              aria-label="关闭导航菜单"
-              className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
-            >
-              <Icon icon="lucide:x" width={16} height={16} />
-            </button>
-          </Dialog.Close>
-        ) : (
-          <button
-            type="button"
-            onClick={toggleRailStorage}
-            aria-label="收起侧边栏"
-            title="收起侧边栏"
-            className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
-          >
-            <Icon icon="lucide:panel-left-close" width={16} height={16} />
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={toggleRailStorage}
+          aria-label="收起侧边栏"
+          title="收起侧边栏"
+          className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
+        >
+          <Icon icon="lucide:panel-left-close" width={16} height={16} />
+        </button>
       </div>
 
       <div className="no-scrollbar flex-1 space-y-5 overflow-y-auto px-3 py-2">
@@ -484,9 +463,6 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
                   <Link
                     key={item.href}
                     href={item.href}
-                    onClick={() => {
-                      if (inDrawer) setMobileOpen(false);
-                    }}
                     aria-current={isActive ? 'page' : undefined}
                     className={cn(
                       'group inline-flex w-fit max-w-full items-center gap-3 whitespace-nowrap rounded-full py-1 pl-1 pr-4 text-[13.5px] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)] active:scale-[0.98]',
@@ -530,7 +506,6 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
             href="/.well-known/openid-configuration"
             target="_blank"
             rel="noreferrer"
-            onClick={() => inDrawer && setMobileOpen(false)}
             className="transition-colors hover:text-[var(--ink-1)]"
           >
             OIDC 发现
@@ -540,7 +515,6 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
             href="/api/docs/ai"
             target="_blank"
             rel="noreferrer"
-            onClick={() => inDrawer && setMobileOpen(false)}
             className="transition-colors hover:text-[var(--ink-1)]"
           >
             接入文档
@@ -568,14 +542,14 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
         />
       )}
 
-      {/* 移动端粘性顶栏 */}
-      <header className="sticky top-0 z-40 flex h-14 shrink-0 items-center justify-between gap-2 bg-[var(--bg-canvas)]/92 px-4 backdrop-blur-md md:hidden">
+      {/* 移动端粘性顶栏（对齐 Google 手机端：左侧品牌字标，右侧搜索与账号头像，无汉堡抽屉） */}
+      <header className="sticky top-0 z-40 flex h-14 shrink-0 items-center justify-between gap-2 bg-[var(--bg-canvas)]/95 px-4 backdrop-blur-md md:hidden">
         <Link
           href="/home"
-          className="flex min-w-0 shrink-0 items-center gap-2 text-[var(--ink-1)]"
+          className="flex min-w-0 shrink-0 items-center gap-2.5 text-[var(--ink-1)]"
         >
           <BrandMark size={24} />
-          <span className="truncate text-[15px] font-medium tracking-[-0.01em]">SSO 账号</span>
+          <span className="truncate text-[19px] font-normal tracking-[-0.01em]">SSO 账号</span>
         </Link>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -583,9 +557,9 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
             type="button"
             onClick={onOpenPalette}
             aria-label="打开命令面板与搜索"
-            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
+            className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-[var(--ink-1)] transition-colors hover:bg-[var(--bg-hover)]"
           >
-            <Icon icon="lucide:search" width={17} height={17} />
+            <Icon icon="lucide:search" width={19} height={19} />
           </button>
           <AccountPopover
             user={user}
@@ -597,28 +571,8 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
             onLogoutOne={handleLogoutOne}
             onLogoutAll={handleLogoutAll}
           />
-          <button
-            type="button"
-            onClick={() => setMobileOpen(true)}
-            aria-label="打开导航菜单"
-            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
-          >
-            <Icon icon="lucide:menu" width={18} height={18} />
-          </button>
         </div>
       </header>
-
-      {/* 移动端左侧滑出抽屉 */}
-      <Dialog.Root open={mobileOpen} onOpenChange={setMobileOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-[2px] md:hidden" />
-          <Dialog.Content className="anim-drawer-left fixed inset-y-0 left-0 z-50 flex outline-none md:hidden">
-            <Dialog.Title className="sr-only">控制台导航菜单</Dialog.Title>
-            <Dialog.Description className="sr-only">选择个人账号或平台安全管理页面</Dialog.Description>
-            {renderSidebarBody(true)}
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
 
       {/* 桌面端常驻无边框侧栏（支持折叠） */}
       <aside
@@ -629,7 +583,7 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
           collapsed ? 'pointer-events-none w-0 overflow-hidden opacity-0' : 'w-64 opacity-100',
         )}
       >
-        {renderSidebarBody(false)}
+        {renderSidebarBody()}
       </aside>
 
       {/* 右侧无缝主区 */}

@@ -1,6 +1,7 @@
 'use client';
 
 import Skeleton from '@/components/ui/Skeleton';
+import MobileBackButton from '@/components/layout/MobileBackButton';
 
 /**
  * 个人信息页骨架屏（对齐新版 Google 2026 M3 Expressive 居中单列 2px 微缝白卡）
@@ -12,10 +13,13 @@ export default function ProfileSkeleton() {
         正在加载个人信息…
       </span>
 
-      <Skeleton variant="text" width="124px" height="32px" />
-      <Skeleton variant="text" width="296px" height="15px" className="mt-2.5" />
+      <div className="flex items-center gap-2">
+        <MobileBackButton />
+        <Skeleton variant="text" width="124px" height="32px" />
+      </div>
+      <Skeleton variant="text" width="296px" height="15px" className="mt-2.5 hidden md:block" />
 
-      <div className="m3-seg-list mt-6">
+      <div className="m3-seg-list mt-4 md:mt-6">
         <div className="m3-seg-item flex items-center gap-4 px-5 py-4">
           <Skeleton variant="circular" width="20px" height="20px" />
           <div className="flex min-w-0 flex-1 flex-col gap-2">

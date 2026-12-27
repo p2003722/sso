@@ -379,12 +379,12 @@ function ConsentContent() {
       : '';
 
   return (
-    <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-8 sm:px-6">
-      <main className="anim-page-in relative flex w-full max-w-[1040px] flex-col overflow-hidden rounded-[28px] bg-[var(--bg-surface)] lg:min-h-[416px] dark:ring-1 dark:ring-white/[0.06]">
+    <div className="flex min-h-[100dvh] w-full flex-col items-center justify-between bg-[var(--bg-surface)] px-0 py-0 sm:justify-center sm:bg-[var(--bg-canvas)] sm:px-6 sm:py-8">
+      <main className="anim-page-in relative flex w-full max-w-[1040px] flex-1 flex-col overflow-hidden bg-[var(--bg-surface)] sm:flex-initial sm:rounded-[28px] lg:min-h-[416px] sm:dark:ring-1 sm:dark:ring-white/[0.06]">
         <GoogleProgressBar active={isBusy} label="正在处理授权" />
 
         {/* Google 顶部固定协议横线栏（两步共用） */}
-        <div className="flex items-center gap-2.5 border-b border-[var(--border-hairline)] px-7 py-3.5 sm:px-9">
+        <div className="flex items-center gap-2.5 border-b border-[var(--border-hairline)] px-6 py-3.5 sm:px-9">
           <BrandMark size={20} />
           <span className="text-[14px] font-normal text-[var(--ink-2)]">使用 SSO 账号登录</span>
         </div>
@@ -392,7 +392,7 @@ function ConsentContent() {
         <div
           key={effectiveStep}
           className={cn(
-            'grid flex-1 grid-cols-1 items-stretch gap-8 p-7 transition-opacity duration-150 sm:p-9 lg:grid-cols-2 lg:gap-12',
+            'grid flex-1 grid-cols-1 items-stretch gap-8 p-6 transition-opacity duration-150 sm:p-9 lg:grid-cols-2 lg:gap-12',
             stepAnimClass,
             (loading || stepBusy) && 'pointer-events-none select-none opacity-45',
           )}
@@ -700,7 +700,7 @@ function ConsentContent() {
         </div>
       </main>
 
-      <footer className="mt-4 flex w-full max-w-[1040px] flex-wrap items-center justify-between gap-3 px-4 text-[12px] text-[var(--ink-3)] sm:px-5">
+      <footer className="flex w-full max-w-[1040px] flex-wrap items-center justify-between gap-3 px-6 pb-5 pt-2 text-[12px] text-[var(--ink-3)] sm:mt-4 sm:px-5 sm:pb-0 sm:pt-0">
         <ThemeToggle showLabel placement="top-start" />
 
         <div className="flex flex-wrap items-center gap-5">

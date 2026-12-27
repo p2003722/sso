@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
+import MobileBackButton from '@/components/layout/MobileBackButton';
 import { InfoModule, LinksModule } from '@/components/layout/modules';
 import Toast from '@/components/ui/Toast';
 import { useRouter } from 'next/navigation';
@@ -859,13 +860,14 @@ export default function AdminSettingsPage() {
       {/* Header */}
       <PageHeadPortal>
         <div className="pb-1">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
+          <div className="flex flex-wrap items-center gap-2">
+            <MobileBackButton />
+            <h1 className="truncate text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
               系统策略与生态配置
             </h1>
             <Badge variant="success">系统治理</Badge>
           </div>
-          <p className="mt-1 text-[14px] text-[var(--ink-2)]">
+          <p className="mt-1 hidden text-[14px] text-[var(--ink-2)] md:block">
             管理第三方 OAuth 凭证、安全防御策略、通信通道与离线 IP 地理数据库
           </p>
         </div>

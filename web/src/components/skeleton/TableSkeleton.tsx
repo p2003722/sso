@@ -1,6 +1,7 @@
 'use client';
 
 import Skeleton from '@/components/ui/Skeleton';
+import MobileBackButton from '@/components/layout/MobileBackButton';
 
 interface TableSkeletonProps {
   columns?: number;
@@ -34,17 +35,20 @@ export default function TableSkeleton({
       {(headerTitle || headerSubtitle) && (
         <div className="flex items-center justify-between pb-1">
           <div>
-            <Skeleton
-              variant="text"
-              width={headerTitle ? `${headerTitle.length * 16}px` : '120px'}
-              height="28px"
-            />
+            <div className="flex items-center gap-2">
+              <MobileBackButton />
+              <Skeleton
+                variant="text"
+                width={headerTitle ? `${headerTitle.length * 16}px` : '120px'}
+                height="28px"
+              />
+            </div>
             {headerSubtitle !== undefined && (
               <Skeleton
                 variant="text"
                 width={headerSubtitle ? `${headerSubtitle.length * 10}px` : '200px'}
                 height="14px"
-                className="mt-2"
+                className="mt-2 hidden md:block"
               />
             )}
           </div>

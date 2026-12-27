@@ -2,6 +2,7 @@
  
 import { useState, useEffect, useCallback } from 'react';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
+import MobileBackButton from '@/components/layout/MobileBackButton';
 import { InfoModule, LinksModule, AdminActivityModule } from '@/components/layout/modules';
 import { useRouter } from 'next/navigation';
 import Avatar from '@/components/ui/Avatar';
@@ -548,13 +549,14 @@ export default function AdminLogsPage() {
       {/* Header Banner */}
       <PageHeadPortal>
         <div className="pb-1">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
+          <div className="flex flex-wrap items-center gap-2">
+            <MobileBackButton />
+            <h1 className="truncate text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
               SOC 安全审计与溯源中枢
             </h1>
             <Badge variant="success">共 {logsTotal} 条审计事件</Badge>
           </div>
-          <p className="mt-1 text-[14px] text-[var(--ink-2)]">
+          <p className="mt-1 hidden text-[14px] text-[var(--ink-2)] md:block">
             实时监控并追溯全站多维度身份鉴权、异常风控拦截与凭证生命周期操作
           </p>
         </div>
@@ -622,12 +624,14 @@ export default function AdminLogsPage() {
         </Button>
       </Card>
 
-      {/* Logs Table */}
-      <Card padding="none" className="overflow-hidden">
-        {logs.length === 0 ? (
+      {/* Logs Table (桌面端宽表 + 手机端微缝分段卡片，共用底部分页) */}
+      {logs.length === 0 ? (
+        <div className="m3-seg-card">
           <EmptyState size="md" title="没有匹配的日志记录" />
-        ) : (
-          <>
+        </div>
+      ) : (
+        <>
+          <Card padding="none" className="hidden overflow-hidden md:block">
             <div className="overflow-x-auto">
               <table className="w-full min-w-[680px] border-collapse text-left text-[13px]">
                 <thead>
@@ -687,23 +691,64 @@ export default function AdminLogsPage() {
                 </tbody>
               </table>
             </div>
+          </Card>
 
-            {logsTotal > 0 && (
-              <div className="border-t border-[var(--border-hairline)] px-4 py-3">
-                <Pagination
-                  page={logsPage}
-                  total={logsTotal}
-                  pageSize={pageSize}
-                  onPageChange={handlePageChange}
-                  onPageSizeChange={handlePageSizeChange}
-                  pageSizeOptions={[10, 20, 50]}
-                  loading={loading}
-                />
-              </div>
-            )}
-          </>
-        )}
-      </Card>
+          <div className="m3-seg-list md:hidden">
+            {logs.map((log) => (
+              <button
+                key={log.id}
+                type="button"
+                onClick={() => {
+                  setSelectedLog(log);
+                  setShowDetailModal(true);
+                }}
+                className="m3-seg-item flex w-full cursor-pointer flex-col gap-2 px-4 py-3.5 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.993]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Avatar
+                      src={log.user?.avatar_url}
+                      name={log.user?.display_name || log.user?.username || '用户'}
+                      size="sm"
+                      className="!h-7 !w-7 shrink-0"
+                    />
+                    <span className="truncate text-[14px] font-medium text-[var(--ink-1)]">
+                      {log.user?.display_name || log.user?.username || '系统用户'}
+                    </span>
+                  </div>
+                  <Badge variant={actionTypeBadge[log.action] || 'default'}>
+                    {getActionLabel(log.action, log.metadata)}
+                  </Badge>
+                </div>
+                <div className="text-[13px] leading-snug text-[var(--ink-2)]">
+                  {getActionDescription(log)}
+                </div>
+                <div className="tnum flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--ink-3)]">
+                  <span className="truncate font-mono">
+                    {log.ip_address || '—'}
+                    {log.location ? ` · ${log.location}` : ''}
+                  </span>
+                  <span className="shrink-0 font-mono">{formatTime(log.created_at)}</span>
+                </div>
+              </button>
+            ))}
+          </div>
+
+          {logsTotal > 0 && (
+            <div className="m3-seg-card px-4 py-3">
+              <Pagination
+                page={logsPage}
+                total={logsTotal}
+                pageSize={pageSize}
+                onPageChange={handlePageChange}
+                onPageSizeChange={handlePageSizeChange}
+                pageSizeOptions={[10, 20, 50]}
+                loading={loading}
+              />
+            </div>
+          )}
+        </>
+      )}
 
       {/* Log Details Modal */}
       <AuditLogDetailModal

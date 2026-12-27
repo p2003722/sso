@@ -16,6 +16,7 @@ import Select from '@/components/ui/Select';
 import SegmentedControl from '@/components/ui/SegmentedControl';
 import Markdown from '@/components/ui/Markdown';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
+import MobileBackButton from '@/components/layout/MobileBackButton';
 import { InfoModule, LinksModule } from '@/components/layout/modules';
 import { peekPrefetched } from '@/lib/prefetch-pool';
 
@@ -348,10 +349,13 @@ export default function AdminAIPage() {
 
       <PageHeadPortal>
         <div className="pb-1">
-          <h1 className="text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
-            AI 安全运维
-          </h1>
-          <p className="mt-1 text-[14px] text-[var(--ink-2)]">
+          <div className="flex items-center gap-2">
+            <MobileBackButton />
+            <h1 className="truncate text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
+              AI 安全运维
+            </h1>
+          </div>
+          <p className="mt-1 hidden text-[14px] text-[var(--ink-2)] md:block">
             自动化安全巡检、异常检测与对话式运维助手
           </p>
         </div>

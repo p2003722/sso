@@ -11,6 +11,7 @@ import TableSkeleton from '@/components/skeleton/TableSkeleton';
 import Pagination from '@/components/ui/Pagination';
 import EmptyState from '@/components/ui/EmptyState';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
+import MobileBackButton from '@/components/layout/MobileBackButton';
 import { InfoModule, LinksModule } from '@/components/layout/modules';
 import AuditLogDetailModal from '@/components/audit/AuditLogDetailModal';
 import { peekPrefetched } from '@/lib/prefetch-pool';
@@ -290,16 +291,32 @@ export default function LogsPage() {
 
       <PageHeadPortal>
         <div className="pb-1">
-          <h1 className="text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
-            安全日志
-          </h1>
-          <p className="mt-1 text-[14px] text-[var(--ink-2)]">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <MobileBackButton />
+              <h1 className="truncate text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
+                安全日志
+              </h1>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => fetchLogs(logsPage, pageSize)}
+              loading={loadingLogs}
+              className="md:hidden"
+            >
+              <Icon icon="lucide:refresh-cw" width={13} height={13} />
+              <span>刷新</span>
+            </Button>
+          </div>
+          <p className="mt-1 hidden text-[14px] text-[var(--ink-2)] md:block">
             查看您账号的最近登录和安全敏感操作记录（IP 地址已适当隐藏）
           </p>
         </div>
       </PageHeadPortal>
 
-      <Card padding="none" className="overflow-hidden">
+      {/* 桌面端表格 */}
+      <Card padding="none" className="hidden overflow-hidden md:block">
         <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-4">
           <h2 className="text-[15px] font-semibold text-[var(--ink-1)]">登录与安全历史</h2>
           <Button variant="secondary" size="sm" onClick={() => fetchLogs(logsPage, pageSize)} loading={loadingLogs}>
@@ -354,6 +371,49 @@ export default function LogsPage() {
           </div>
         )}
       </Card>
+
+      {/* 手机端微缝分段卡片 */}
+      <div className="md:hidden">
+        {logs.length === 0 ? (
+          <div className="m3-seg-card">
+            <EmptyState size="md" title="暂无活动日志记录" />
+          </div>
+        ) : (
+          <div className="m3-seg-list">
+            {logs.map((log) => (
+              <button
+                key={log.id}
+                type="button"
+                onClick={() => setSelectedLog(log)}
+                className="m3-seg-item flex w-full cursor-pointer items-start justify-between gap-3 px-4 py-3.5 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.993]"
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant={actionTypeBadge[log.action] || 'default'}>
+                      {formatActionLabel(log)}
+                    </Badge>
+                  </div>
+                  <div className="tnum truncate text-[13px] text-[var(--ink-2)]">
+                    <span className="font-mono">{log.ip_address || '—'}</span>
+                    {log.location ? ` · ${log.location}` : ''}
+                  </div>
+                  <div className="truncate text-[12px] text-[var(--ink-3)]">
+                    {formatUA(log.user_agent)}
+                  </div>
+                </div>
+                <span className="tnum shrink-0 font-mono text-[11.5px] text-[var(--ink-3)]">
+                  {new Date(log.created_at).toLocaleString('zh-CN', {
+                    month: '2-digit',
+                    day: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
 
       {logsTotal > 0 && (
         <Pagination

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
+import MobileBackButton from '@/components/layout/MobileBackButton';
 import { InfoModule, LinksModule } from '@/components/layout/modules';
 import Toast from '@/components/ui/Toast';
 import { useRouter } from 'next/navigation';
@@ -1167,14 +1168,15 @@ export default function AdminAppsPage() {
       {/* Header Banner */}
       <PageHeadPortal>
         <div className="flex flex-wrap items-center justify-between gap-3 pb-1">
-          <div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <MobileBackButton />
+              <h1 className="truncate text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
                 应用生态管理
               </h1>
               <Badge variant="success">{apps.length} 个已注册应用</Badge>
             </div>
-            <p className="mt-1 text-[14px] text-[var(--ink-2)]">
+            <p className="mt-1 hidden text-[14px] text-[var(--ink-2)] md:block">
               管理 OAuth 2.0 / OIDC 客户端接入与权限授权策略
             </p>
           </div>

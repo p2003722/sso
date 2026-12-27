@@ -15,6 +15,7 @@ import SegmentedControl from '@/components/ui/SegmentedControl';
 import Toast from '@/components/ui/Toast';
 import { OrderDetailSkeleton, OrdersListSkeleton } from '@/components/skeleton/CardListSkeleton';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
+import MobileBackButton from '@/components/layout/MobileBackButton';
 import { InfoModule, LinksModule } from '@/components/layout/modules';
 import { peekPrefetched } from '@/lib/prefetch-pool';
 
@@ -293,11 +294,14 @@ export default function OrdersPage() {
       <PageHeadPortal>
         <div className="pb-1">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h1 className="text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
-                付款与订单
-              </h1>
-              <p className="mt-1 text-[14px] text-[var(--ink-2)]">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <MobileBackButton />
+                <h1 className="truncate text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
+                  付款与订单
+                </h1>
+              </div>
+              <p className="mt-1 hidden text-[14px] text-[var(--ink-2)] md:block">
                 统一查看你在各接入应用下发起的支付订单、交易单号与退款进度
               </p>
             </div>
@@ -424,89 +428,103 @@ export default function OrdersPage() {
               />
             </Card>
           ) : (
-            <Card key={`${filter}-${page}`} padding="none" className="anim-tab-panel overflow-hidden">
+            <div key={`${filter}-${page}`} className="anim-tab-panel">
               {/* 桌面端表格视图 */}
-              <div className="hidden overflow-x-auto @2xl:block">
-                <table className="w-full min-w-[640px] border-collapse text-left text-[13px]">
-                  <thead>
-                    <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-rail)]/65 text-[12px] font-medium text-[var(--ink-3)]">
-                      <th className="px-5 py-3">商品 / 应用</th>
-                      <th className="px-4 py-3">金额</th>
-                      <th className="px-4 py-3">状态</th>
-                      <th className="px-4 py-3">创建时间</th>
-                      <th className="px-5 py-3 text-right">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--border-hairline)]">
-                    {listResp.items.map((item) => {
-                      const st = STATUS_META[item.status] || { label: item.status, variant: 'default' as BadgeVariant };
-                      return (
-                        <tr
-                          key={item.order_no}
-                          className="transition-colors hover:bg-[var(--bg-hover)]/50"
-                        >
-                          <td className="px-5 py-3.5">
-                            <div className="font-medium text-[var(--ink-1)]">{item.subject}</div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-[var(--ink-3)]">
-                              <span>{item.app_name || item.app_id}</span>
-                              <span>·</span>
-                              <span>{SCENE_LABELS[item.scene] || item.scene}</span>
-                            </div>
-                          </td>
-                          <td className="tnum px-4 py-3.5 font-medium text-[var(--ink-1)]">
-                            <div>{formatFen(item.amount, item.currency)}</div>
-                            {item.refunded_amount > 0 && (
-                              <div className="text-[11.5px] font-normal text-[var(--accent)]">
-                                已退 {formatFen(item.refunded_amount, item.currency)}
+              <Card padding="none" className="hidden overflow-hidden @2xl:block">
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[640px] border-collapse text-left text-[13px]">
+                    <thead>
+                      <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-rail)]/65 text-[12px] font-medium text-[var(--ink-3)]">
+                        <th className="px-5 py-3">商品 / 应用</th>
+                        <th className="px-4 py-3">金额</th>
+                        <th className="px-4 py-3">状态</th>
+                        <th className="px-4 py-3">创建时间</th>
+                        <th className="px-5 py-3 text-right">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-hairline)]">
+                      {listResp.items.map((item) => {
+                        const st = STATUS_META[item.status] || { label: item.status, variant: 'default' as BadgeVariant };
+                        return (
+                          <tr
+                            key={item.order_no}
+                            className="transition-colors hover:bg-[var(--bg-hover)]/50"
+                          >
+                            <td className="px-5 py-3.5">
+                              <div className="font-medium text-[var(--ink-1)]">{item.subject}</div>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-[var(--ink-3)]">
+                                <span>{item.app_name || item.app_id}</span>
+                                <span>·</span>
+                                <span>{SCENE_LABELS[item.scene] || item.scene}</span>
                               </div>
-                            )}
-                          </td>
-                          <td className="px-4 py-3.5">
-                            <Badge variant={st.variant}>{st.label}</Badge>
-                          </td>
-                          <td className="tnum whitespace-nowrap px-4 py-3.5 text-[12.5px] text-[var(--ink-3)]">
-                            {formatTime(item.created_at)}
-                          </td>
-                          <td className="px-5 py-3.5 text-right">
-                            <div className="inline-flex items-center gap-2">
-                              {item.can_continue_pay && isSafeHttpUrl(item.cashier_url) && (
-                                <a
-                                  href={item.cashier_url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--ink-btn)] px-3 text-[12px] font-medium text-[var(--on-ink-btn)] transition hover:bg-[var(--accent-hover)]"
-                                >
-                                  继续支付
-                                </a>
+                            </td>
+                            <td className="tnum px-4 py-3.5 font-medium text-[var(--ink-1)]">
+                              <div>{formatFen(item.amount, item.currency)}</div>
+                              {item.refunded_amount > 0 && (
+                                <div className="text-[11.5px] font-normal text-[var(--accent)]">
+                                  已退 {formatFen(item.refunded_amount, item.currency)}
+                                </div>
                               )}
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => void openOrderDetail(item.order_no)}
-                              >
-                                详情
-                              </Button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <Badge variant={st.variant}>{st.label}</Badge>
+                            </td>
+                            <td className="tnum whitespace-nowrap px-4 py-3.5 text-[12.5px] text-[var(--ink-3)]">
+                              {formatTime(item.created_at)}
+                            </td>
+                            <td className="px-5 py-3.5 text-right">
+                              <div className="inline-flex items-center gap-2">
+                                {item.can_continue_pay && isSafeHttpUrl(item.cashier_url) && (
+                                  <a
+                                    href={item.cashier_url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--ink-btn)] px-3 text-[12px] font-medium text-[var(--on-ink-btn)] transition hover:bg-[var(--accent-hover)]"
+                                  >
+                                    继续支付
+                                  </a>
+                                )}
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => void openOrderDetail(item.order_no)}
+                                >
+                                  详情
+                                </Button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
 
-              {/* 移动端与窄容器卡片列表视图 */}
-              <div className="divide-y divide-[var(--border-hairline)] @2xl:hidden">
+              {/* 移动端与窄容器微缝分段卡片列表（整卡点击直开详情） */}
+              <div className="m3-seg-list @2xl:hidden">
                 {listResp.items.map((item) => {
                   const st = STATUS_META[item.status] || { label: item.status, variant: 'default' as BadgeVariant };
                   return (
-                    <div key={item.order_no} className="space-y-2.5 p-4">
+                    <div
+                      key={item.order_no}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => void openOrderDetail(item.order_no)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          void openOrderDetail(item.order_no);
+                        }
+                      }}
+                      className="m3-seg-item cursor-pointer space-y-2.5 p-4 transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.993]"
+                    >
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <div className="truncate text-[14.5px] font-medium text-[var(--ink-1)]">
+                          <div className="truncate text-[15px] font-medium text-[var(--ink-1)]">
                             {item.subject}
                           </div>
-                          <div className="mt-0.5 text-[12px] text-[var(--ink-3)]">
+                          <div className="mt-0.5 text-[12.5px] text-[var(--ink-2)]">
                             {item.app_name || item.app_id} · {SCENE_LABELS[item.scene] || item.scene}
                           </div>
                         </div>
@@ -514,7 +532,7 @@ export default function OrdersPage() {
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="tnum text-[15px] font-medium text-[var(--ink-1)]">
+                        <div className="tnum text-[15.5px] font-medium text-[var(--ink-1)]">
                           {formatFen(item.amount, item.currency)}
                           {item.refunded_amount > 0 && (
                             <span className="ml-2 text-[12px] font-normal text-[var(--accent)]">
@@ -527,30 +545,24 @@ export default function OrdersPage() {
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-end gap-2 pt-1">
-                        {item.can_continue_pay && isSafeHttpUrl(item.cashier_url) && (
+                      {item.can_continue_pay && isSafeHttpUrl(item.cashier_url) && (
+                        <div className="flex items-center justify-end pt-1">
                           <a
                             href={item.cashier_url}
                             target="_blank"
                             rel="noreferrer"
+                            onClick={(e) => e.stopPropagation()}
                             className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--ink-btn)] px-3.5 text-[12px] font-medium text-[var(--on-ink-btn)] transition hover:bg-[var(--accent-hover)]"
                           >
                             继续支付
                           </a>
-                        )}
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => void openOrderDetail(item.order_no)}
-                        >
-                          查看详情
-                        </Button>
-                      </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
               </div>
-            </Card>
+            </div>
           )}
 
           {listResp.total > 0 && (

@@ -28,6 +28,7 @@ import {
 import { paginate, pageAfterDelete } from '@/lib/pagination';
 import type { Passkey } from '@/types';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
+import MobileBackButton from '@/components/layout/MobileBackButton';
 import { InfoModule, LinksModule, ActivityModule } from '@/components/layout/modules';
 
 interface IPHistory {
@@ -671,14 +672,15 @@ export default function SessionsPage() {
 
       <PageHeadPortal>
         <div className="flex flex-wrap items-center justify-between gap-3 pb-1">
-          <div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <MobileBackButton />
+              <h1 className="truncate text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
                 活动会话与设备
               </h1>
               <Badge variant="success">{totalActive} 个活跃会话</Badge>
             </div>
-            <p className="mt-1 text-[14px] text-[var(--ink-2)]">
+            <p className="mt-1 hidden text-[14px] text-[var(--ink-2)] md:block">
               网页门户会话与各应用独立设备会话已分区管理，独立下线互不影响
             </p>
           </div>
