@@ -12,9 +12,9 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import M3TextField from '@/components/ui/M3TextField';
 import Button from '@/components/ui/Button';
-import SocialLoginButtons from './SocialLoginButtons';
 import RelayLoginStep, { createRelaySession, type RelayState } from './RelayLoginStep';
 import WeChatSeamlessGuide from './WeChatSeamlessGuide';
+import { filterActiveSocialProviders } from '@/lib/social-providers';
 import { useAuthCard, waitMinTransition, delayMs, AuthTransitionLink } from '@/contexts/AuthCardContext';
 import { cn } from '@/lib/utils';
 import {
@@ -64,6 +64,14 @@ const buildForgotPasswordHref = (
     extra: { account: account?.trim() || undefined },
   });
   return query ? `/forgot-password?${query}` : '/forgot-password';
+};
+
+const buildSocialLoginHref = (rawRedirect?: string, addAccount?: boolean) => {
+  const query = buildAuthQuerySuffix({
+    redirect: rawRedirect,
+    addAccount,
+  });
+  return query ? `/social-login?${query}` : '/social-login';
 };
 
 /**
@@ -784,6 +792,8 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     void transitionToStep('methods', 'forward', 1400);
   };
 
+  const hasSocialProviders = filterActiveSocialProviders(activeProviders).length > 0;
+
   const stepAnimClass = exiting
     ? direction === 'forward'
       ? 'anim-step-exit-forward'
@@ -871,7 +881,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                     >
                       通行密钥
                     </button>
-                    {' 或 '}
+                    {hasSocialProviders ? '、' : ' 或 '}
                     <button
                       type="button"
                       onClick={() => void openRelayStep('identifier')}
@@ -879,6 +889,18 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                     >
                       跨端接力
                     </button>
+                    {hasSocialProviders && (
+                      <>
+                        {' 或 '}
+                        <AuthTransitionLink
+                          href={buildSocialLoginHref(rawRedirectParam, isAddAccount)}
+                          direction="forward"
+                          className="font-medium text-[var(--accent)] underline-offset-2 hover:underline"
+                        >
+                          第三方账号
+                        </AuthTransitionLink>
+                      </>
+                    )}
                     {' 登录'}
                   </>
                 ) : (
@@ -891,7 +913,19 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                     >
                       跨端接力
                     </button>
-                    {' 快速登录'}
+                    {hasSocialProviders && (
+                      <>
+                        {' 或 '}
+                        <AuthTransitionLink
+                          href={buildSocialLoginHref(rawRedirectParam, isAddAccount)}
+                          direction="forward"
+                          className="font-medium text-[var(--accent)] underline-offset-2 hover:underline"
+                        >
+                          第三方账号
+                        </AuthTransitionLink>
+                      </>
+                    )}
+                    {hasSocialProviders ? ' 登录' : ' 快速登录'}
                   </>
                 )}
               </p>
@@ -1095,6 +1129,25 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                   </button>
                 )}
 
+                {hasSocialProviders && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void navigateWithTransition(
+                        buildSocialLoginHref(rawRedirectParam, isAddAccount),
+                        'forward',
+                      )
+                    }
+                    className="flex w-full cursor-pointer items-start gap-4 rounded-[4px] px-2 py-4 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75"
+                  >
+                    <Icon icon="lucide:blocks" width={20} height={20} className="mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <div className="text-[15px] font-medium leading-[1.4] text-[var(--ink-1)]">使用第三方平台账号</div>
+                      <div className="mt-1 text-[13px] leading-[1.45] text-[var(--ink-2)]">通过微信、GitHub、Google 等已关联账号登录</div>
+                    </div>
+                  </button>
+                )}
+
                 {identified?.has_password !== false && (
                   <button
                     type="button"
@@ -1163,6 +1216,25 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                     <div className="mt-1 text-[13px] leading-[1.45] text-[var(--ink-2)]">通过跨端链接或二维码在其他设备上批准登录</div>
                   </div>
                 </button>
+
+                {hasSocialProviders && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void navigateWithTransition(
+                        buildSocialLoginHref(rawRedirectParam, isAddAccount),
+                        'forward',
+                      )
+                    }
+                    className="flex w-full cursor-pointer items-start gap-4 rounded-[4px] px-2 py-4 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75"
+                  >
+                    <Icon icon="lucide:blocks" width={20} height={20} className="mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <div className="text-[15px] font-medium leading-[1.4] text-[var(--ink-1)]">使用第三方平台账号</div>
+                      <div className="mt-1 text-[13px] leading-[1.45] text-[var(--ink-2)]">通过微信、GitHub、Google 等已关联账号登录</div>
+                    </div>
+                  </button>
+                )}
 
                 {identified?.has_password !== false && (
                   <button
@@ -1332,18 +1404,6 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
             }}
             onBusyChange={setBusy}
           />
-        )}
-
-        {/* 第一屏底部保留第三方快捷登录渠道（若后台有配置） */}
-        {step === 'identifier' && activeProviders.length > 0 && (
-          <>
-            <div className="my-5 flex items-center gap-3 text-[12px] text-[var(--ink-3)]">
-              <div className="h-px flex-1 bg-[var(--border-hairline)]" />
-              <span>或使用以下方式登录</span>
-              <div className="h-px flex-1 bg-[var(--border-hairline)]" />
-            </div>
-            <SocialLoginButtons activeProviders={activeProviders} />
-          </>
         )}
       </div>
     </div>

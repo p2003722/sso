@@ -151,8 +151,8 @@ func assertRFCCompliantEML(t *testing.T, raw []byte, expectFromName, expectFromA
 		}
 	}
 
-	// 检查 HTML 精简度（避免旧版大段冗余样式）
-	if len(parts[1].decoded) > 2000 {
+	// 检查 HTML 精简度（大厂信纸 table 布局控制在 4800 字节内，无冗余外链或臃肿 CSS）
+	if len(parts[1].decoded) > 4800 {
 		t.Fatalf("HTML 分片过于冗余，当前字节数 %d", len(parts[1].decoded))
 	}
 }
@@ -185,6 +185,8 @@ func TestBuildVerificationEmail_EMLRFCCompliance(t *testing.T) {
 		"sso.pengyg.top",
 		"两步安全验证",
 		"839204",
+		"user@outlook.com",
+		"2026-12-27 23:45 (UTC+8)",
 		"10 分钟",
 		"忽略本邮件",
 	})
@@ -244,6 +246,8 @@ func TestBuildVerificationEmail_EMLRFCCompliance(t *testing.T) {
 	assertRFCCompliantEML(t, resetRaw, DefaultMailBrandName, "sso@pengyg.top", "pengyg.top", "重置账号密码", []string{
 		"蒜香飞行矮堇瓜",
 		"sso.pengyg.top",
+		"user@outlook.com",
+		"2026-12-27 23:45 (UTC+8)",
 		"https://sso.pengyg.top/auth/reset-password?token=abc123",
 		"30 分钟",
 	})
@@ -255,6 +259,8 @@ func TestBuildVerificationEmail_EMLRFCCompliance(t *testing.T) {
 	assertRFCCompliantEML(t, notifyRaw, DefaultMailBrandName, "sso@pengyg.top", "pengyg.top", "安全确认", []string{
 		"蒜香飞行矮堇瓜",
 		"sso.pengyg.top",
+		"user@outlook.com",
+		"2026-12-27 23:45 (UTC+8)",
 		"556677",
 	})
 }

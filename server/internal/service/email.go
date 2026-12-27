@@ -414,6 +414,78 @@ func describeVerificationScene(codeType string) (sceneTitle string, actionDesc s
 	}
 }
 
+var mailCSTZone = time.FixedZone("CST", 8*3600)
+
+func formatRequestTimeCST(now time.Time) string {
+	return now.In(mailCSTZone).Format("2006-01-02 15:04 (UTC+8)")
+}
+
+func extractPlainRecipientEmail(to string) string {
+	parsed, err := mail.ParseAddress(sanitizeHeaderToken(to))
+	if err != nil {
+		return sanitizeHeaderToken(to)
+	}
+	return strings.TrimSpace(parsed.Address)
+}
+
+// renderEnterpriseEmailHTML 渲染统一的大厂事务安全邮件信纸（纯 table 布局 + 零外部图片，兼容 Outlook Word 引擎）。
+func renderEnterpriseEmailHTML(pageTitle, brandName, siteDomain, contentHTML string) string {
+	escTitle := html.EscapeString(pageTitle)
+	escBrand := html.EscapeString(brandName)
+	escDomain := html.EscapeString(siteDomain)
+	return fmt.Sprintf(
+		`<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>%s</title></head>`+
+			`<body style="margin:0;padding:0;background-color:#f6f8fc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif;color:#1f2937;">`+
+			`<table role="presentation" width="100%%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f6f8fc;margin:0;padding:32px 16px;">`+
+			`<tr><td align="center">`+
+			`<table role="presentation" width="100%%" cellspacing="0" cellpadding="0" border="0" style="max-width:520px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:16px;">`+
+			`<tr><td style="padding:32px 32px 28px;">`+
+			`<table role="presentation" width="100%%" cellspacing="0" cellpadding="0" border="0" style="padding-bottom:20px;border-bottom:1px solid #eef2f6;">`+
+			`<tr>`+
+			`<td align="left" valign="middle"><table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>`+
+			`<td width="30" height="30" align="center" valign="middle" style="width:30px;height:30px;border-radius:8px;background-color:#0b57d0;color:#ffffff;font-size:14px;font-weight:700;line-height:30px;">S</td>`+
+			`<td style="padding-left:10px;font-size:16px;font-weight:600;color:#0f172a;line-height:1.2;">%s</td>`+
+			`</tr></table></td>`+
+			`<td align="right" valign="middle"><span style="display:inline-block;padding:3px 10px;background-color:#f1f5f9;border-radius:999px;font-size:12px;color:#475569;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;">%s</span></td>`+
+			`</tr></table>`+
+			`%s`+
+			`<p style="margin:22px 0 0;padding-top:16px;border-top:1px solid #eef2f6;font-size:12px;line-height:1.6;color:#64748b;">此邮件由 %s (%s) 系统自动发送，请勿直接回复。</p>`+
+			`</td></tr></table>`+
+			`</td></tr></table>`+
+			`</body></html>`,
+		escTitle,
+		escBrand, escDomain,
+		contentHTML,
+		escBrand, escDomain,
+	)
+}
+
+func renderSecuritySummaryHTML(rows []struct {
+	label string
+	value string
+}) string {
+	var b strings.Builder
+	b.WriteString(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 18px;background-color:#fcfdff;border-top:1px solid #eef2f6;border-bottom:1px solid #eef2f6;font-size:13px;line-height:1.6;">`)
+	for i, row := range rows {
+		padTop := "5px"
+		padBot := "5px"
+		if i == 0 {
+			padTop = "11px"
+		}
+		if i == len(rows)-1 {
+			padBot = "11px"
+		}
+		fmt.Fprintf(
+			&b,
+			`<tr><td width="76" valign="top" style="padding:%s 8px %s 2px;color:#64748b;white-space:nowrap;">%s</td><td valign="top" style="padding:%s 2px %s 0;color:#0f172a;font-weight:500;word-break:break-all;">%s</td></tr>`,
+			padTop, padBot, html.EscapeString(row.label),
+			padTop, padBot, html.EscapeString(row.value),
+		)
+	}
+	b.WriteString(`</table>`)
+	return b.String()
+}
+
 // BuildVerificationEmailMessage 构造验证码邮件原始 .eml 报文、信封发/收件地址及 EHLO 主机名。
 func (s *EmailService) BuildVerificationEmailMessage(smtpCfg config.SMTPConfig, to, code, codeType string, now time.Time) (msg []byte, envelopeFrom, envelopeTo, ehloHost string, err error) {
 	brandName := s.resolveBrandName(smtpCfg)
@@ -424,48 +496,62 @@ func (s *EmailService) BuildVerificationEmailMessage(smtpCfg config.SMTPConfig, 
 	siteDomain := s.resolveSiteDomain(smtpCfg, envelopeFrom)
 	ehloHost = s.resolveHeloHost(smtpCfg, envelopeFrom)
 	sceneTitle, actionDesc := describeVerificationScene(codeType)
+	targetEmail := extractPlainRecipientEmail(to)
+	requestTime := formatRequestTimeCST(now)
 
 	subject := fmt.Sprintf("%s - %s验证码", brandName, sceneTitle)
 	plainBody := fmt.Sprintf(
 		"%s (%s)\n\n"+
+			"%s\n\n"+
 			"您好，\n\n"+
 			"我们收到了您在 %s (%s) 发起的「%s」请求（用于%s）。\n"+
-			"您的 6 位一次性验证码为：\n\n"+
+			"您的 6 位一次性安全验证码为：\n\n"+
 			"%s\n\n"+
-			"该验证码将在 10 分钟后失效，请勿向任何人泄露或转发此验证码，工作人员绝不会主动向您索取验证码。\n\n"+
-			"如果您本人并未发起此操作，请直接忽略本邮件；在验证完成前，您的账号不会发生任何变更。\n\n"+
+			"该验证码 10 分钟内有效，请勿向任何人泄露或转发。\n\n"+
+			"请求摘要：\n"+
+			"- 操作场景：%s（%s）\n"+
+			"- 目标账号：%s\n"+
+			"- 请求时间：%s\n"+
+			"- 服务域名：%s\n\n"+
+			"工作人员绝不会主动向您索取验证码。如果您本人并未发起此操作，请直接忽略本邮件；在验证完成前，您的账号不会发生任何变更。\n\n"+
 			"---\n"+
 			"此邮件由 %s (%s) 系统自动发送，请勿直接回复。\n",
 		brandName, siteDomain,
+		sceneTitle,
 		brandName, siteDomain, sceneTitle, actionDesc,
 		code,
+		sceneTitle, actionDesc,
+		targetEmail,
+		requestTime,
+		siteDomain,
 		brandName, siteDomain,
 	)
 
-	escBrand := html.EscapeString(brandName)
-	escDomain := html.EscapeString(siteDomain)
-	escScene := html.EscapeString(sceneTitle)
-	escAction := html.EscapeString(actionDesc)
-	escCode := html.EscapeString(code)
-	htmlBody := fmt.Sprintf(
-		`<!doctype html>`+"\n"+
-			`<html lang="zh-CN"><head><meta charset="UTF-8"><title>%s - %s验证码</title></head>`+"\n"+
-			`<body style="margin:0;padding:24px 12px;background:#ffffff;color:#1f2937;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif;font-size:15px;line-height:1.65;">`+"\n"+
-			`<div style="max-width:520px;margin:0 auto;padding:24px;border:1px solid #e5e7eb;border-radius:8px;">`+"\n"+
-			`<p style="margin:0 0 18px;font-size:16px;"><strong>%s</strong> <span style="color:#6b7280;font-size:13px;">(%s)</span></p>`+"\n"+
-			`<p style="margin:0 0 10px;">您好，</p>`+"\n"+
-			`<p style="margin:0 0 18px;">我们收到了您在 %s (%s) 发起的「<strong>%s</strong>」请求（用于%s）。您的验证码如下：</p>`+"\n"+
-			`<div style="margin:20px 0;padding:14px 18px;background:#f3f4f6;border:1px solid #e5e7eb;border-radius:6px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:26px;font-weight:700;letter-spacing:6px;color:#111827;text-align:center;">%s</div>`+"\n"+
-			`<p style="margin:0 0 12px;font-size:14px;color:#374151;">此验证码将在 <strong>10 分钟</strong> 后失效，请勿向任何人泄露或转发。工作人员绝不会主动向您索取验证码。</p>`+"\n"+
-			`<p style="margin:0 0 20px;font-size:13px;color:#6b7280;">如非本人操作，请直接忽略本邮件；在验证完成前，您的账号不会发生任何变更。</p>`+"\n"+
-			`<p style="margin:0;padding-top:14px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280;">此邮件由 %s (%s) 系统自动发送，请勿直接回复。</p>`+"\n"+
-			`</div></body></html>`,
-		escBrand, escScene,
-		escBrand, escDomain,
-		escBrand, escDomain, escScene, escAction,
-		escCode,
-		escBrand, escDomain,
+	summaryHTML := renderSecuritySummaryHTML([]struct {
+		label string
+		value string
+	}{
+		{"操作场景", fmt.Sprintf("%s（%s）", sceneTitle, actionDesc)},
+		{"目标账号", targetEmail},
+		{"请求时间", requestTime},
+		{"服务域名", siteDomain},
+	})
+	contentHTML := fmt.Sprintf(
+		`<h1 style="margin:24px 0 10px;font-size:21px;font-weight:600;color:#0f172a;line-height:1.35;">%s</h1>`+
+			`<p style="margin:0 0 20px;font-size:14.5px;line-height:1.7;color:#334155;">您好，我们收到了您在 %s (%s) 发起的「<strong>%s</strong>」请求，用于%s。请使用下方一次性安全验证码完成核验：</p>`+
+			`<div style="margin:0 0 22px;padding:22px 20px;background-color:#f8fafc;border:1px solid #dbe4f0;border-radius:12px;text-align:center;">`+
+			`<p style="margin:0 0 8px;font-size:12px;font-weight:500;color:#64748b;">一次性安全验证码</p>`+
+			`<p style="margin:0;padding-left:10px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;font-size:34px;font-weight:700;letter-spacing:10px;color:#0b57d0;line-height:1.25;">%s</p>`+
+			`<p style="margin:10px 0 0;font-size:12px;color:#64748b;">10 分钟内有效 &middot; 请勿向任何人透露</p>`+
+			`</div>`+
+			`%s`+
+			`<p style="margin:0;font-size:13px;line-height:1.65;color:#64748b;">工作人员绝不会主动向您索取验证码。如非本人操作，请直接忽略本邮件；在验证完成前，您的账号不会发生任何变更。</p>`,
+		html.EscapeString(sceneTitle),
+		html.EscapeString(brandName), html.EscapeString(siteDomain), html.EscapeString(sceneTitle), html.EscapeString(actionDesc),
+		html.EscapeString(code),
+		summaryHTML,
 	)
+	htmlBody := renderEnterpriseEmailHTML(subject, brandName, siteDomain, contentHTML)
 
 	msg, envelopeTo, err = composeMultipartAlternativeMessage(fromHeader, senderDomain, to, subject, plainBody, htmlBody, now)
 	if err != nil {
@@ -483,46 +569,56 @@ func (s *EmailService) BuildPasswordResetEmailMessage(smtpCfg config.SMTPConfig,
 	}
 	siteDomain := s.resolveSiteDomain(smtpCfg, envelopeFrom)
 	ehloHost = s.resolveHeloHost(smtpCfg, envelopeFrom)
+	targetEmail := extractPlainRecipientEmail(to)
+	requestTime := formatRequestTimeCST(now)
 
 	subject := fmt.Sprintf("%s - 重置账号密码", brandName)
 	plainBody := fmt.Sprintf(
 		"%s (%s)\n\n"+
+			"重置账号密码\n\n"+
 			"您好，\n\n"+
 			"我们收到了您在 %s (%s) 发起的重置账号密码请求。请在浏览器中打开以下链接完成密码重置：\n\n"+
 			"%s\n\n"+
 			"该链接将在 30 分钟后失效，且仅可使用一次。请勿将此链接转发给他人。\n\n"+
+			"请求摘要：\n"+
+			"- 目标账号：%s\n"+
+			"- 请求时间：%s\n"+
+			"- 服务域名：%s\n\n"+
 			"如果您本人并未请求重置密码，请直接忽略本邮件，您的当前密码仍保持不变。\n\n"+
 			"---\n"+
 			"此邮件由 %s (%s) 系统自动发送，请勿直接回复。\n",
 		brandName, siteDomain,
 		brandName, siteDomain,
 		resetLink,
+		targetEmail,
+		requestTime,
+		siteDomain,
 		brandName, siteDomain,
 	)
 
-	escBrand := html.EscapeString(brandName)
-	escDomain := html.EscapeString(siteDomain)
+	summaryHTML := renderSecuritySummaryHTML([]struct {
+		label string
+		value string
+	}{
+		{"操作场景", "重置账号密码"},
+		{"目标账号", targetEmail},
+		{"请求时间", requestTime},
+		{"服务域名", siteDomain},
+	})
 	escLink := html.EscapeString(resetLink)
-	htmlBody := fmt.Sprintf(
-		`<!doctype html>`+"\n"+
-			`<html lang="zh-CN"><head><meta charset="UTF-8"><title>%s - 重置账号密码</title></head>`+"\n"+
-			`<body style="margin:0;padding:24px 12px;background:#ffffff;color:#1f2937;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif;font-size:15px;line-height:1.65;">`+"\n"+
-			`<div style="max-width:520px;margin:0 auto;padding:24px;border:1px solid #e5e7eb;border-radius:8px;">`+"\n"+
-			`<p style="margin:0 0 18px;font-size:16px;"><strong>%s</strong> <span style="color:#6b7280;font-size:13px;">(%s)</span></p>`+"\n"+
-			`<p style="margin:0 0 10px;">您好，</p>`+"\n"+
-			`<p style="margin:0 0 18px;">我们收到了您在 %s (%s) 发起的重置账号密码请求。请点击下方链接完成密码重置：</p>`+"\n"+
-			`<p style="margin:20px 0;"><a href="%s" style="display:inline-block;padding:10px 20px;background:#1a73e8;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:500;">重置账号密码</a></p>`+"\n"+
-			`<p style="margin:0 0 12px;font-size:13px;color:#4b5563;word-break:break-all;">若按钮无法点击，请复制以下链接到浏览器打开：<br><a href="%s" style="color:#1a73e8;">%s</a></p>`+"\n"+
-			`<p style="margin:0 0 12px;font-size:14px;color:#374151;">此链接将在 <strong>30 分钟</strong> 后失效，且仅可使用一次。</p>`+"\n"+
-			`<p style="margin:0 0 20px;font-size:13px;color:#6b7280;">如非本人操作，请直接忽略本邮件，您的当前密码仍保持不变。</p>`+"\n"+
-			`<p style="margin:0;padding-top:14px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280;">此邮件由 %s (%s) 系统自动发送，请勿直接回复。</p>`+"\n"+
-			`</div></body></html>`,
-		escBrand,
-		escBrand, escDomain,
-		escBrand, escDomain,
-		escLink, escLink, escLink,
-		escBrand, escDomain,
+	contentHTML := fmt.Sprintf(
+		`<h1 style="margin:24px 0 10px;font-size:21px;font-weight:600;color:#0f172a;line-height:1.35;">重置账号密码</h1>`+
+			`<p style="margin:0 0 22px;font-size:14.5px;line-height:1.7;color:#334155;">您好，我们收到了您在 %s (%s) 发起的重置账号密码请求。请点击下方按钮设置新的登录密码：</p>`+
+			`<p style="margin:0 0 22px;text-align:center;"><a href="%s" style="display:inline-block;padding:12px 28px;background-color:#0b57d0;color:#ffffff;text-decoration:none;border-radius:999px;font-size:14.5px;font-weight:500;">立即重置密码</a></p>`+
+			`<p style="margin:0 0 18px;font-size:13px;line-height:1.65;color:#475569;word-break:break-all;">若按钮无法点击，请复制以下链接到浏览器打开：<br><a href="%s" style="color:#0b57d0;">%s</a></p>`+
+			`%s`+
+			`<p style="margin:0;font-size:13px;line-height:1.65;color:#64748b;">该链接将在 <strong>30 分钟</strong> 后失效，且仅可使用一次。如非本人操作，请直接忽略本邮件，您的当前密码仍保持不变。</p>`,
+		html.EscapeString(brandName), html.EscapeString(siteDomain),
+		escLink,
+		escLink, escLink,
+		summaryHTML,
 	)
+	htmlBody := renderEnterpriseEmailHTML(subject, brandName, siteDomain, contentHTML)
 
 	msg, envelopeTo, err = composeMultipartAlternativeMessage(fromHeader, senderDomain, to, subject, plainBody, htmlBody, now)
 	if err != nil {
@@ -540,28 +636,37 @@ func (s *EmailService) BuildNotificationEmailMessage(smtpCfg config.SMTPConfig, 
 	}
 	siteDomain := s.resolveSiteDomain(smtpCfg, envelopeFrom)
 	ehloHost = s.resolveHeloHost(smtpCfg, envelopeFrom)
+	targetEmail := extractPlainRecipientEmail(to)
+	requestTime := formatRequestTimeCST(now)
 
 	cleanSubject := sanitizeHeaderToken(subject)
-	plainBody := strings.TrimSpace(body) + fmt.Sprintf("\n\n---\n此邮件由 %s (%s) 系统自动发送，请勿直接回复。\n", brandName, siteDomain)
-
-	escBrand := html.EscapeString(brandName)
-	escDomain := html.EscapeString(siteDomain)
-	escSubject := html.EscapeString(cleanSubject)
-	escBody := strings.ReplaceAll(html.EscapeString(strings.TrimSpace(body)), "\n", "<br>\n")
-	htmlBody := fmt.Sprintf(
-		`<!doctype html>`+"\n"+
-			`<html lang="zh-CN"><head><meta charset="UTF-8"><title>%s</title></head>`+"\n"+
-			`<body style="margin:0;padding:24px 12px;background:#ffffff;color:#1f2937;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif;font-size:15px;line-height:1.65;">`+"\n"+
-			`<div style="max-width:520px;margin:0 auto;padding:24px;border:1px solid #e5e7eb;border-radius:8px;">`+"\n"+
-			`<p style="margin:0 0 16px;font-size:16px;"><strong>%s</strong> <span style="color:#6b7280;font-size:13px;">(%s)</span></p>`+"\n"+
-			`<div style="margin:0 0 20px;color:#374151;">%s</div>`+"\n"+
-			`<p style="margin:0;padding-top:14px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280;">此邮件由 %s (%s) 系统自动发送，请勿直接回复。</p>`+"\n"+
-			`</div></body></html>`,
-		escSubject,
-		escBrand, escDomain,
-		escBody,
-		escBrand, escDomain,
+	trimmedBody := strings.TrimSpace(body)
+	plainBody := fmt.Sprintf(
+		"%s (%s)\n\n%s\n\n请求摘要：\n- 目标账号：%s\n- 通知时间：%s\n- 服务域名：%s\n\n---\n此邮件由 %s (%s) 系统自动发送，请勿直接回复。\n",
+		brandName, siteDomain,
+		trimmedBody,
+		targetEmail, requestTime, siteDomain,
+		brandName, siteDomain,
 	)
+
+	summaryHTML := renderSecuritySummaryHTML([]struct {
+		label string
+		value string
+	}{
+		{"目标账号", targetEmail},
+		{"通知时间", requestTime},
+		{"服务域名", siteDomain},
+	})
+	escBody := strings.ReplaceAll(html.EscapeString(trimmedBody), "\n", "<br>")
+	contentHTML := fmt.Sprintf(
+		`<h1 style="margin:24px 0 12px;font-size:20px;font-weight:600;color:#0f172a;line-height:1.35;">%s</h1>`+
+			`<div style="margin:0 0 20px;padding:16px 18px;background-color:#f8fafc;border:1px solid #dbe4f0;border-radius:12px;font-size:14.5px;line-height:1.7;color:#334155;">%s</div>`+
+			`%s`,
+		html.EscapeString(cleanSubject),
+		escBody,
+		summaryHTML,
+	)
+	htmlBody := renderEnterpriseEmailHTML(cleanSubject, brandName, siteDomain, contentHTML)
 
 	msg, envelopeTo, err = composeMultipartAlternativeMessage(fromHeader, senderDomain, to, cleanSubject, plainBody, htmlBody, now)
 	if err != nil {

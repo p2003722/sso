@@ -39,6 +39,10 @@ const AUTH_COPY: Record<string, { title: string; subtitle?: string }> = {
     title: '关联账号',
     subtitle: '将第三方身份绑定到已有账号或直接创建新账号',
   },
+  '/social-login': {
+    title: '第三方登录',
+    subtitle: '选择已关联的平台账号快速验证并登录',
+  },
   '/recover-account': {
     title: '恢复账号',
     subtitle: '撤销待注销申请并恢复您的统一账号',
