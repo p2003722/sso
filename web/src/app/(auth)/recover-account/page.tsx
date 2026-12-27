@@ -4,7 +4,7 @@ import { useState, useEffect, Suspense, type FormEvent } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import Button from '@/components/ui/Button';
-import Spinner from '@/components/ui/Spinner';
+import Skeleton from '@/components/ui/Skeleton';
 import { useAuth } from '@/hooks/useAuth';
 import {
   useAuthCard,
@@ -155,8 +155,16 @@ export default function RecoverAccountPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex flex-1 items-center justify-center py-12">
-          <Spinner size="lg" />
+        <div aria-busy="true" className="flex flex-1 flex-col gap-4 py-2">
+          <span className="sr-only" role="status">
+            正在加载恢复页面…
+          </span>
+          <Skeleton variant="rectangular" width="100%" height="72px" borderRadius="16px" />
+          <Skeleton variant="text" width="76%" height="14px" />
+          <div className="mt-2 flex justify-end gap-3">
+            <Skeleton variant="rectangular" width="84px" height="40px" borderRadius="9999px" />
+            <Skeleton variant="rectangular" width="108px" height="40px" borderRadius="9999px" />
+          </div>
         </div>
       }
     >

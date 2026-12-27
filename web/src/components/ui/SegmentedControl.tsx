@@ -1,8 +1,17 @@
 'use client';
 
-import { type ReactNode, type CSSProperties, useRef, useEffect } from 'react';
+import {
+  type ReactNode,
+  type CSSProperties,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  useCallback,
+} from 'react';
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 import { cn } from '@/lib/utils';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 export interface SegmentedOption<T extends string = string> {
   key: T;
@@ -21,8 +30,9 @@ interface SegmentedControlProps<T extends string = string> {
 }
 
 /**
- * 分段切换器（基于 Radix Tabs Primitives）：
+ * 分段切换器（基于 Radix Tabs Primitives + 共享 GPU 滑动拨片）：
  * - 对齐规范：--bg-sunken 槽 + 3px 内距 + 浮起拨片（--shadow-control）
+ * - 首次挂载同步落位零飞入，切换时以 translate3d 220ms M3 曲线滑行
  * - 支持键盘左右键切换；超宽横滑仅滚动容器自身 scrollLeft，绝不触发页面垂直滚动
  */
 export default function SegmentedControl<T extends string = string>({
@@ -35,6 +45,67 @@ export default function SegmentedControl<T extends string = string>({
   style,
 }: SegmentedControlProps<T>) {
   const listRef = useRef<HTMLDivElement>(null);
+  const indicatorRef = useRef<HTMLSpanElement>(null);
+  const hasAnimatedRef = useRef(false);
+  const rafRef = useRef<number | null>(null);
+
+  const syncIndicator = useCallback((immediate: boolean) => {
+    const list = listRef.current;
+    const indicator = indicatorRef.current;
+    if (!list || !indicator) return;
+    const activeEl = list.querySelector<HTMLElement>('[data-state="active"]');
+    if (!activeEl) {
+      indicator.style.opacity = '0';
+      return;
+    }
+
+    const left = activeEl.offsetLeft;
+    const top = activeEl.offsetTop;
+    const width = activeEl.offsetWidth;
+    const height = activeEl.offsetHeight;
+
+    if (immediate) {
+      indicator.style.transition = 'none';
+    } else {
+      indicator.style.transition =
+        'transform 220ms cubic-bezier(0.2, 0, 0, 1), width 220ms cubic-bezier(0.2, 0, 0, 1), height 220ms cubic-bezier(0.2, 0, 0, 1)';
+    }
+    indicator.style.width = `${width}px`;
+    indicator.style.height = `${height}px`;
+    indicator.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+    indicator.style.opacity = '1';
+  }, []);
+
+  useIsomorphicLayoutEffect(() => {
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const shouldImmediate = !hasAnimatedRef.current || reduced;
+    syncIndicator(shouldImmediate);
+
+    if (!hasAnimatedRef.current) {
+      rafRef.current = window.requestAnimationFrame(() => {
+        hasAnimatedRef.current = true;
+      });
+    }
+    return () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [value, options.length, wrap, size, syncIndicator]);
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      syncIndicator(true);
+    });
+    ro.observe(list);
+    return () => ro.disconnect();
+  }, [syncIndicator]);
 
   useEffect(() => {
     if (wrap) return;
@@ -52,7 +123,7 @@ export default function SegmentedControl<T extends string = string>({
   }, [value, wrap]);
 
   const sizeClasses: Record<'sm' | 'md' | 'lg', string> = {
-    sm: 'px-3 py-1 text-[12px]',
+    sm: 'px-2.5 py-1 text-[12px]',
     md: 'px-3.5 py-1.5 text-[13px]',
     lg: 'px-4 py-2 text-[14px]',
   };
@@ -67,18 +138,27 @@ export default function SegmentedControl<T extends string = string>({
       <TabsPrimitive.List
         ref={listRef}
         className={cn(
-          'flex w-full items-center gap-0.5 bg-[var(--bg-sunken)] p-[3px]',
+          'relative flex w-full items-center gap-0.5 bg-[var(--bg-sunken)] p-[3px]',
           wrap
             ? 'flex-wrap rounded-[var(--rad-lg)]'
             : 'no-scrollbar overflow-x-auto overflow-y-hidden rounded-[var(--rad-pill)]',
         )}
       >
+        <span
+          ref={indicatorRef}
+          aria-hidden="true"
+          style={{ opacity: 0 }}
+          className={cn(
+            'pointer-events-none absolute left-0 top-0 z-0 bg-[var(--bg-surface)] shadow-[var(--shadow-control)] will-change-transform',
+            wrap ? 'rounded-[calc(var(--rad-lg)-3px)]' : 'rounded-[var(--rad-pill)]',
+          )}
+        />
         {options.map((opt) => (
           <TabsPrimitive.Trigger
             key={opt.key}
             value={opt.key}
             className={cn(
-              'inline-flex shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--rad-pill)] font-medium text-[var(--ink-2)] outline-none transition-[background-color,color,box-shadow] duration-150 ease-[var(--ease-out)] hover:text-[var(--ink-1)] focus-visible:outline-offset-[-2px] data-[state=active]:bg-[var(--bg-surface)] data-[state=active]:font-medium data-[state=active]:text-[var(--ink-1)] data-[state=active]:shadow-[var(--shadow-control)]',
+              'relative z-10 inline-flex shrink-0 cursor-pointer select-none items-center justify-center gap-1 whitespace-nowrap rounded-[var(--rad-pill)] font-medium text-[var(--ink-2)] outline-none transition-colors duration-150 ease-[var(--ease-out)] hover:text-[var(--ink-1)] focus-visible:outline-offset-[-2px] data-[state=active]:text-[var(--ink-1)]',
               !wrap && 'flex-1',
               sizeClasses[size],
             )}

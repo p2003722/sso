@@ -7,6 +7,7 @@ import Avatar from '@/components/ui/Avatar';
 import { BrandMark } from '@/components/ui/BrandMark';
 import { GoogleProgressBar } from '@/components/ui/GoogleProgressBar';
 import Spinner from '@/components/ui/Spinner';
+import { AuthSplitCardSkeleton } from '@/components/skeleton/AuthSplitCardSkeleton';
 import ThemeToggle from '@/components/ui/ThemeToggle';
 import { useAuth } from '@/hooks/useAuth';
 import { cn, devError, isCustomAppScheme } from '@/lib/utils';
@@ -728,13 +729,7 @@ function ConsentContent() {
 
 export default function ConsentPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)] px-4">
-          <Spinner size="lg" />
-        </div>
-      }
-    >
+    <Suspense fallback={<AuthSplitCardSkeleton withHeaderBar />}>
       <ConsentContent />
     </Suspense>
   );

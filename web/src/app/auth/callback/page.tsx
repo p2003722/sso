@@ -2,7 +2,7 @@
 
 import { useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import Spinner from '@/components/ui/Spinner';
+import { AuthSplitCardSkeleton } from '@/components/skeleton/AuthSplitCardSkeleton';
 import { useAuth } from '@/hooks/useAuth';
 import { validateRedirect, navigateAfterAuth, preparePostAuthRedirectUrl } from '@/lib/utils';
 
@@ -67,20 +67,13 @@ function CallbackHandler() {
     };
   }, [searchParams, router, refreshUser]);
 
-  return (
-    <div className="flex flex-col items-center gap-4">
-      <Spinner size="lg" />
-      <p className="text-[14px] text-[var(--ink-2)]">正在处理登录，请稍候…</p>
-    </div>
-  );
+  return <AuthSplitCardSkeleton />;
 }
 
 export default function AuthCallbackPage() {
   return (
-    <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[var(--bg-canvas)] px-4">
-      <Suspense fallback={<Spinner size="lg" />}>
-        <CallbackHandler />
-      </Suspense>
-    </div>
+    <Suspense fallback={<AuthSplitCardSkeleton />}>
+      <CallbackHandler />
+    </Suspense>
   );
 }

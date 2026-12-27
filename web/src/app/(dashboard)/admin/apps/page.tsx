@@ -17,6 +17,7 @@ import Switch from '@/components/ui/Switch';
 import Input from '@/components/ui/Input';
 import Spinner from '@/components/ui/Spinner';
 import TableSkeleton from '@/components/skeleton/TableSkeleton';
+import { CompactTableSkeleton } from '@/components/skeleton/CardListSkeleton';
 import Avatar from '@/components/ui/Avatar';
 import AvatarCropper from '@/components/ui/AvatarCropper';
 import { Icon } from '@iconify/react';
@@ -1452,12 +1453,9 @@ export default function AdminAppsPage() {
 
             {/* Tab content */}
             {loadingModalData ? (
-              <div className="flex flex-col items-center gap-2 py-8">
-                <Spinner size="md" />
-                <div className="text-[12px] text-[var(--ink-3)]">加载数据中…</div>
-              </div>
+              <CompactTableSkeleton columns={3} rows={5} />
             ) : activeTab === 'users' ? (
-              <div className="flex flex-col gap-3">
+              <div key="users" className="anim-tab-panel flex flex-col gap-3">
                 <div className="overflow-x-auto rounded-[var(--rad-sm)] border border-[var(--border-hairline)]">
                   <table className="w-full min-w-[540px] border-collapse text-left text-[13px]">
                     <thead>

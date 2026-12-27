@@ -7,7 +7,7 @@ import { Icon } from '@iconify/react';
 import M3TextField from '@/components/ui/M3TextField';
 import Button from '@/components/ui/Button';
 import PasswordStrength from '@/components/ui/PasswordStrength';
-import Spinner from '@/components/ui/Spinner';
+import Skeleton from '@/components/ui/Skeleton';
 import RegisterAvatarPicker, { type RegisterAvatarMode } from '@/components/auth/RegisterAvatarPicker';
 import { validatePasswordPolicy } from '@/lib/password';
 import { useAuth } from '@/hooks/useAuth';
@@ -524,9 +524,23 @@ function SocialBindContent() {
 
   if (loadingInfo) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 py-14">
-        <Spinner size="lg" />
-        <p className="text-[13.5px] text-[var(--ink-2)]">正在加载第三方账号资料…</p>
+      <div aria-busy="true" className="flex flex-1 flex-col gap-4 py-2">
+        <span className="sr-only" role="status">
+          正在加载第三方账号资料…
+        </span>
+        <div className="flex items-center gap-3.5 rounded-[16px] bg-[var(--bg-sunken)]/70 p-4">
+          <Skeleton variant="circular" width="44px" height="44px" />
+          <div className="flex flex-1 flex-col gap-2">
+            <Skeleton variant="text" width="48%" height="15px" />
+            <Skeleton variant="text" width="66%" height="12px" />
+          </div>
+        </div>
+        <Skeleton variant="rectangular" width="100%" height="52px" borderRadius="8px" />
+        <Skeleton variant="rectangular" width="100%" height="52px" borderRadius="8px" />
+        <div className="mt-2 flex justify-end gap-3">
+          <Skeleton variant="rectangular" width="84px" height="40px" borderRadius="9999px" />
+          <Skeleton variant="rectangular" width="108px" height="40px" borderRadius="9999px" />
+        </div>
       </div>
     );
   }
@@ -1074,9 +1088,13 @@ export default function SocialBindPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 py-14">
-          <Spinner size="lg" />
-          <p className="text-[13.5px] text-[var(--ink-2)]">正在加载授权页面…</p>
+        <div aria-busy="true" className="flex flex-1 flex-col gap-4 py-2">
+          <span className="sr-only" role="status">
+            正在加载授权页面…
+          </span>
+          <Skeleton variant="rectangular" width="100%" height="64px" borderRadius="16px" />
+          <Skeleton variant="rectangular" width="100%" height="52px" borderRadius="8px" />
+          <Skeleton variant="rectangular" width="100%" height="52px" borderRadius="8px" />
         </div>
       }
     >

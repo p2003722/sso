@@ -1,7 +1,7 @@
 'use client';
 
 import { useAuth } from '@/hooks/useAuth';
-import Spinner from '@/components/ui/Spinner';
+import AdminDashboardSkeleton from '@/components/skeleton/AdminDashboardSkeleton';
 import { notFound, useRouter } from 'next/navigation';
 import { useEffect } from 'react';
 
@@ -22,20 +22,12 @@ export default function AdminLayout({
   }, [user, loading, router]);
 
   if (loading) {
-    return (
-      <div className="flex min-h-[60dvh] items-center justify-center">
-        <Spinner size="lg" />
-      </div>
-    );
+    return <AdminDashboardSkeleton />;
   }
 
-  // If not logged in, show spinner while redirecting in useEffect
+  // If not logged in, show skeleton while redirecting in useEffect
   if (!user) {
-    return (
-      <div className="flex min-h-[60dvh] items-center justify-center">
-        <Spinner size="lg" />
-      </div>
-    );
+    return <AdminDashboardSkeleton />;
   }
 
   // If logged in but not an admin, trigger not-found

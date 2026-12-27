@@ -1,14 +1,31 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import type { AccountSlot, User } from '@/types';
 import Avatar from '@/components/ui/Avatar';
 import Collapsible from '@/components/ui/Collapsible';
+import SegmentedControl from '@/components/ui/SegmentedControl';
 import Spinner from '@/components/ui/Spinner';
 import { useAnimatedOpen } from '@/hooks/useAnimatedOpen';
+import {
+  applyThemeMode,
+  getThemeMode,
+  setThemeMode as persistThemeMode,
+  type ThemeMode,
+} from '@/lib/theme';
 import { cn } from '@/lib/utils';
+
+const subscribeTheme = (callback: () => void) => {
+  window.addEventListener('storage', callback);
+  window.addEventListener('sso:theme-change', callback);
+  return () => {
+    window.removeEventListener('storage', callback);
+    window.removeEventListener('sso:theme-change', callback);
+  };
+};
+const getServerThemeMode = (): ThemeMode => 'system';
 
 interface AccountPopoverProps {
   user: User | null;
@@ -45,6 +62,20 @@ export default function AccountPopover({
   const [expanded, setExpanded] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const { rendered, state } = useAnimatedOpen(open, 150);
+  const themeMode = useSyncExternalStore(subscribeTheme, getThemeMode, getServerThemeMode);
+
+  // 常驻初始化外观主题与跟随系统深浅色变化（即使弹窗未展开也实时生效）
+  useEffect(() => {
+    persistThemeMode(getThemeMode());
+  }, []);
+
+  useEffect(() => {
+    if (themeMode !== 'system') return;
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => applyThemeMode('system');
+    mediaQuery.addEventListener('change', onChange);
+    return () => mediaQuery.removeEventListener('change', onChange);
+  }, [themeMode]);
 
   const displayName = user?.display_name || user?.username || '当前用户';
   const secondaryLine = user?.email || (user?.username ? `@${user.username}` : '');
@@ -347,6 +378,29 @@ export default function AccountPopover({
                 </button>
               </div>
             </Collapsible>
+          </div>
+
+          {/* 独立外观颜色选择微卡（共享 GPU 滑动三段胶囊，点击不关闭弹窗） */}
+          <div className="mt-2 flex items-center justify-between gap-3 rounded-[20px] bg-[var(--bg-surface)] px-4 py-2.5">
+            <span className="inline-flex shrink-0 items-center gap-2 text-[13px] font-medium text-[var(--ink-2)]">
+              <Icon icon="lucide:sun-moon" width={16} height={16} className="text-[var(--ink-3)]" />
+              <span>外观</span>
+            </span>
+            <div className="w-[196px] shrink-0">
+              <SegmentedControl<ThemeMode>
+                size="sm"
+                value={themeMode}
+                onChange={(next) => {
+                  persistThemeMode(next);
+                  window.dispatchEvent(new Event('sso:theme-change'));
+                }}
+                options={[
+                  { key: 'light', label: '浅色', icon: <Icon icon="lucide:sun" width={12} height={12} /> },
+                  { key: 'dark', label: '深色', icon: <Icon icon="lucide:moon" width={12} height={12} /> },
+                  { key: 'system', label: '系统', icon: <Icon icon="lucide:laptop" width={12} height={12} /> },
+                ]}
+              />
+            </div>
           </div>
 
           {/* 底部极简页脚 */}

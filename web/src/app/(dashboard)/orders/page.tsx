@@ -12,8 +12,8 @@ import EmptyState from '@/components/ui/EmptyState';
 import Modal from '@/components/ui/Modal';
 import Pagination from '@/components/ui/Pagination';
 import SegmentedControl from '@/components/ui/SegmentedControl';
-import Spinner from '@/components/ui/Spinner';
 import Toast from '@/components/ui/Toast';
+import { OrderDetailSkeleton, OrdersListSkeleton } from '@/components/skeleton/CardListSkeleton';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import { InfoModule, LinksModule } from '@/components/layout/modules';
 
@@ -145,6 +145,7 @@ export default function OrdersPage() {
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailData, setDetailData] = useState<UserOrderDetailResp | null>(null);
+  const [copiedOrderNo, setCopiedOrderNo] = useState('');
 
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
@@ -258,6 +259,8 @@ export default function OrdersPage() {
   const handleCopy = async (text: string, label: string) => {
     try {
       await navigator.clipboard.writeText(text);
+      setCopiedOrderNo(text);
+      window.setTimeout(() => setCopiedOrderNo((prev) => (prev === text ? '' : prev)), 2000);
       setToast({ message: `已复制${label}`, type: 'success' });
     } catch {
       setToast({ message: '当前环境不支持自动复制，请手动选择内容', type: 'error' });
@@ -291,11 +294,18 @@ export default function OrdersPage() {
               <Button
                 variant="secondary"
                 size="sm"
-                loading={loadingList}
-                icon={<Icon icon="lucide:refresh-cw" width={14} height={14} />}
+                disabled={loadingList}
+                icon={
+                  <Icon
+                    icon="lucide:refresh-cw"
+                    width={14}
+                    height={14}
+                    className={loadingList ? 'anim-spin' : undefined}
+                  />
+                }
                 onClick={() => void fetchOrders(page, filter)}
               >
-                刷新
+                {loadingList ? '刷新中' : '刷新'}
               </Button>
             )}
           </div>
@@ -336,10 +346,7 @@ export default function OrdersPage() {
       </ModulesPortal>
 
       {statusLoading ? (
-        <Card padding="lg" className="flex flex-col items-center justify-center py-14">
-          <Spinner size="md" />
-          <p className="mt-3 text-[13.5px] text-[var(--ink-3)]">正在检查支付网关状态…</p>
-        </Card>
+        <OrdersListSkeleton rows={5} />
       ) : !ready ? (
         <Card padding="lg">
           <EmptyState
@@ -396,12 +403,9 @@ export default function OrdersPage() {
           )}
 
           {loadingList && listResp.items.length === 0 ? (
-            <Card padding="lg" className="flex flex-col items-center justify-center py-14">
-              <Spinner size="md" />
-              <p className="mt-3 text-[13.5px] text-[var(--ink-3)]">正在加载订单记录…</p>
-            </Card>
+            <OrdersListSkeleton rows={5} />
           ) : listResp.items.length === 0 ? (
-            <Card padding="lg">
+            <Card padding="lg" className="anim-tab-panel">
               <EmptyState
                 size="md"
                 title="暂无符合条件的订单"
@@ -409,7 +413,7 @@ export default function OrdersPage() {
               />
             </Card>
           ) : (
-            <Card padding="none" className="overflow-hidden">
+            <Card key={`${filter}-${page}`} padding="none" className="anim-tab-panel overflow-hidden">
               {/* 桌面端表格视图 */}
               <div className="hidden overflow-x-auto @2xl:block">
                 <table className="w-full min-w-[640px] border-collapse text-left text-[13px]">
@@ -559,12 +563,9 @@ export default function OrdersPage() {
         size="md"
       >
         {detailLoading || !detailData ? (
-          <div className="flex flex-col items-center justify-center py-10">
-            <Spinner size="md" />
-            <p className="mt-3 text-[13px] text-[var(--ink-3)]">正在加载详情与退款记录…</p>
-          </div>
+          <OrderDetailSkeleton />
         ) : (
-          <div className="space-y-5">
+          <div className="anim-content-reveal space-y-5">
             <div className="flex flex-wrap items-start justify-between gap-3 rounded-[var(--rad-md)] border border-[var(--border-hairline)] bg-[var(--bg-rail)] p-4">
               <div className="min-w-0">
                 <div className="text-[15.5px] font-medium text-[var(--ink-1)]">
@@ -604,7 +605,17 @@ export default function OrdersPage() {
                     onClick={() => void handleCopy(detailData.order.order_no, '网关订单号')}
                     className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-3)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
                   >
-                    <Icon icon="lucide:copy" width={13} height={13} />
+                    {copiedOrderNo === detailData.order.order_no ? (
+                      <Icon
+                        key="copied"
+                        icon="lucide:check"
+                        width={13}
+                        height={13}
+                        className="anim-icon-pop text-[var(--ok)]"
+                      />
+                    ) : (
+                      <Icon icon="lucide:copy" width={13} height={13} />
+                    )}
                   </button>
                 </dd>
               </div>

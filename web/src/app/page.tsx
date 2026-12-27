@@ -6,7 +6,8 @@ import { useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import { useAuth } from '@/hooks/useAuth';
 import { BrandMark } from '@/components/ui/BrandMark';
-import Spinner from '@/components/ui/Spinner';
+import { IntroPortalSkeleton } from '@/components/skeleton/AuthSplitCardSkeleton';
+import WorkspaceShellSkeleton from '@/components/skeleton/WorkspaceShellSkeleton';
 import ThemeToggle from '@/components/ui/ThemeToggle';
 import { smoothScrollToY } from '@/lib/usePinScroll';
 
@@ -35,11 +36,7 @@ function HomeRedirect() {
   useEffect(() => {
     router.replace('/home');
   }, [router]);
-  return (
-    <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[var(--bg-canvas)]">
-      <Spinner size="lg" />
-    </div>
-  );
+  return <WorkspaceShellSkeleton />;
 }
 
 /**
@@ -52,11 +49,7 @@ export default function IntroHomePage() {
   const { user, loading } = useAuth();
 
   if (loading) {
-    return (
-      <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[var(--portal-bg)]">
-        <Spinner size="lg" />
-      </div>
-    );
+    return <IntroPortalSkeleton />;
   }
 
   if (user) {

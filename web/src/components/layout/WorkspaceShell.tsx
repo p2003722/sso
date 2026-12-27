@@ -8,7 +8,6 @@ import { Icon } from '@iconify/react';
 import { useAuth } from '@/hooks/useAuth';
 import { api } from '@/lib/api';
 import { BrandMark } from '@/components/ui/BrandMark';
-import ThemeToggle from '@/components/ui/ThemeToggle';
 import Toast from '@/components/ui/Toast';
 import AccountPopover from '@/components/layout/AccountPopover';
 import { HeadSlot, ModulesSlot } from '@/components/layout/ModulesContext';
@@ -341,7 +340,7 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
                   >
                     <span
                       className={cn(
-                        'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors',
+                        'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-[background-color,color,transform] duration-200 ease-[cubic-bezier(0.2,0,0,1)] group-hover:scale-105',
                         isActive ? item.circleActive : item.circleIdle,
                       )}
                     >
@@ -415,7 +414,6 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
           >
             <Icon icon="lucide:search" width={17} height={17} />
           </button>
-          <ThemeToggle buttonClassName="h-9 w-9 text-[var(--ink-2)] hover:text-[var(--ink-1)] hover:bg-[var(--bg-hover)]" />
           <AccountPopover
             user={user}
             accounts={accounts}
@@ -502,17 +500,6 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            <ThemeToggle buttonClassName="h-9 w-9 text-[var(--ink-2)] hover:text-[var(--ink-1)] hover:bg-[var(--bg-hover)]" />
-            <a
-              href="/api/docs/ai"
-              target="_blank"
-              rel="noreferrer"
-              aria-label="接入文档与帮助"
-              title="接入文档与帮助"
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
-            >
-              <Icon icon="lucide:circle-help" width={18} height={18} />
-            </a>
             <AccountPopover
               user={user}
               accounts={accounts}

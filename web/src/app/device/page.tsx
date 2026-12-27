@@ -9,7 +9,7 @@ import { BrandMark } from '@/components/ui/BrandMark';
 import Button from '@/components/ui/Button';
 import { GoogleProgressBar } from '@/components/ui/GoogleProgressBar';
 import M3TextField from '@/components/ui/M3TextField';
-import Spinner from '@/components/ui/Spinner';
+import { AuthSplitCardSkeleton } from '@/components/skeleton/AuthSplitCardSkeleton';
 import ThemeToggle from '@/components/ui/ThemeToggle';
 import { useAuth } from '@/hooks/useAuth';
 import { cn, devError } from '@/lib/utils';
@@ -137,11 +137,7 @@ function DeviceContent() {
   };
 
   if (authLoading || !user) {
-    return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)]">
-        <Spinner size="lg" />
-      </div>
-    );
+    return <AuthSplitCardSkeleton withHeaderBar />;
   }
 
   const stageKey = result ? `done-${result}` : info ? 'confirm' : 'input';
@@ -398,13 +394,7 @@ function DeviceContent() {
 
 export default function DevicePage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)]">
-          <Spinner size="lg" />
-        </div>
-      }
-    >
+    <Suspense fallback={<AuthSplitCardSkeleton withHeaderBar />}>
       <DeviceContent />
     </Suspense>
   );

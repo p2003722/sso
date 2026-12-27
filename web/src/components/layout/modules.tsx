@@ -89,18 +89,23 @@ export function LinksModule({
           <Link
             key={l.href}
             href={l.href}
-            className="flex items-center gap-2.5 rounded-[var(--rad-sm)] px-2 py-2 text-[13px] text-[var(--ink-2)] transition-colors duration-150 hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]"
+            className="group flex items-center gap-2.5 rounded-[var(--rad-sm)] px-2 py-2 text-[13px] text-[var(--ink-2)] transition-[background-color,color,transform] duration-150 hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] active:scale-[0.985]"
           >
             <span
               className={cn(
-                'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--rad-xs)]',
+                'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--rad-xs)] transition-transform duration-150 group-hover:scale-105',
                 getHueClass((l.hue as HueType) || 'accent'),
               )}
             >
               <Icon icon={l.icon} width={13} height={13} />
             </span>
             <span className="min-w-0 flex-1 truncate leading-5">{l.label}</span>
-            <Icon icon="lucide:chevron-right" width={14} height={14} className="shrink-0 text-[var(--ink-3)]" />
+            <Icon
+              icon="lucide:chevron-right"
+              width={14}
+              height={14}
+              className="shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-[var(--accent)]"
+            />
           </Link>
         ))}
       </div>

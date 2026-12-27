@@ -12,8 +12,8 @@ import Pagination from '@/components/ui/Pagination';
 import EmptyState from '@/components/ui/EmptyState';
 import AppLogo from '@/components/ui/AppLogo';
 import Switch from '@/components/ui/Switch';
-import Spinner from '@/components/ui/Spinner';
 import TableSkeleton from '@/components/skeleton/TableSkeleton';
+import { CompactTableSkeleton } from '@/components/skeleton/CardListSkeleton';
 import Skeleton from '@/components/ui/Skeleton';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
@@ -1928,9 +1928,7 @@ export default function AdminUsersPage() {
               <div className="flex min-h-[320px] flex-col gap-3">
                 <h4 className="text-[13px] font-semibold text-[var(--ink-1)]">最近登录日志</h4>
                 {loadingUserLogs ? (
-                  <div className="flex items-center justify-center py-10">
-                    <Spinner size="md" />
-                  </div>
+                  <CompactTableSkeleton columns={4} rows={5} />
                 ) : (
                   <>
                     <div className="max-h-[350px] overflow-auto rounded-[var(--rad-sm)] border border-[var(--border-hairline)]">
@@ -2008,9 +2006,7 @@ export default function AdminUsersPage() {
               <div className="flex min-h-[320px] flex-col gap-3">
                 <h4 className="text-[13px] font-semibold text-[var(--ink-1)]">最近操作日志</h4>
                 {loadingUserLogs ? (
-                  <div className="flex items-center justify-center py-10">
-                    <Spinner size="md" />
-                  </div>
+                  <CompactTableSkeleton columns={4} rows={5} />
                 ) : (
                   <>
                     <div className="max-h-[350px] overflow-auto rounded-[var(--rad-sm)] border border-[var(--border-hairline)]">
@@ -2304,9 +2300,7 @@ export default function AdminUsersPage() {
                   )}
                 </div>
                 {loadingUserSessions ? (
-                  <div className="flex items-center justify-center py-10">
-                    <Spinner size="md" />
-                  </div>
+                  <CompactTableSkeleton columns={4} rows={4} />
                 ) : (
                   <>
                     <div className="max-h-[260px] overflow-auto rounded-[var(--rad-sm)] border border-[var(--border-hairline)]">

@@ -614,8 +614,24 @@
     to { transform: rotate(360deg); }
   }
   @keyframes skeletonShimmer {
-    0% { background-position: 100% 0; }
-    100% { background-position: -100% 0; }
+    0% { background-position: 120% 0; }
+    100% { background-position: -120% 0; }
+  }
+  @keyframes contentReveal {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes tabPanelIn {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes iconPop {
+    from { opacity: 0; transform: scale(0.72); }
+    to { opacity: 1; transform: scale(1); }
+  }
+  @keyframes scoreRingFill {
+    from { stroke-dashoffset: 113.1; }
+    to { stroke-dashoffset: var(--score-offset, 0); }
   }
 
   .anim-overlay[data-state="open"] { animation: overlayFadeIn 180ms cubic-bezier(0.2, 0, 0, 1) forwards; }
@@ -666,14 +682,37 @@
     opacity: 0;
   }
   .anim-fade-in { animation: fadeInSoft 160ms cubic-bezier(0.2, 0, 0, 1) both; }
+  .anim-content-reveal { animation: contentReveal 180ms cubic-bezier(0.2, 0, 0, 1) both; }
+  .anim-tab-panel { animation: tabPanelIn 180ms cubic-bezier(0.2, 0, 0, 1) both; }
+  .anim-icon-pop { animation: iconPop 180ms cubic-bezier(0.16, 1.08, 0.3, 1) both; }
+  .anim-score-ring { animation: scoreRingFill 680ms cubic-bezier(0.2, 0, 0, 1) both; }
   .anim-page-in { animation: pageFadeUp 240ms cubic-bezier(0.2, 0, 0, 1) both; }
   .anim-spin { animation: spinSlow 0.8s linear infinite; }
 
   .anim-skeleton {
     background-color: var(--bg-sunken);
-    background-image: linear-gradient(90deg, var(--bg-sunken) 25%, var(--border-hairline) 50%, var(--bg-sunken) 75%);
-    background-size: 200% 100%;
-    animation: skeletonShimmer 1.6s var(--ease-out) infinite;
+    background-color: color-mix(in oklab, var(--bg-sunken) 90%, var(--ink-1) 4%);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .anim-skeleton {
+      background-image: linear-gradient(
+        110deg,
+        transparent 25%,
+        color-mix(in oklab, var(--bg-surface) 72%, var(--ink-1) 4%) 50%,
+        transparent 75%
+      );
+      background-size: 220% 100%;
+      animation: skeletonShimmer 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .anim-skeleton {
+      forced-color-adjust: none;
+      background: GrayText !important;
+      animation: none !important;
+    }
   }
 
   /* 解除 Radix Select/Dialog 打开时 react-remove-scroll 锁 body 导致的 sticky 顶栏跳动 */
@@ -1381,10 +1420,17 @@
   .anim-popover,
   .anim-palette,
   .anim-toast,
-  .anim-fade-in {
+  .anim-fade-in,
+  .anim-content-reveal,
+  .anim-tab-panel,
+  .anim-icon-pop,
+  .anim-score-ring {
     animation: none !important;
     transform: none !important;
     opacity: 1 !important;
+  }
+  .anim-score-ring {
+    stroke-dashoffset: var(--score-offset, 0) !important;
   }
   *,
   *::before,

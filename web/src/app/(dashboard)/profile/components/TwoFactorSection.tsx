@@ -6,6 +6,7 @@ import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
 import Select from '@/components/ui/Select';
 import Spinner from '@/components/ui/Spinner';
+import StepTransition from '@/components/ui/StepTransition';
 import { Icon } from '@iconify/react';
 import { formatWebAuthnError, base64UrlToBuffer, bufferToBase64Url, devError } from '@/lib/utils';
 import { QRCodeSVG } from 'qrcode.react';
@@ -51,6 +52,8 @@ export default function TwoFactorSection({
   const [twoFactorBackupCodes, setTwoFactorBackupCodes] = useState<string[]>([]);
   const [twoFactorVerifyCode, setTwoFactorVerifyCode] = useState('');
   const [twoFactorSetupStep, setTwoFactorSetupStep] = useState<0 | 1 | 2>(0);
+  const [stepDir, setStepDir] = useState<'forward' | 'backward'>('forward');
+  const [stepAnimated, setStepAnimated] = useState(false);
   const [twoFactorSetupLoading, setTwoFactorSetupLoading] = useState(false);
   const [copiedSecret, setCopiedSecret] = useState(false);
   // 绑定验证器前的安全校验状态
@@ -99,6 +102,8 @@ export default function TwoFactorSection({
     setPrevShowSetupModal(showSetupModal);
     if (showSetupModal) {
       setTwoFactorSetupStep(0);
+      setStepDir('forward');
+      setStepAnimated(false);
       setTwoFactorVerifyCode('');
       setSetupVerifyPassword('');
       setSetupVerifyCode('');
@@ -189,6 +194,8 @@ export default function TwoFactorSection({
       setTwoFactorSecret(data.secret);
       setTwoFactorKeyUri(data.key_uri);
       setTwoFactorBackupCodes(data.backup_codes || []);
+      setStepDir('forward');
+      setStepAnimated(true);
       setTwoFactorSetupStep(1); // 验证成功，显示扫码页面
       setTwoFactorVerifyCode('');
     } catch (err) {
@@ -420,6 +427,7 @@ export default function TwoFactorSection({
             </div>
           )}
 
+          <StepTransition stepKey={twoFactorSetupStep} direction={stepDir} animated={stepAnimated}>
           {twoFactorSetupStep === 0 ? (
             <div className="flex flex-col gap-4">
               <p className="text-[13.5px] leading-relaxed text-[var(--ink-2)]">
@@ -557,7 +565,14 @@ export default function TwoFactorSection({
                       setTimeout(() => setCopiedSecret(false), 2000);
                     }}
                   >
-                    {copiedSecret ? '已复制' : '复制'}
+                    {copiedSecret ? (
+                      <span key="copied" className="inline-flex items-center gap-1">
+                        <Icon icon="lucide:check" width={13} height={13} className="anim-icon-pop text-[var(--ok)]" />
+                        <span>已复制</span>
+                      </span>
+                    ) : (
+                      '复制'
+                    )}
                   </Button>
                 </div>
               </div>
@@ -606,10 +621,26 @@ export default function TwoFactorSection({
               </div>
 
               <div className="mt-2 flex items-center justify-end gap-2.5">
-                <Button type="button" variant="secondary" onClick={() => setTwoFactorSetupStep(0)}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    setStepDir('backward');
+                    setStepAnimated(true);
+                    setTwoFactorSetupStep(0);
+                  }}
+                >
                   上一步
                 </Button>
-                <Button type="button" variant="primary" onClick={() => setTwoFactorSetupStep(2)}>
+                <Button
+                  type="button"
+                  variant="primary"
+                  onClick={() => {
+                    setStepDir('forward');
+                    setStepAnimated(true);
+                    setTwoFactorSetupStep(2);
+                  }}
+                >
                   下一步
                 </Button>
               </div>
@@ -631,7 +662,16 @@ export default function TwoFactorSection({
               />
 
               <div className="mt-2 flex items-center justify-end gap-2.5">
-                <Button type="button" variant="secondary" onClick={() => setTwoFactorSetupStep(1)} disabled={twoFactorSetupLoading}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    setStepDir('backward');
+                    setStepAnimated(true);
+                    setTwoFactorSetupStep(1);
+                  }}
+                  disabled={twoFactorSetupLoading}
+                >
                   上一步
                 </Button>
                 <Button type="button" variant="primary" onClick={handleConfirm2FASetup} loading={twoFactorSetupLoading} disabled={twoFactorVerifyCode.length !== 6 || twoFactorSetupLoading}>
@@ -640,6 +680,7 @@ export default function TwoFactorSection({
               </div>
             </div>
           )}
+          </StepTransition>
         </div>
       </Modal>
 

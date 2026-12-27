@@ -9,9 +9,9 @@ import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import Badge, { type BadgeVariant } from '@/components/ui/Badge';
 import Toast from '@/components/ui/Toast';
-import Spinner from '@/components/ui/Spinner';
 import Pagination from '@/components/ui/Pagination';
 import EmptyState from '@/components/ui/EmptyState';
+import { AppCardsSkeleton } from '@/components/skeleton/CardListSkeleton';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import { InfoModule, LinksModule, ActivityModule } from '@/components/layout/modules';
 import { paginate } from '@/lib/pagination';
@@ -165,12 +165,9 @@ export default function AgentDelegationsPage() {
       </PageHeadPortal>
 
       {loading ? (
-        <Card padding="lg" className="py-12 text-center">
-          <Spinner size="md" />
-          <p className="mt-3 text-[13.5px] text-[var(--ink-3)]">正在加载委托记录…</p>
-        </Card>
+        <AppCardsSkeleton rows={3} />
       ) : items.length === 0 ? (
-        <Card padding="lg">
+        <Card padding="lg" className="anim-content-reveal">
           <EmptyState
             size="lg"
             title="暂无委托记录"
@@ -179,7 +176,7 @@ export default function AgentDelegationsPage() {
         </Card>
       ) : (
         <>
-          <Card padding="none" className="divide-y divide-[var(--border-hairline)] overflow-hidden">
+          <Card padding="none" className="anim-content-reveal divide-y divide-[var(--border-hairline)] overflow-hidden">
             {paginatedItems.map((d) => {
               const meta = statusMeta[d.status] || statusMeta.pending;
               return (

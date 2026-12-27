@@ -3,17 +3,19 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
+import { useAuth } from '@/hooks/useAuth';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import Badge from '@/components/ui/Badge';
 import Toast from '@/components/ui/Toast';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
-import Spinner from '@/components/ui/Spinner';
 import Pagination from '@/components/ui/Pagination';
 import EmptyState from '@/components/ui/EmptyState';
 import AppLogo from '@/components/ui/AppLogo';
+import { AppCardsSkeleton } from '@/components/skeleton/CardListSkeleton';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import { InfoModule, LinksModule, ActivityModule } from '@/components/layout/modules';
+import { readPageCache, writePageCache } from '@/lib/page-cache';
 import { paginate, pageAfterDelete } from '@/lib/pagination';
 
 interface AuthorizedApp {
@@ -37,8 +39,13 @@ const scopeDescriptions: Record<string, string> = {
 
 export default function AuthorizedAppsPage() {
   const router = useRouter();
-  const [apps, setApps] = useState<AuthorizedApp[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { user } = useAuth();
+  const userId = user?.id;
+  const [initialCache] = useState<AuthorizedApp[] | null>(() =>
+    readPageCache<AuthorizedApp[]>(userId, 'authorized-apps'),
+  );
+  const [apps, setApps] = useState<AuthorizedApp[]>(() => initialCache ?? []);
+  const [loading, setLoading] = useState(() => !initialCache);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [confirmModal, setConfirmModal] = useState<{
     open: boolean;
@@ -53,7 +60,9 @@ export default function AuthorizedAppsPage() {
       const res = await fetch('/api/user/consents', { credentials: 'include' });
       if (res.ok) {
         const data = await res.json();
-        setApps(Array.isArray(data) ? data : []);
+        const list = Array.isArray(data) ? (data as AuthorizedApp[]) : [];
+        setApps(list);
+        writePageCache(userId, 'authorized-apps', list);
       } else if (res.status === 401) {
         router.replace('/login');
       }
@@ -89,7 +98,11 @@ export default function AuthorizedAppsPage() {
         credentials: 'include',
       });
       if (res.ok) {
-        setApps((prev) => prev.filter((item) => item.consent_id !== app.consent_id));
+        setApps((prev) => {
+          const next = prev.filter((item) => item.consent_id !== app.consent_id);
+          writePageCache(userId, 'authorized-apps', next);
+          return next;
+        });
         setToast({ message: `已撤销对应用 [${app.app_name}] 的授权`, type: 'success' });
         setPage((prev) => pageAfterDelete(apps.length - 1, prev, pageSize));
       } else {
@@ -102,15 +115,6 @@ export default function AuthorizedAppsPage() {
       setRevokingId(null);
     }
   };
-
-  if (loading) {
-    return (
-      <div className="flex min-h-[300px] flex-col items-center justify-center gap-3 py-10">
-        <Spinner size="lg" />
-        <span className="text-[13.5px] text-[var(--ink-3)]">正在加载已授权应用列表…</span>
-      </div>
-    );
-  }
 
   const paginatedApps = paginate(apps, page, pageSize);
 
@@ -146,8 +150,10 @@ export default function AuthorizedAppsPage() {
         </div>
       </PageHeadPortal>
 
-      {apps.length === 0 ? (
-        <Card padding="lg">
+      {loading ? (
+        <AppCardsSkeleton rows={3} />
+      ) : apps.length === 0 ? (
+        <Card padding="lg" className="anim-content-reveal">
           <EmptyState
             size="lg"
             title="暂无授权应用"
@@ -156,7 +162,14 @@ export default function AuthorizedAppsPage() {
         </Card>
       ) : (
         <>
-          <Card padding="none" className="divide-y divide-[var(--border-hairline)] overflow-hidden">
+          <Card
+            padding="none"
+            className={
+              initialCache
+                ? 'divide-y divide-[var(--border-hairline)] overflow-hidden'
+                : 'anim-content-reveal divide-y divide-[var(--border-hairline)] overflow-hidden'
+            }
+          >
             {paginatedApps.map((app) => (
               <div key={app.consent_id} className="p-5 transition-colors hover:bg-[var(--bg-hover)]">
                 <div className="flex flex-wrap items-start justify-between gap-4">

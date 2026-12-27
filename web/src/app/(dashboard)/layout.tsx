@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
-import Spinner from '@/components/ui/Spinner';
+import WorkspaceShellSkeleton from '@/components/skeleton/WorkspaceShellSkeleton';
 import WorkspaceShell from '@/components/layout/WorkspaceShell';
 import CommandPalette from '@/components/layout/CommandPalette';
 import { ModulesProvider } from '@/components/layout/ModulesContext';
@@ -75,11 +75,7 @@ export default function DashboardLayout({
   }, [user, loading, pathname, router]);
 
   if (loading || !user) {
-    return (
-      <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[var(--bg-canvas)]">
-        <Spinner size="lg" />
-      </div>
-    );
+    return <WorkspaceShellSkeleton />;
   }
 
   return (

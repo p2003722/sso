@@ -8,7 +8,8 @@ import Avatar from '@/components/ui/Avatar';
 import { BrandMark } from '@/components/ui/BrandMark';
 import Button from '@/components/ui/Button';
 import { GoogleProgressBar } from '@/components/ui/GoogleProgressBar';
-import Spinner from '@/components/ui/Spinner';
+import Skeleton from '@/components/ui/Skeleton';
+import { AuthSplitCardSkeleton } from '@/components/skeleton/AuthSplitCardSkeleton';
 import ThemeToggle from '@/components/ui/ThemeToggle';
 import { cn, formatUA } from '@/lib/utils';
 import {
@@ -339,9 +340,17 @@ function RelayConfirmContent() {
           </>
         }
         right={
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 py-12">
-            <Spinner size="lg" />
-            <p className="text-[13.5px] text-[var(--ink-3)]">请稍候</p>
+          <div aria-busy="true" className="flex flex-1 flex-col gap-4 py-4">
+            <span className="sr-only" role="status">
+              正在安全加载授权请求详情…
+            </span>
+            <Skeleton variant="rectangular" width="100%" height="84px" borderRadius="16px" />
+            <Skeleton variant="text" width="76%" height="14px" />
+            <Skeleton variant="text" width="58%" height="14px" />
+            <div className="mt-4 flex justify-end gap-3">
+              <Skeleton variant="rectangular" width="88px" height="40px" borderRadius="9999px" />
+              <Skeleton variant="rectangular" width="108px" height="40px" borderRadius="9999px" />
+            </div>
           </div>
         }
       />
@@ -748,13 +757,7 @@ function RelayConfirmContent() {
 
 export default function AuthRelayPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)] px-4">
-          <Spinner size="lg" />
-        </div>
-      }
-    >
+    <Suspense fallback={<AuthSplitCardSkeleton withHeaderBar />}>
       <RelayConfirmContent />
     </Suspense>
   );

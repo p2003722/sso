@@ -13,11 +13,29 @@ import Input from '@/components/ui/Input';
 import Modal from '@/components/ui/Modal';
 import Spinner from '@/components/ui/Spinner';
 import Toast from '@/components/ui/Toast';
+import ProfileSkeleton from '@/components/skeleton/ProfileSkeleton';
 import { GoogleMark, MicrosoftMark, XMark } from '@/components/icons/BrandMarks';
 import { useAuth } from '@/hooks/useAuth';
+import { readPageCache, writePageCache } from '@/lib/page-cache';
 import { devError } from '@/lib/utils';
 import type { SocialIdentity, Passkey } from '@/types';
 import BindingSection from './components/BindingSection';
+
+interface ProfilePageCache {
+  displayName: string;
+  email: string;
+  phone: string;
+  avatarUrl: string;
+  username: string;
+  createdAt: string | null;
+  hasPassword: boolean;
+  hasTOTPSecret: boolean;
+  emailVerified: boolean;
+  phoneVerified: boolean;
+  passkeys: Passkey[];
+  linkedIdentities: SocialIdentity[];
+  activeProviders: string[];
+}
 
 const socialProviders = [
   { key: 'wechat', name: '微信' },
@@ -65,25 +83,27 @@ const USERNAME_REGEX = /^[a-zA-Z0-9_]{3,30}$/;
 export default function ProfilePage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { refreshUser } = useAuth();
+  const { user, refreshUser } = useAuth();
+  const userId = user?.id;
 
-  const [displayName, setDisplayName] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [avatarUrl, setAvatarUrl] = useState('');
-  const [username, setUsername] = useState('');
-  const [originalUsername, setOriginalUsername] = useState('');
-  const [createdAt, setCreatedAt] = useState<string | null>(null);
+  const [initialCache] = useState<ProfilePageCache | null>(() => readPageCache<ProfilePageCache>(userId, 'profile'));
+  const [displayName, setDisplayName] = useState(() => initialCache?.displayName ?? '');
+  const [email, setEmail] = useState(() => initialCache?.email ?? '');
+  const [phone, setPhone] = useState(() => initialCache?.phone ?? '');
+  const [avatarUrl, setAvatarUrl] = useState(() => initialCache?.avatarUrl ?? '');
+  const [username, setUsername] = useState(() => initialCache?.username ?? '');
+  const [originalUsername, setOriginalUsername] = useState(() => initialCache?.username ?? '');
+  const [createdAt, setCreatedAt] = useState<string | null>(() => initialCache?.createdAt ?? null);
 
-  const [hasPassword, setHasPassword] = useState(false);
-  const [hasTOTPSecret, setHasTOTPSecret] = useState(false);
-  const [emailVerified, setEmailVerified] = useState(false);
-  const [phoneVerified, setPhoneVerified] = useState(false);
-  const [passkeys, setPasskeys] = useState<Passkey[]>([]);
+  const [hasPassword, setHasPassword] = useState(() => initialCache?.hasPassword ?? false);
+  const [hasTOTPSecret, setHasTOTPSecret] = useState(() => initialCache?.hasTOTPSecret ?? false);
+  const [emailVerified, setEmailVerified] = useState(() => initialCache?.emailVerified ?? false);
+  const [phoneVerified, setPhoneVerified] = useState(() => initialCache?.phoneVerified ?? false);
+  const [passkeys, setPasskeys] = useState<Passkey[]>(() => initialCache?.passkeys ?? []);
 
-  const [linkedIdentities, setLinkedIdentities] = useState<SocialIdentity[]>([]);
-  const [activeProviders, setActiveProviders] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [linkedIdentities, setLinkedIdentities] = useState<SocialIdentity[]>(() => initialCache?.linkedIdentities ?? []);
+  const [activeProviders, setActiveProviders] = useState<string[]>(() => initialCache?.activeProviders ?? []);
+  const [loading, setLoading] = useState(() => !initialCache);
 
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [confirmModal, setConfirmModal] = useState<{
@@ -148,24 +168,45 @@ export default function ProfilePage() {
         fetch('/api/social/providers', { credentials: 'include' }),
         fetch('/api/user/passkeys', { credentials: 'include' }),
       ]);
+      let nextIdentities: SocialIdentity[] = [];
+      let nextProviders: string[] = [];
+      let nextPasskeys: Passkey[] = [];
       if (identitiesRes.ok) {
         const d = await identitiesRes.json();
-        setLinkedIdentities(d.identities || []);
+        nextIdentities = d.identities || [];
+        setLinkedIdentities(nextIdentities);
       }
       if (providersRes.ok) {
         const d = await providersRes.json();
-        setActiveProviders(d.providers || []);
+        nextProviders = d.providers || [];
+        setActiveProviders(nextProviders);
       }
       if (passkeysRes.ok) {
         const d = await passkeysRes.json();
-        setPasskeys(Array.isArray(d) ? d : []);
+        nextPasskeys = Array.isArray(d) ? d : [];
+        setPasskeys(nextPasskeys);
       }
+      writePageCache<ProfilePageCache>(userId, 'profile', {
+        displayName: p.display_name || '',
+        email: p.email || '',
+        phone: p.phone || '',
+        avatarUrl: p.avatar_url || '',
+        username: p.username || '',
+        createdAt: p.created_at || null,
+        hasPassword: Boolean(p.has_password),
+        hasTOTPSecret: Boolean(p.has_totp_secret),
+        emailVerified: Boolean(p.email_verified),
+        phoneVerified: Boolean(p.phone_verified),
+        passkeys: nextPasskeys,
+        linkedIdentities: nextIdentities,
+        activeProviders: nextProviders,
+      });
     } catch (err) {
       devError('加载个人信息失败:', err);
     } finally {
       setLoading(false);
     }
-  }, [router]);
+  }, [router, userId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -414,15 +455,11 @@ export default function ProfilePage() {
   });
 
   if (loading) {
-    return (
-      <div className="flex min-h-[50dvh] items-center justify-center">
-        <Spinner size="lg" />
-      </div>
-    );
+    return <ProfileSkeleton />;
   }
 
   return (
-    <div className="mx-auto w-full max-w-[700px] pb-8 pt-2">
+    <div className={initialCache ? 'mx-auto w-full max-w-[700px] pb-8 pt-2' : 'anim-content-reveal mx-auto w-full max-w-[700px] pb-8 pt-2'}>
       {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
 
       <h1 className="text-[clamp(26px,3vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
@@ -439,7 +476,7 @@ export default function ProfilePage() {
           type="button"
           disabled={uploadingAvatar}
           onClick={() => document.getElementById('profile-avatar-upload')?.click()}
-          className="m3-seg-item flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left hover:bg-[var(--bg-hover)]/45"
+          className="m3-seg-item group flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.993]"
         >
           <Icon icon="lucide:camera" width={20} height={20} className="shrink-0 text-[var(--ink-2)]" />
           <div className="min-w-0 flex-1">
@@ -476,7 +513,7 @@ export default function ProfilePage() {
             setNicknameDraft(displayName);
             setEditNicknameOpen(true);
           }}
-          className="m3-seg-item flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left hover:bg-[var(--bg-hover)]/45"
+          className="m3-seg-item group flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.993]"
         >
           <Icon icon="lucide:user-round" width={20} height={20} className="shrink-0 text-[var(--ink-2)]" />
           <div className="min-w-0 flex-1">
@@ -485,7 +522,7 @@ export default function ProfilePage() {
               {displayName || '未设置'}
             </div>
           </div>
-          <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)]" />
+          <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5" />
         </button>
 
         {/* 唯一用户名 */}
@@ -497,7 +534,7 @@ export default function ProfilePage() {
             setUsernameReason('');
             setEditUsernameOpen(true);
           }}
-          className="m3-seg-item flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left hover:bg-[var(--bg-hover)]/45"
+          className="m3-seg-item group flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.993]"
         >
           <Icon icon="lucide:at-sign" width={20} height={20} className="shrink-0 text-[var(--ink-2)]" />
           <div className="min-w-0 flex-1">
@@ -509,14 +546,14 @@ export default function ProfilePage() {
               @{username}
             </div>
           </div>
-          <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)]" />
+          <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5" />
         </button>
 
         {/* 电子邮箱 */}
         <button
           type="button"
           onClick={() => setContactModalType('email')}
-          className="m3-seg-item flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left hover:bg-[var(--bg-hover)]/45"
+          className="m3-seg-item group flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.993]"
         >
           <Icon icon="lucide:mail" width={20} height={20} className="shrink-0 text-[var(--ink-2)]" />
           <div className="min-w-0 flex-1">
@@ -534,14 +571,14 @@ export default function ProfilePage() {
               {email || '用于接收安全通知及邮箱验证码登录'}
             </div>
           </div>
-          <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)]" />
+          <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5" />
         </button>
 
         {/* 手机号码 */}
         <button
           type="button"
           onClick={() => setContactModalType('phone')}
-          className="m3-seg-item flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left hover:bg-[var(--bg-hover)]/45"
+          className="m3-seg-item group flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.993]"
         >
           <Icon icon="lucide:smartphone" width={20} height={20} className="shrink-0 text-[var(--ink-2)]" />
           <div className="min-w-0 flex-1">
@@ -559,7 +596,7 @@ export default function ProfilePage() {
               {phone || '用于短信快捷登录及敏感操作确认'}
             </div>
           </div>
-          <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)]" />
+          <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5" />
         </button>
 
         {/* 注册时间（只读） */}
@@ -653,7 +690,7 @@ export default function ProfilePage() {
       {/* 分组 3：引导前往「安全性与登录」 */}
       <Link
         href="/security"
-        className="m3-seg-card mt-8 flex items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-[var(--bg-hover)]/45"
+        className="m3-seg-card group mt-8 flex items-center justify-between gap-4 px-5 py-4 transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.993]"
       >
         <div className="flex min-w-0 items-center gap-4">
           <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)]">
@@ -668,7 +705,7 @@ export default function ProfilePage() {
             </div>
           </div>
         </div>
-        <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)]" />
+        <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5" />
       </Link>
 
       {/* 修改昵称弹窗 */}

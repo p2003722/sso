@@ -10,7 +10,14 @@ import AvatarCropper from '@/components/ui/AvatarCropper';
 import Button from '@/components/ui/Button';
 import Spinner from '@/components/ui/Spinner';
 import Toast from '@/components/ui/Toast';
+import AccountHomeSkeleton from '@/components/skeleton/AccountHomeSkeleton';
+import { readPageCache, writePageCache } from '@/lib/page-cache';
 import type { Passkey } from '@/types';
+
+interface HomeCacheData {
+  profile: ProfileSummary | null;
+  passkeys: Passkey[];
+}
 
 interface ProfileSummary {
   display_name?: string;
@@ -43,11 +50,13 @@ const QUICK_CHIPS = [
  */
 export default function AccountHomePage() {
   const router = useRouter();
-  const { isAdmin, refreshUser } = useAuth();
+  const { user, isAdmin, refreshUser } = useAuth();
+  const userId = user?.id;
 
-  const [profile, setProfile] = useState<ProfileSummary | null>(null);
-  const [passkeys, setPasskeys] = useState<Passkey[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [initialCache] = useState<HomeCacheData | null>(() => readPageCache<HomeCacheData>(userId, 'home'));
+  const [profile, setProfile] = useState<ProfileSummary | null>(() => initialCache?.profile ?? null);
+  const [passkeys, setPasskeys] = useState<Passkey[]>(() => initialCache?.passkeys ?? []);
+  const [loading, setLoading] = useState<boolean>(() => !initialCache);
   const [dismissedTip, setDismissedTip] = useState(false);
 
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -65,19 +74,29 @@ export default function AccountHomePage() {
         router.replace('/login?redirect=%2Fhome');
         return;
       }
+      let nextProfile: ProfileSummary | null = null;
+      let nextPasskeys: Passkey[] = [];
       if (pRes.ok) {
-        setProfile((await pRes.json()) as ProfileSummary);
+        nextProfile = (await pRes.json()) as ProfileSummary;
+        setProfile(nextProfile);
       }
       if (kRes.ok) {
         const kd = await kRes.json();
-        setPasskeys(Array.isArray(kd) ? (kd as Passkey[]) : []);
+        nextPasskeys = Array.isArray(kd) ? (kd as Passkey[]) : [];
+        setPasskeys(nextPasskeys);
+      }
+      if (pRes.ok) {
+        writePageCache<HomeCacheData>(userId, 'home', {
+          profile: nextProfile,
+          passkeys: nextPasskeys,
+        });
       }
     } catch {
       // 静默忽略网络抖动
     } finally {
       setLoading(false);
     }
-  }, [router]);
+  }, [router, userId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -115,7 +134,11 @@ export default function AccountHomePage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '头像上传失败');
-      setProfile((prev) => (prev ? { ...prev, avatar_url: data.avatar_url } : prev));
+      setProfile((prev) => {
+        const next = prev ? { ...prev, avatar_url: data.avatar_url } : prev;
+        writePageCache<HomeCacheData>(userId, 'home', { profile: next, passkeys });
+        return next;
+      });
       await refreshUser();
       setToast({ message: '头像已更新', type: 'success' });
     } catch (err) {
@@ -126,11 +149,7 @@ export default function AccountHomePage() {
   };
 
   if (loading) {
-    return (
-      <div className="flex min-h-[55dvh] items-center justify-center">
-        <Spinner size="lg" />
-      </div>
-    );
+    return <AccountHomeSkeleton />;
   }
 
   const displayName = profile?.display_name || profile?.username || '用户';
@@ -195,7 +214,7 @@ export default function AccountHomePage() {
   const showActionCard = Boolean(nextSuggestion && !dismissedTip);
 
   return (
-    <div className="mx-auto flex w-full max-w-[620px] flex-col items-center pb-10 pt-4 text-center sm:pt-8">
+    <div className={initialCache ? 'mx-auto flex w-full max-w-[620px] flex-col items-center pb-10 pt-4 text-center sm:pt-8' : 'anim-content-reveal mx-auto flex w-full max-w-[620px] flex-col items-center pb-10 pt-4 text-center sm:pt-8'}>
       {toast && (
         <Toast
           message={toast.message}
@@ -297,7 +316,7 @@ export default function AccountHomePage() {
           <Link
             key={chip.href}
             href={chip.href}
-            className="inline-flex h-8 items-center rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 text-[12.5px] font-medium text-[var(--ink-1)] transition-colors hover:bg-[var(--bg-hover)]"
+            className="inline-flex h-8 items-center rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 text-[12.5px] font-medium text-[var(--ink-1)] transition-[background-color,transform,box-shadow] duration-150 ease-[cubic-bezier(0.2,0,0,1)] hover:-translate-y-0.5 hover:bg-[var(--bg-hover)] hover:shadow-[var(--shadow-control)] active:translate-y-0 active:scale-[0.97]"
           >
             {chip.label}
           </Link>
@@ -306,6 +325,7 @@ export default function AccountHomePage() {
 
       {/* 唯一 1 张智能安全建议纯白卡片 */}
       <div className="mt-7 w-full rounded-[24px] bg-[var(--bg-surface)] p-6 text-left shadow-[var(--shadow-ambient)]">
+        <div key={showActionCard ? 'action' : 'safe'} className="anim-tab-panel">
         {showActionCard && nextSuggestion ? (
           <div className="flex flex-col gap-5">
             <div className="flex items-start gap-4">
@@ -365,6 +385,7 @@ export default function AccountHomePage() {
             </Link>
           </div>
         )}
+        </div>
       </div>
 
       {/* 极简隐私说明脚注 */}

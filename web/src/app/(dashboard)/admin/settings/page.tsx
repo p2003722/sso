@@ -12,7 +12,8 @@ import Modal from '@/components/ui/Modal';
 import Collapsible from '@/components/ui/Collapsible';
 import Badge, { type BadgeVariant } from '@/components/ui/Badge';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
-import Spinner from '@/components/ui/Spinner';
+import Skeleton from '@/components/ui/Skeleton';
+import { SettingsFormSkeleton, SettingsGridSkeleton } from '@/components/skeleton/CardListSkeleton';
 import Select from '@/components/ui/Select';
 import Switch from '@/components/ui/Switch';
 import SegmentedControl from '@/components/ui/SegmentedControl';
@@ -936,11 +937,9 @@ export default function AdminSettingsPage() {
 
       {/* Content */}
       {activeTab === 'oauth' && (
-        <div>
+        <div key="oauth" className="anim-tab-panel">
           {loading ? (
-            <div className="flex items-center justify-center py-12">
-              <Spinner size="lg" />
-            </div>
+            <SettingsGridSkeleton count={8} />
           ) : (
             <div className="grid grid-cols-1 gap-3.5 @2xl:grid-cols-2">
               {(() => {
@@ -1061,7 +1060,7 @@ export default function AdminSettingsPage() {
       )}
 
       {activeTab === 'ip2region' && (
-        <div>
+        <div key="ip2region" className="anim-tab-panel">
           <Card>
             <h2 className="mb-1.5 text-[17px] font-semibold text-[var(--ink-1)]">
               ip2region 数据库上传 (.xdb)
@@ -1073,8 +1072,15 @@ export default function AdminSettingsPage() {
             <div className="mb-6 rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-4">
               <h3 className="mb-3 text-[14px] font-semibold text-[var(--ink-1)]">当前数据库状态</h3>
               {loadingDBStatus ? (
-                <div className="flex items-center gap-2 text-[13px] text-[var(--ink-3)]">
-                  <Spinner size="sm" /> 正在获取数据库状态…
+                <div aria-busy="true" className="grid grid-cols-1 gap-5 @lg:grid-cols-2">
+                  <div className="space-y-2">
+                    <Skeleton variant="text" width="128px" height="14px" />
+                    <Skeleton variant="text" width="164px" height="12px" />
+                  </div>
+                  <div className="space-y-2">
+                    <Skeleton variant="text" width="128px" height="14px" />
+                    <Skeleton variant="text" width="164px" height="12px" />
+                  </div>
                 </div>
               ) : dbStatus ? (
                 <div className="grid grid-cols-1 gap-5 @lg:grid-cols-2">
@@ -1244,8 +1250,9 @@ export default function AdminSettingsPage() {
             </div>
 
             {loadingVerifications ? (
-              <div className="flex items-center justify-center py-10">
-                <Spinner size="md" />
+              <div aria-busy="true" className="space-y-2.5 py-2">
+                <Skeleton variant="rectangular" width="100%" height="56px" borderRadius="12px" />
+                <Skeleton variant="rectangular" width="100%" height="56px" borderRadius="12px" />
               </div>
             ) : verifications.length === 0 ? (
               <div className="rounded-[var(--rad-sm)] border border-dashed border-[var(--border-hairline)] bg-[var(--bg-sunken)] px-4">
@@ -1298,8 +1305,11 @@ export default function AdminSettingsPage() {
             </div>
 
             {loadingAppLinks ? (
-              <div className="flex items-center justify-center py-10">
-                <Spinner size="md" />
+              <div aria-busy="true" className="space-y-4 py-2">
+                <Skeleton variant="text" width="180px" height="16px" />
+                <Skeleton variant="rectangular" width="100%" height="140px" borderRadius="12px" />
+                <Skeleton variant="text" width="180px" height="16px" />
+                <Skeleton variant="rectangular" width="100%" height="120px" borderRadius="12px" />
               </div>
             ) : (
               <form onSubmit={handleSaveAppLinks} className="flex flex-col gap-5">
@@ -1417,13 +1427,9 @@ export default function AdminSettingsPage() {
       )}
 
       {activeTab === 'security' && (
-        <div>
+        <div key="security" className="anim-tab-panel">
           {loadingSettings ? (
-            <Card>
-              <div className="flex items-center justify-center py-10">
-                <Spinner size="md" />
-              </div>
-            </Card>
+            <SettingsFormSkeleton fields={4} />
           ) : (
             <form onSubmit={handleSaveSystemSettings} className="flex flex-col gap-5">
               {/* Card 1: Core Authentication & OAuth Policy */}
@@ -1741,13 +1747,9 @@ export default function AdminSettingsPage() {
       )}
 
       {activeTab === 'smtp' && (
-        <div>
+        <div key="smtp" className="anim-tab-panel">
           {loadingSettings ? (
-            <Card>
-              <div className="flex items-center justify-center py-10">
-                <Spinner size="md" />
-              </div>
-            </Card>
+            <SettingsFormSkeleton fields={4} />
           ) : (
             <form onSubmit={handleSaveSystemSettings} className="flex flex-col gap-5">
               <Card>
@@ -1758,7 +1760,7 @@ export default function AdminSettingsPage() {
                   配置用于发送账号注册验证码和重置密码链接的邮件发送服务。
                 </p>
 
-                <div className="mb-4 flex flex-col gap-1.5">
+                <div className="flex flex-col gap-1.5">
                   <label className="text-[13px] font-medium text-[var(--ink-1)]">邮件服务状态</label>
                   <Select
                     options={[
@@ -1770,8 +1772,8 @@ export default function AdminSettingsPage() {
                   />
                 </div>
 
-                {systemSettings.email_provider === 'smtp' && (
-                  <div className="flex flex-col gap-4">
+                <Collapsible open={systemSettings.email_provider === 'smtp'}>
+                  <div className="flex flex-col gap-4 pt-4">
                     <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
                       <Input
                         label="SMTP 服务器地址"
@@ -1815,7 +1817,7 @@ export default function AdminSettingsPage() {
                       autoComplete="off"
                     />
                   </div>
-                )}
+                </Collapsible>
               </Card>
 
               <div className="flex justify-end">
@@ -1829,13 +1831,9 @@ export default function AdminSettingsPage() {
       )}
 
       {activeTab === 'sms' && (
-        <div>
+        <div key="sms" className="anim-tab-panel">
           {loadingSettings ? (
-            <Card>
-              <div className="flex items-center justify-center py-10">
-                <Spinner size="md" />
-              </div>
-            </Card>
+            <SettingsFormSkeleton fields={4} />
           ) : (
             <form onSubmit={handleSaveSystemSettings} className="flex flex-col gap-5">
               <Card>
@@ -1846,7 +1844,7 @@ export default function AdminSettingsPage() {
                   配置用于发送手机注册/绑定短信验证码的服务商信息。
                 </p>
 
-                <div className="mb-4 flex flex-col gap-1.5">
+                <div className="flex flex-col gap-1.5">
                   <label className="text-[13px] font-medium text-[var(--ink-1)]">短信服务商</label>
                   <Select
                     options={[
@@ -1858,8 +1856,8 @@ export default function AdminSettingsPage() {
                   />
                 </div>
 
-                {systemSettings.sms_provider === 'aliyun' && (
-                  <div className="flex flex-col gap-4">
+                <Collapsible open={systemSettings.sms_provider === 'aliyun'}>
+                  <div className="flex flex-col gap-4 pt-4">
                     <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
                       <Input
                         label="AccessKey ID"
@@ -1895,7 +1893,7 @@ export default function AdminSettingsPage() {
                       />
                     </div>
                   </div>
-                )}
+                </Collapsible>
               </Card>
 
               <div className="flex justify-end">
@@ -1909,13 +1907,9 @@ export default function AdminSettingsPage() {
       )}
 
       {activeTab === 'miniapp' && (
-        <div>
+        <div key="miniapp" className="anim-tab-panel">
           {loadingSettings ? (
-            <Card>
-              <div className="flex items-center justify-center py-10">
-                <Spinner size="md" />
-              </div>
-            </Card>
+            <SettingsFormSkeleton fields={2} />
           ) : (
             <form onSubmit={handleSaveSystemSettings} className="flex flex-col gap-5">
               <Card>
@@ -1963,13 +1957,9 @@ export default function AdminSettingsPage() {
       )}
 
       {activeTab === 'paygate' && (
-        <div>
+        <div key="paygate" className="anim-tab-panel">
           {loadingSettings ? (
-            <Card>
-              <div className="flex items-center justify-center py-10">
-                <Spinner size="md" />
-              </div>
-            </Card>
+            <SettingsFormSkeleton fields={4} />
           ) : (
             <form onSubmit={handleSaveSystemSettings} className="flex flex-col gap-5">
               <Card>

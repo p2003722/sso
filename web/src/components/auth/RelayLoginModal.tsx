@@ -6,6 +6,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { Icon } from '@iconify/react';
 import Modal from '@/components/ui/Modal';
 import Button from '@/components/ui/Button';
+import Skeleton from '@/components/ui/Skeleton';
 import Spinner from '@/components/ui/Spinner';
 import {
   filterActiveSocialProviders,
@@ -313,9 +314,20 @@ export default function RelayLoginModal({
         )}
 
         {creating ? (
-          <div className="flex flex-col items-center justify-center gap-3 rounded-[var(--rad-md)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] py-12">
-            <Spinner size="md" />
-            <span className="text-[13px] text-[var(--ink-3)]">正在生成安全授权链接…</span>
+          <div
+            aria-busy="true"
+            className="flex flex-col items-center gap-4 rounded-[var(--rad-md)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-4 sm:flex-row sm:items-start"
+          >
+            <span className="sr-only" role="status">
+              正在生成安全授权链接…
+            </span>
+            <Skeleton variant="rectangular" width="160px" height="160px" borderRadius="12px" />
+            <div className="flex w-full min-w-0 flex-1 flex-col gap-3 py-1">
+              <Skeleton variant="text" width="52%" height="16px" />
+              <Skeleton variant="text" width="88%" height="13px" />
+              <Skeleton variant="text" width="70%" height="13px" />
+              <Skeleton variant="rectangular" width="100%" height="38px" borderRadius="9999px" className="mt-2" />
+            </div>
           </div>
         ) : relay ? (
           <div className="flex flex-col gap-4">

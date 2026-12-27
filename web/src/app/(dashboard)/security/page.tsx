@@ -1,21 +1,43 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
+import { useAuth } from '@/hooks/useAuth';
 import Badge from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';
 import Select from '@/components/ui/Select';
-import Spinner from '@/components/ui/Spinner';
 import Toast from '@/components/ui/Toast';
+import SecuritySkeleton from '@/components/skeleton/SecuritySkeleton';
 import { formatAuditActionLabel } from '@/lib/audit-labels';
+import { readPageCache, writePageCache } from '@/lib/page-cache';
 import type { Passkey } from '@/types';
 import PasswordModal from '../profile/components/PasswordModal';
 import TwoFactorSection from '../profile/components/TwoFactorSection';
 import PasskeySection from '../profile/components/PasskeySection';
 import BindingSection from '../profile/components/BindingSection';
 import CancelAccountModal from '../profile/components/CancelAccountModal';
+
+interface SecurityPageCache {
+  username: string;
+  email: string;
+  phone: string;
+  hasPassword: boolean;
+  emailVerified: boolean;
+  phoneVerified: boolean;
+  twoFactorEnabled: boolean;
+  hasTOTPSecret: boolean;
+  twoFactorMode: 'loose' | 'smart' | 'strict';
+  is2FAForced: boolean;
+  emailBoundAt: string | null;
+  phoneBoundAt: string | null;
+  createdAt: string | null;
+  passkeys: Passkey[];
+  sessionCount: number;
+  recentLogs: LogRow[];
+  totalLogs: number;
+}
 
 interface LogRow {
   id: string;
@@ -35,25 +57,28 @@ interface LogRow {
  */
 export default function SecurityPage() {
   const router = useRouter();
+  const { user } = useAuth();
+  const userId = user?.id;
 
-  const [loading, setLoading] = useState(true);
-  const [username, setUsername] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [hasPassword, setHasPassword] = useState(false);
-  const [emailVerified, setEmailVerified] = useState(false);
-  const [phoneVerified, setPhoneVerified] = useState(false);
-  const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
-  const [hasTOTPSecret, setHasTOTPSecret] = useState(false);
-  const [twoFactorMode, setTwoFactorMode] = useState<'loose' | 'smart' | 'strict'>('strict');
-  const [is2FAForced, setIs2FAForced] = useState(false);
-  const [emailBoundAt, setEmailBoundAt] = useState<string | null>(null);
-  const [phoneBoundAt, setPhoneBoundAt] = useState<string | null>(null);
-  const [createdAt, setCreatedAt] = useState<string | null>(null);
-  const [passkeys, setPasskeys] = useState<Passkey[]>([]);
-  const [sessionCount, setSessionCount] = useState<number>(0);
-  const [recentLogs, setRecentLogs] = useState<LogRow[]>([]);
-  const [totalLogs, setTotalLogs] = useState<number>(0);
+  const [initialCache] = useState<SecurityPageCache | null>(() => readPageCache<SecurityPageCache>(userId, 'security'));
+  const [loading, setLoading] = useState(() => !initialCache);
+  const [username, setUsername] = useState(() => initialCache?.username ?? '');
+  const [email, setEmail] = useState(() => initialCache?.email ?? '');
+  const [phone, setPhone] = useState(() => initialCache?.phone ?? '');
+  const [hasPassword, setHasPassword] = useState(() => initialCache?.hasPassword ?? false);
+  const [emailVerified, setEmailVerified] = useState(() => initialCache?.emailVerified ?? false);
+  const [phoneVerified, setPhoneVerified] = useState(() => initialCache?.phoneVerified ?? false);
+  const [twoFactorEnabled, setTwoFactorEnabled] = useState(() => initialCache?.twoFactorEnabled ?? false);
+  const [hasTOTPSecret, setHasTOTPSecret] = useState(() => initialCache?.hasTOTPSecret ?? false);
+  const [twoFactorMode, setTwoFactorMode] = useState<'loose' | 'smart' | 'strict'>(() => initialCache?.twoFactorMode ?? 'strict');
+  const [is2FAForced, setIs2FAForced] = useState(() => initialCache?.is2FAForced ?? false);
+  const [emailBoundAt, setEmailBoundAt] = useState<string | null>(() => initialCache?.emailBoundAt ?? null);
+  const [phoneBoundAt, setPhoneBoundAt] = useState<string | null>(() => initialCache?.phoneBoundAt ?? null);
+  const [createdAt, setCreatedAt] = useState<string | null>(() => initialCache?.createdAt ?? null);
+  const [passkeys, setPasskeys] = useState<Passkey[]>(() => initialCache?.passkeys ?? []);
+  const [sessionCount, setSessionCount] = useState<number>(() => initialCache?.sessionCount ?? 0);
+  const [recentLogs, setRecentLogs] = useState<LogRow[]>(() => initialCache?.recentLogs ?? []);
+  const [totalLogs, setTotalLogs] = useState<number>(() => initialCache?.totalLogs ?? 0);
 
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
@@ -102,25 +127,52 @@ export default function SecurityPage() {
         fetch('/api/user/sessions', { credentials: 'include' }),
         fetch('/api/user/logs?page=1&page_size=3', { credentials: 'include' }),
       ]);
+      let nextPasskeys: Passkey[] = [];
+      let nextSessionCount = 0;
+      let nextLogs: LogRow[] = [];
+      let nextTotalLogs = 0;
       if (passkeysRes.ok) {
         const d = await passkeysRes.json();
-        setPasskeys(Array.isArray(d) ? d : []);
+        nextPasskeys = Array.isArray(d) ? d : [];
+        setPasskeys(nextPasskeys);
       }
       if (sessionsRes.ok) {
         const d = await sessionsRes.json();
-        setSessionCount(Array.isArray(d.sessions) ? d.sessions.length : 0);
+        nextSessionCount = Array.isArray(d.sessions) ? d.sessions.length : 0;
+        setSessionCount(nextSessionCount);
       }
       if (logsRes.ok) {
         const d = await logsRes.json();
-        setRecentLogs(Array.isArray(d.logs) ? d.logs : []);
-        setTotalLogs(typeof d.total === 'number' ? d.total : 0);
+        nextLogs = Array.isArray(d.logs) ? d.logs : [];
+        nextTotalLogs = typeof d.total === 'number' ? d.total : 0;
+        setRecentLogs(nextLogs);
+        setTotalLogs(nextTotalLogs);
       }
+      writePageCache<SecurityPageCache>(userId, 'security', {
+        username: p.username || '',
+        email: p.email || '',
+        phone: p.phone || '',
+        hasPassword: Boolean(p.has_password),
+        emailVerified: Boolean(p.email_verified),
+        phoneVerified: Boolean(p.phone_verified),
+        twoFactorEnabled: Boolean(p.two_factor_enabled),
+        hasTOTPSecret: Boolean(p.has_totp_secret),
+        twoFactorMode: p.two_factor_mode || 'strict',
+        is2FAForced: Boolean(p.is_2fa_forced),
+        emailBoundAt: p.email_bound_at || null,
+        phoneBoundAt: p.phone_bound_at || null,
+        createdAt: p.created_at || null,
+        passkeys: nextPasskeys,
+        sessionCount: nextSessionCount,
+        recentLogs: nextLogs,
+        totalLogs: nextTotalLogs,
+      });
     } catch {
       // 静默忽略网络抖动
     } finally {
       setLoading(false);
     }
-  }, [router]);
+  }, [router, userId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -226,15 +278,13 @@ export default function SecurityPage() {
   const is2FAActive = (twoFactorEnabled && twoFactorMode !== 'loose') || is2FAForced;
 
   if (loading) {
-    return (
-      <div className="flex min-h-[50dvh] items-center justify-center">
-        <Spinner size="lg" />
-      </div>
-    );
+    return <SecuritySkeleton />;
   }
 
+  const ringOffset = 113.1 * (1 - securityScore / 100);
+
   return (
-    <div className="mx-auto w-full max-w-[700px] pb-8 pt-2">
+    <div className={initialCache ? 'mx-auto w-full max-w-[700px] pb-8 pt-2' : 'anim-content-reveal mx-auto w-full max-w-[700px] pb-8 pt-2'}>
       {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
 
       <h1 className="text-[clamp(26px,3vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
@@ -268,7 +318,9 @@ export default function SecurityPage() {
                   strokeWidth="4"
                   strokeLinecap="round"
                   strokeDasharray="113.1"
-                  strokeDashoffset={113.1 * (1 - securityScore / 100)}
+                  strokeDashoffset={ringOffset}
+                  className="anim-score-ring"
+                  style={{ '--score-offset': ringOffset } as CSSProperties}
                 />
               </svg>
               <span className="tnum absolute text-[11px] font-semibold text-[var(--ink-1)]">
@@ -329,10 +381,10 @@ export default function SecurityPage() {
 
           <Link
             href="/logs"
-            className="m3-seg-item flex items-center justify-between gap-3 px-5 py-3.5 text-[14px] font-medium text-[var(--ink-1)] hover:bg-[var(--bg-hover)]/45"
+            className="m3-seg-item group flex items-center justify-between gap-3 px-5 py-3.5 text-[14px] font-medium text-[var(--ink-1)] transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.993]"
           >
             <span>查看全部安全活动</span>
-            <span className="tnum inline-flex h-6 min-w-6 items-center justify-center rounded-[8px] border border-[var(--border-default)] px-2 text-[12px] font-medium text-[var(--ink-2)]">
+            <span className="tnum inline-flex h-6 min-w-6 items-center justify-center rounded-[8px] border border-[var(--border-default)] px-2 text-[12px] font-medium text-[var(--ink-2)] transition-transform duration-150 group-hover:translate-x-0.5">
               {totalLogs}
             </span>
           </Link>
@@ -457,7 +509,7 @@ export default function SecurityPage() {
           <button
             type="button"
             onClick={openPasskeyManage}
-            className="m3-seg-item flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left hover:bg-[var(--bg-hover)]/45"
+            className="m3-seg-item group flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.993]"
           >
             <Icon icon="lucide:fingerprint" width={20} height={20} className="shrink-0 text-[var(--ink-2)]" />
             <div className="min-w-0 flex-1">
@@ -470,14 +522,14 @@ export default function SecurityPage() {
                 )}
               </div>
             </div>
-            <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)]" />
+            <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5" />
           </button>
 
           {/* 账号密码 */}
           <button
             type="button"
             onClick={() => setShowPasswordModal(true)}
-            className="m3-seg-item flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left hover:bg-[var(--bg-hover)]/45"
+            className="m3-seg-item group flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.993]"
           >
             <Icon icon="lucide:lock-keyhole" width={20} height={20} className="shrink-0 text-[var(--ink-2)]" />
             <div className="min-w-0 flex-1">
@@ -486,13 +538,13 @@ export default function SecurityPage() {
                 {hasPassword ? '已设置 · 点击修改登录密码' : '尚未设置 · 点击立即设置'}
               </div>
             </div>
-            <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)]" />
+            <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5" />
           </button>
 
           {/* 活跃设备与会话 */}
           <Link
             href="/sessions"
-            className="m3-seg-item flex w-full items-center gap-4 px-5 py-4 hover:bg-[var(--bg-hover)]/45"
+            className="m3-seg-item group flex w-full items-center gap-4 px-5 py-4 transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.993]"
           >
             <Icon icon="lucide:monitor-smartphone" width={20} height={20} className="shrink-0 text-[var(--ink-2)]" />
             <div className="min-w-0 flex-1">
@@ -501,7 +553,7 @@ export default function SecurityPage() {
                 当前共 {sessionCount} 个活跃会话，点击查看并随时下线陌生设备
               </div>
             </div>
-            <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)]" />
+            <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5" />
           </Link>
         </div>
       </section>
