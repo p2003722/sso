@@ -126,11 +126,14 @@ type SMTPConfig struct {
 
 // SMSConfig holds SMS provider configuration.
 type SMSConfig struct {
-	Provider     string
-	AccessKey    string
-	AccessSecret string
-	SignName     string
-	TemplateCode string
+	Provider       string
+	AccessKey      string
+	AccessSecret   string
+	SignName       string
+	TemplateCode   string
+	TemplateParam  string // 可选：模板参数 JSON 映射（环境变量 SMS_TEMPLATE_PARAM）
+	ExpireMinutes  int    // 可选：验证码有效分钟数 1~60，默认 5（环境变量 SMS_CODE_EXPIRE_MINUTES）
+	PNVSSchemeName string // 可选：阿里云 PNVS 认证方案名，留空使用默认方案（环境变量 SMS_PNVS_SCHEME_NAME）
 }
 
 // Load reads .env file and populates a Config struct.
@@ -388,15 +391,26 @@ func Load() (*Config, error) {
 			HeloHost: strings.TrimSpace(getEnv("SMTP_HELO_HOST", "")),
 		},
 		SMS: SMSConfig{
-			Provider:     getEnv("SMS_PROVIDER", "aliyun"),
-			AccessKey:    getEnv("SMS_ACCESS_KEY", ""),
-			AccessSecret: getEnv("SMS_ACCESS_SECRET", ""),
-			SignName:     getEnv("SMS_SIGN_NAME", ""),
-			TemplateCode: getEnv("SMS_TEMPLATE_CODE", ""),
+			Provider:       getEnv("SMS_PROVIDER", "aliyun_sms"),
+			AccessKey:      getEnv("SMS_ACCESS_KEY", ""),
+			AccessSecret:   getEnv("SMS_ACCESS_SECRET", ""),
+			SignName:       getEnv("SMS_SIGN_NAME", ""),
+			TemplateCode:   getEnv("SMS_TEMPLATE_CODE", ""),
+			TemplateParam:  strings.TrimSpace(getEnv("SMS_TEMPLATE_PARAM", "")),
+			ExpireMinutes:  parseSMSExpireMinutes(getEnvInt("SMS_CODE_EXPIRE_MINUTES", 5)),
+			PNVSSchemeName: strings.TrimSpace(getEnv("SMS_PNVS_SCHEME_NAME", "")),
 		},
 	}
 
 	return cfg, nil
+}
+
+// parseSMSExpireMinutes 归一化短信验证码有效期（1~60 分钟），越界时回落至默认值 5 分钟。
+func parseSMSExpireMinutes(v int) int {
+	if v < 1 || v > 60 {
+		return 5
+	}
+	return v
 }
 
 // loadOrGenerateRSAKey loads an RSA private key from the given PEM file.

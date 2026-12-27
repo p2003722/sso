@@ -2013,15 +2013,22 @@ func (h *AuthHandler) Get2FAMethods(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	accountLabel := user.Username
-	if user.Email != "" {
-		accountLabel = user.Email
+	// 严禁在未完成两步验证的 2FA 界面将完整邮箱直接暴露为 account_label
+	accountLabel := strings.TrimSpace(user.Username)
+	if accountLabel == "" {
+		if user.Email != "" {
+			accountLabel = MaskEmail(user.Email)
+		} else if user.Phone != "" {
+			accountLabel = MaskPhone(user.Phone)
+		}
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"methods":          methods,
 		"masked_phone":     MaskPhone(user.Phone),
 		"masked_email":     MaskEmail(user.Email),
+		"phone_mask":       BuildPhoneMaskParts(user.Phone),
+		"email_mask":       BuildEmailMaskParts(user.Email),
 		"has_passkey":      hasPasskey,
 		"has_backup_codes": hasBackupCodes,
 		"account_label":    accountLabel,
@@ -2036,6 +2043,7 @@ func (h *AuthHandler) Send2FACode(w http.ResponseWriter, r *http.Request) {
 		UserID    string `json:"user_id"`
 		TempToken string `json:"temp_token"`
 		Method    string `json:"method"` // "phone" | "email"
+		Target    string `json:"target"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
@@ -2082,9 +2090,19 @@ func (h *AuthHandler) Send2FACode(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	target := strings.TrimSpace(req.Target)
+	if currentUser == nil && target == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请先补全已绑定的联系方式"})
+		return
+	}
+
 	if req.Method == "phone" {
 		if user.Phone == "" || !user.PhoneVerified {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "用户未绑定或验证手机号"})
+			return
+		}
+		if target != "" && target != strings.TrimSpace(user.Phone) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "该手机号与当前账号绑定的手机号不一致"})
 			return
 		}
 		if err := h.smsService.SendVerificationCode(user.Phone, "2fa_sms"); err != nil {
@@ -2094,6 +2112,10 @@ func (h *AuthHandler) Send2FACode(w http.ResponseWriter, r *http.Request) {
 	} else if req.Method == "email" {
 		if user.Email == "" || !user.EmailVerified {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "用户未绑定或验证邮箱"})
+			return
+		}
+		if target != "" && !strings.EqualFold(target, strings.TrimSpace(user.Email)) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "该邮箱与当前账号绑定的邮箱不一致"})
 			return
 		}
 		if err := h.emailService.SendVerificationCode(user.Email, "2fa_email"); err != nil {

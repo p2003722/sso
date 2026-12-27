@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -39,13 +40,16 @@ func setupTwoFAMethodsTestEnv(t *testing.T) (*AuthHandler, *service.AuthService,
 		&database.Session{},
 		&database.AuditLog{},
 		&database.SystemSetting{},
+		&database.VerificationCode{},
 	); err != nil {
 		t.Fatalf("自动迁移失败: %v", err)
 	}
 
 	ipSvc := service.NewIPService("", "")
 	authSvc := service.NewAuthService(db, time.Hour, ipSvc)
-	h := NewAuthHandler(authSvc, nil, nil, nil, db, &config.Config{})
+	emailSvc := service.NewEmailService(db, config.SMTPConfig{})
+	smsSvc := service.NewSMSService(db, config.SMSConfig{})
+	h := NewAuthHandler(authSvc, nil, emailSvc, smsSvc, db, &config.Config{})
 	return h, authSvc, db
 }
 
@@ -106,11 +110,46 @@ func TestGet2FAMethods(t *testing.T) {
 	if resp1["has_backup_codes"] != false {
 		t.Fatalf("无备份码用户期望 has_backup_codes=false，实际 %v", resp1["has_backup_codes"])
 	}
-	if resp1["account_label"] != "admin@sso.local" {
-		t.Fatalf("account_label 期望邮箱，实际 %v", resp1["account_label"])
+	if resp1["account_label"] != "mailuser" {
+		t.Fatalf("account_label 不应暴露明文邮箱，期望用户名 mailuser，实际 %v", resp1["account_label"])
+	}
+	if resp1["email_mask"] == nil {
+		t.Fatalf("期望返回结构化 email_mask，实际 %+v", resp1)
 	}
 	if resp1["masked_email"] == "" || resp1["masked_email"] == "admin@sso.local" {
 		t.Fatalf("masked_email 必须脱敏，实际 %v", resp1["masked_email"])
+	}
+
+	// 1b. 未登录态 Send2FACode 必须补全完整目标（空 target 拒绝，错误 target 统一提示不一致）
+	_, _, err := authSvc.Login("mailuser", "StrongPass@2026", "127.0.0.1", "TestUA", deviceID)
+	var tfErr *service.TwoFactorError
+	if !errors.As(err, &tfErr) {
+		t.Fatalf("期望登录触发 TwoFactorError，实际 err=%v", err)
+	}
+	postSend2FA := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/2fa/send-code", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(&http.Cookie{Name: "device_id", Value: signedDeviceID})
+		rec := httptest.NewRecorder()
+		h.Send2FACode(rec, req)
+		return rec
+	}
+	recEmpty := postSend2FA(`{"user_id":"` + tfErr.UserID + `","temp_token":"` + tfErr.TempToken + `","method":"email"}`)
+	if recEmpty.Code != http.StatusBadRequest {
+		t.Fatalf("未登录态空 target 发送 2FA 码期望 400，实际 %d body=%s", recEmpty.Code, recEmpty.Body.String())
+	}
+	recWrong := postSend2FA(`{"user_id":"` + tfErr.UserID + `","temp_token":"` + tfErr.TempToken + `","method":"email","target":"wrong@gmail.com"}`)
+	if recWrong.Code != http.StatusBadRequest {
+		t.Fatalf("未登录态错误 target 发送 2FA 码期望 400，实际 %d body=%s", recWrong.Code, recWrong.Body.String())
+	}
+	var wrongBody map[string]string
+	_ = json.Unmarshal(recWrong.Body.Bytes(), &wrongBody)
+	if wrongBody["error"] != "该邮箱与当前账号绑定的邮箱不一致" {
+		t.Fatalf("错误提示不符合预期: %v", wrongBody)
+	}
+	recOK := postSend2FA(`{"user_id":"` + tfErr.UserID + `","temp_token":"` + tfErr.TempToken + `","method":"email","target":"admin@sso.local"}`)
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("未登录态补全正确邮箱发送 2FA 码期望 200，实际 %d body=%s", recOK.Code, recOK.Body.String())
 	}
 
 	// 2. 绑定 TOTP 且存在可用备份恢复码

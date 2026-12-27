@@ -325,6 +325,7 @@ func New(
 			// System settings
 			r.Get("/system-settings", adminHandler.GetSystemSettings)
 			r.Put("/system-settings", adminHandler.UpdateSystemSettings)
+			r.Post("/sms/test", adminHandler.TestSMS)
 
 			// AI 运维：安全巡检报告 + 对话式助手（写操作经二段确认）
 			r.Get("/ai/report", aiHandler.Report)

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, Suspense, type FormEvent } from 'react';
+import { useState, useEffect, useRef, useCallback, Suspense, type FormEvent } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 import { Icon } from '@iconify/react';
@@ -9,6 +9,8 @@ import Button from '@/components/ui/Button';
 import PasswordStrength from '@/components/ui/PasswordStrength';
 import Skeleton from '@/components/ui/Skeleton';
 import RegisterAvatarPicker, { type RegisterAvatarMode } from '@/components/auth/RegisterAvatarPicker';
+import MaskedContactChallenge from '@/components/auth/MaskedContactChallenge';
+import type { EmailMaskParts, PhoneMaskParts } from '@/lib/masked-contact';
 import { validatePasswordPolicy } from '@/lib/password';
 import { useAuth } from '@/hooks/useAuth';
 import {
@@ -124,6 +126,12 @@ function SocialBindContent() {
   const [twoFactorCode, setTwoFactorCode] = useState('');
   const [maskedPhone, setMaskedPhone] = useState('');
   const [maskedEmail, setMaskedEmail] = useState('');
+  const [twoFactorPhoneMask, setTwoFactorPhoneMask] = useState<PhoneMaskParts | null>(null);
+  const [twoFactorEmailMask, setTwoFactorEmailMask] = useState<EmailMaskParts | null>(null);
+  const [twoFactorChallengeStep, setTwoFactorChallengeStep] = useState<'complete' | 'otp'>('complete');
+  const [twoFactorChallengeTarget, setTwoFactorChallengeTarget] = useState('');
+  const [twoFactorChallengeReady, setTwoFactorChallengeReady] = useState(false);
+  const [twoFactorVerifiedTarget, setTwoFactorVerifiedTarget] = useState('');
   const [countdown, setCountdown] = useState(0);
   const [sendingCode, setSendingCode] = useState(false);
 
@@ -243,7 +251,24 @@ function SocialBindContent() {
     }
   };
 
-  const handleSend2FACode = async () => {
+  const handle2FAChallengeStateChange = useCallback((fullTarget: string, isComplete: boolean) => {
+    setTwoFactorChallengeTarget(fullTarget);
+    setTwoFactorChallengeReady(isComplete);
+  }, []);
+
+  const handleSend2FACode = async (targetOverride?: string, advanceToOtp = false) => {
+    const target = (
+      targetOverride ?? (advanceToOtp ? twoFactorChallengeTarget : twoFactorVerifiedTarget)
+    ).trim();
+    if (advanceToOtp && (!twoFactorChallengeReady || !target)) {
+      setError(selectedMethod === 'phone' ? '请先补全完整的手机号码' : '请先补全完整的邮箱地址');
+      return;
+    }
+    if (!target) {
+      setError('请返回重新核对绑定信息后再获取验证码');
+      return;
+    }
+
     setError('');
     setSendingCode(true);
     try {
@@ -255,11 +280,17 @@ function SocialBindContent() {
           user_id: twoFactorUserId,
           temp_token: twoFactorTempToken,
           method: selectedMethod,
+          target,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '验证码发送失败');
+      setTwoFactorVerifiedTarget(target);
       setCountdown(60);
+      if (advanceToOtp) {
+        setTwoFactorCode('');
+        setTwoFactorChallengeStep('otp');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : '发送失败，请重试');
     } finally {
@@ -445,7 +476,13 @@ function SocialBindContent() {
           setTwoFactorMethods(avMethods);
           setMaskedPhone(methodsData.masked_phone || '');
           setMaskedEmail(methodsData.masked_email || '');
-          if (avMethods.length > 0) setSelectedMethod(avMethods[0]);
+          setTwoFactorPhoneMask(methodsData.phone_mask || null);
+          setTwoFactorEmailMask(methodsData.email_mask || null);
+          if (avMethods.length > 0) {
+            setSelectedMethod(avMethods[0]);
+            setTwoFactorChallengeStep(avMethods[0] === 'totp' ? 'otp' : 'complete');
+            setTwoFactorVerifiedTarget('');
+          }
         }
         setBusy(false);
         setLoading(false);
@@ -990,7 +1027,18 @@ function SocialBindContent() {
           </TabsPrimitive.Content>
         </TabsPrimitive.Root>
       ) : (
-        <form onSubmit={handleBindExist} noValidate className="flex flex-1 flex-col justify-between">
+        <form
+          onSubmit={(e) => {
+            if (selectedMethod !== 'totp' && twoFactorChallengeStep === 'complete') {
+              e.preventDefault();
+              void handleSend2FACode(twoFactorChallengeTarget, true);
+              return;
+            }
+            void handleBindExist(e);
+          }}
+          noValidate
+          className="flex flex-1 flex-col justify-between"
+        >
           <div className="flex flex-col gap-5">
             {twoFactorMethods.length > 1 && (
               <div className="flex flex-wrap gap-2">
@@ -1000,6 +1048,8 @@ function SocialBindContent() {
                     type="button"
                     onClick={() => {
                       setSelectedMethod(m);
+                      setTwoFactorChallengeStep(m === 'totp' ? 'otp' : 'complete');
+                      setTwoFactorVerifiedTarget('');
                       setTwoFactorCode('');
                       setError('');
                     }}
@@ -1016,44 +1066,75 @@ function SocialBindContent() {
               </div>
             )}
 
-            {selectedMethod !== 'totp' && (maskedPhone || maskedEmail) && (
-              <p className="text-[13.5px] leading-relaxed text-[var(--ink-2)]">
-                验证码将发送至{' '}
-                <span className="tnum font-medium text-[var(--ink-1)]">
-                  {selectedMethod === 'phone' ? maskedPhone : maskedEmail}
-                </span>
-              </p>
-            )}
+            {selectedMethod !== 'totp' && twoFactorChallengeStep === 'complete' ? (
+              <MaskedContactChallenge
+                key={`${selectedMethod}-${twoFactorUserId}`}
+                mode={selectedMethod === 'phone' ? 'phone' : 'email'}
+                emailMask={twoFactorEmailMask}
+                maskedEmail={maskedEmail}
+                phoneMask={twoFactorPhoneMask}
+                maskedPhone={maskedPhone}
+                error={error || undefined}
+                onClearError={() => setError('')}
+                onStateChange={handle2FAChallengeStateChange}
+              />
+            ) : (
+              <>
+                {selectedMethod !== 'totp' && (maskedPhone || maskedEmail) && (
+                  <p className="text-[13.5px] leading-relaxed text-[var(--ink-2)]">
+                    验证码已发送至{' '}
+                    <span className="tnum font-medium text-[var(--ink-1)]">
+                      {selectedMethod === 'phone' ? maskedPhone : maskedEmail}
+                    </span>
+                  </p>
+                )}
 
-            <div className="flex items-start gap-2.5">
-              <div className="min-w-0 flex-1">
-                <M3TextField
-                  ref={twoFactorCodeRef}
-                  label={selectedMethod === 'totp' ? '6 位动态验证码' : '6 位验证码'}
-                  name="otp"
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  enterKeyHint="done"
-                  value={twoFactorCode}
-                  onChange={(e) => setTwoFactorCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  className="tnum font-mono tracking-[0.14em]"
-                  autoFocus
-                />
-              </div>
-              {selectedMethod !== 'totp' && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  disabled={countdown > 0 || sendingCode}
-                  onClick={handleSend2FACode}
-                  className="tnum h-14 min-w-[108px] shrink-0 rounded-[4px]"
-                >
-                  {sendingCode ? '发送中…' : countdown > 0 ? `${countdown}s` : '获取验证码'}
-                </Button>
-              )}
-            </div>
+                <div className="flex items-start gap-2.5">
+                  <div className="min-w-0 flex-1">
+                    <M3TextField
+                      ref={twoFactorCodeRef}
+                      label={selectedMethod === 'totp' ? '6 位动态验证码' : '6 位验证码'}
+                      name="otp"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      enterKeyHint="done"
+                      value={twoFactorCode}
+                      onChange={(e) => setTwoFactorCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      className="tnum font-mono tracking-[0.14em]"
+                      autoFocus
+                    />
+                  </div>
+                  {selectedMethod !== 'totp' && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={countdown > 0 || sendingCode}
+                      onClick={() => void handleSend2FACode(twoFactorVerifiedTarget, false)}
+                      className="tnum h-14 min-w-[100px] shrink-0 rounded-[4px]"
+                    >
+                      {sendingCode ? '发送中…' : countdown > 0 ? `${countdown}s` : '重新获取'}
+                    </Button>
+                  )}
+                </div>
+
+                {selectedMethod !== 'totp' && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError('');
+                        setTwoFactorChallengeStep('complete');
+                      }}
+                      className="g-inline-link text-[13px]"
+                    >
+                      返回重新核对{selectedMethod === 'phone' ? '手机号' : '邮箱'}
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
           </div>
 
           <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-8">
@@ -1063,6 +1144,7 @@ function SocialBindContent() {
                 setError('');
                 setRequires2FA(false);
                 setTwoFactorCode('');
+                setTwoFactorVerifiedTarget('');
               }}
               className="-ml-3.5 cursor-pointer rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
             >
@@ -1072,10 +1154,18 @@ function SocialBindContent() {
               type="submit"
               variant="primary"
               size="md"
-              disabled={loading}
-              className="h-10 min-w-[88px] px-6"
+              disabled={
+                loading ||
+                sendingCode ||
+                (selectedMethod !== 'totp' &&
+                  twoFactorChallengeStep === 'complete' &&
+                  !twoFactorChallengeReady)
+              }
+              className="h-10 min-w-[104px] px-6"
             >
-              核验并绑定
+              {selectedMethod !== 'totp' && twoFactorChallengeStep === 'complete'
+                ? '获取验证码'
+                : '核验并绑定'}
             </Button>
           </div>
         </form>

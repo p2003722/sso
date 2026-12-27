@@ -29,10 +29,16 @@ type AdminHandler struct {
 	oauthService   *service.OAuthService
 	miniappService *service.MiniAppService
 	authService    *service.AuthService
+	smsService     *service.SMSService
 	db             *gorm.DB
 	cfg            *config.Config
 	ipService      *service.IPService
 	tokenService   *service.TokenService
+}
+
+// SetSMSService 注入短信服务实例，用于管理端在线测试短信发送。
+func (h *AdminHandler) SetSMSService(s *service.SMSService) {
+	h.smsService = s
 }
 
 // NewAdminHandler creates a new AdminHandler.
@@ -897,6 +903,27 @@ func (h *AdminHandler) GetSystemSettings(w http.ResponseWriter, r *http.Request)
 	if _, ok := res[service.SettingPayGateSecret]; !ok && h.cfg.PayGate.QuerySecret != "" {
 		res[service.SettingPayGateSecret] = MaskSecret(h.cfg.PayGate.QuerySecret)
 	}
+	if v, ok := res[service.SettingSMSProvider]; ok {
+		if norm := service.NormalizeSMSProvider(v); norm != "" {
+			res[service.SettingSMSProvider] = norm
+		}
+	} else {
+		if norm := service.NormalizeSMSProvider(h.cfg.SMS.Provider); norm != "" {
+			res[service.SettingSMSProvider] = norm
+		} else {
+			res[service.SettingSMSProvider] = service.SMSProviderNone
+		}
+	}
+	if v, ok := res[service.SettingSMSExpireMinutes]; !ok || strings.TrimSpace(v) == "" {
+		exp := h.cfg.SMS.ExpireMinutes
+		if exp < 1 || exp > 60 {
+			exp = 5
+		}
+		res[service.SettingSMSExpireMinutes] = strconv.Itoa(exp)
+	}
+	if _, ok := res[service.SettingSMSAccessSecret]; !ok && h.cfg.SMS.AccessSecret != "" {
+		res[service.SettingSMSAccessSecret] = MaskSecret(h.cfg.SMS.AccessSecret)
+	}
 
 	writeJSON(w, http.StatusOK, res)
 }
@@ -1005,6 +1032,42 @@ func (h *AdminHandler) UpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 					return fmt.Errorf("支付网关地址必须是合法的 http/https URL")
 				}
 				val = trimmed
+			}
+
+			if key == service.SettingSMSProvider {
+				norm := service.NormalizeSMSProvider(val)
+				if norm == "" {
+					return fmt.Errorf("无效的短信服务商，仅支持 none、aliyun_sms 或 aliyun_pnvs")
+				}
+				val = norm
+			}
+
+			if key == service.SettingSMSExpireMinutes && strings.TrimSpace(val) != "" {
+				mins, err := strconv.Atoi(strings.TrimSpace(val))
+				if err != nil || mins < 1 || mins > 60 {
+					return fmt.Errorf("短信验证码有效时长必须是 1 至 60 之间的整数（分钟）")
+				}
+				val = strconv.Itoa(mins)
+			}
+
+			if key == service.SettingSMSTemplateParam {
+				if err := service.ValidateSMSTemplateParamSetting(val); err != nil {
+					return err
+				}
+				val = strings.TrimSpace(val)
+			}
+
+			// 阿里云短信 AccessKey Secret：留空或含掩码字符 * 时保持原值不覆盖，输入 clear 清除。
+			if key == service.SettingSMSAccessSecret {
+				trimmed := strings.TrimSpace(val)
+				if trimmed == "" || strings.Contains(trimmed, "*") {
+					continue
+				}
+				if trimmed == "clear" {
+					val = ""
+				} else {
+					val = service.EncryptSecretWithKey(h.cfg.EncryptionKey, trimmed)
+				}
 			}
 
 			// 全局微信小程序 AppSecret / LLM API Key / PayGate 服务间密钥：AES-256-GCM 加密存储；
@@ -1965,4 +2028,68 @@ func (h *AdminHandler) maskSensitiveSettings(res map[string]string) {
 	if v, ok := res[service.SettingPayGateSecret]; ok && v != "" {
 		res[service.SettingPayGateSecret] = MaskSecret(service.DecryptSecretWithKey(h.cfg.EncryptionKey, v))
 	}
+	if v, ok := res[service.SettingSMSAccessSecret]; ok && v != "" {
+		res[service.SettingSMSAccessSecret] = MaskSecret(service.DecryptSecretWithKey(h.cfg.EncryptionKey, v))
+	}
+}
+
+// TestSMS 处理 POST /api/admin/sms/test，允许管理员使用表单当前配置向测试手机号真实下发一条验证码短信。
+func (h *AdminHandler) TestSMS(w http.ResponseWriter, r *http.Request) {
+	if h.smsService == nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "短信服务未初始化"})
+		return
+	}
+
+	var req struct {
+		Phone          string  `json:"phone"`
+		Provider       string  `json:"provider"`
+		AccessKey      string  `json:"access_key"`
+		AccessSecret   string  `json:"access_secret"`
+		SignName       string  `json:"sign_name"`
+		TemplateCode   string  `json:"template_code"`
+		TemplateParam  *string `json:"template_param"`
+		ExpireMinutes  int     `json:"expire_minutes"`
+		PNVSSchemeName *string `json:"pnvs_scheme_name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
+		return
+	}
+
+	preview, err := h.smsService.SendTestSMS(service.TestSMSParams{
+		Phone:          req.Phone,
+		Provider:       req.Provider,
+		AccessKey:      req.AccessKey,
+		AccessSecret:   req.AccessSecret,
+		SignName:       req.SignName,
+		TemplateCode:   req.TemplateCode,
+		TemplateParam:  req.TemplateParam,
+		ExpireMinutes:  req.ExpireMinutes,
+		PNVSSchemeName: req.PNVSSchemeName,
+	})
+
+	currentUser := middleware.UserFromContext(r.Context())
+	if currentUser != nil && h.userService != nil {
+		maskedPhone := "****"
+		if norm, pErr := service.NormalizeCNPhone(req.Phone); pErr == nil && len(norm) == 11 {
+			maskedPhone = norm[:3] + "****" + norm[7:]
+		}
+		h.userService.LogAudit(currentUser.ID, "admin_test_sms", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"provider":      service.NormalizeSMSProvider(req.Provider),
+			"phone":         maskedPhone,
+			"sign_name":     strings.TrimSpace(req.SignName),
+			"template_code": strings.TrimSpace(req.TemplateCode),
+			"success":       err == nil,
+		})
+	}
+
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{
+		"message":       "测试短信已成功提交至阿里云网关，请留意手机查收",
+		"param_preview": preview,
+	})
 }

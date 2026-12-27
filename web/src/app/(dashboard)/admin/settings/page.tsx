@@ -314,6 +314,97 @@ const getHelpContent = (provider: string) => {
 };
 
 type SettingTab = 'oauth' | 'ip2region' | 'security' | 'smtp' | 'sms' | 'miniapp' | 'paygate' | 'verifications';
+type SmsProviderKey = 'aliyun_sms' | 'aliyun_pnvs' | 'none';
+type SmsParamMode = 'single' | 'code_and_min' | 'code_and_fixed';
+
+const DEFAULT_SMS_SINGLE_PARAM = '{"code":"{{code}}"}';
+const DEFAULT_SMS_PNVS_PARAM = '{"code":"{{code}}","min":"{{min}}"}';
+
+function normalizeSmsProvider(raw?: string): SmsProviderKey {
+  const v = (raw || '').trim().toLowerCase();
+  if (v === 'aliyun' || v === 'aliyun_sms') return 'aliyun_sms';
+  if (v === 'aliyun_pnvs') return 'aliyun_pnvs';
+  return 'none';
+}
+
+interface ParsedSmsParamState {
+  mode: SmsParamMode;
+  codeKey: string;
+  secondKey: string;
+  secondFixedValue: string;
+}
+
+function parseSmsTemplateParam(raw: string | undefined, provider: SmsProviderKey): ParsedSmsParamState {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) {
+    return {
+      mode: provider === 'aliyun_pnvs' ? 'code_and_min' : 'single',
+      codeKey: 'code',
+      secondKey: 'min',
+      secondFixedValue: '',
+    };
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('not object');
+    }
+    const entries = Object.entries(parsed).map(([k, v]) => [k, String(v ?? '')] as const);
+    if (entries.length === 0) {
+      return {
+        mode: provider === 'aliyun_pnvs' ? 'code_and_min' : 'single',
+        codeKey: 'code',
+        secondKey: 'min',
+        secondFixedValue: '',
+      };
+    }
+    const codeEntry = entries.find(([, v]) => v.includes('{{code}}') || v.includes('${code}')) || entries[0];
+    const codeKey = codeEntry[0] || 'code';
+    const others = entries.filter(([k]) => k !== codeKey);
+    if (others.length === 0) {
+      return { mode: 'single', codeKey, secondKey: 'min', secondFixedValue: '' };
+    }
+    const [secondKey, secondVal] = others[0];
+    if (secondVal === '{{min}}' || secondVal === '${min}') {
+      return { mode: 'code_and_min', codeKey, secondKey, secondFixedValue: '' };
+    }
+    return { mode: 'code_and_fixed', codeKey, secondKey, secondFixedValue: secondVal };
+  } catch {
+    return {
+      mode: provider === 'aliyun_pnvs' ? 'code_and_min' : 'single',
+      codeKey: 'code',
+      secondKey: 'min',
+      secondFixedValue: '',
+    };
+  }
+}
+
+function buildSmsTemplateParamJson(
+  mode: SmsParamMode,
+  codeKey: string,
+  secondKey: string,
+  secondFixedValue: string,
+): string {
+  const k1 = codeKey.trim() || 'code';
+  if (mode === 'single') {
+    return JSON.stringify({ [k1]: '{{code}}' });
+  }
+  const k2 = secondKey.trim() || (mode === 'code_and_min' ? 'min' : 'param2');
+  if (mode === 'code_and_min') {
+    return JSON.stringify({ [k1]: '{{code}}', [k2]: '{{min}}' });
+  }
+  return JSON.stringify({ [k1]: '{{code}}', [k2]: secondFixedValue });
+}
+
+function buildSmsParamPreview(rawTemplate: string, expireMinutes: string): string {
+  const mins = Math.min(60, Math.max(1, Number.parseInt(expireMinutes || '5', 10) || 5));
+  const source = rawTemplate.trim() || DEFAULT_SMS_SINGLE_PARAM;
+  return source
+    .replaceAll('{{code}}', '839201')
+    .replaceAll('${code}', '839201')
+    .replaceAll('{{min}}', String(mins))
+    .replaceAll('${min}', String(mins));
+}
 
 export default function AdminSettingsPage() {
   const router = useRouter();
@@ -580,6 +671,16 @@ export default function AdminSettingsPage() {
   const [miniappSecretInput, setMiniappSecretInput] = useState('');
   // PayGate 查询签名密钥的输入框内容：后端只回传掩码，独立持有避免掩码覆盖真实密钥。
   const [paygateSecretInput, setPaygateSecretInput] = useState('');
+  // 阿里云短信 AccessKey Secret 独立输入状态：后端只回传掩码，留空表示不修改。
+  const [smsSecretInput, setSmsSecretInput] = useState('');
+  // 在线测试短信状态
+  const [testSmsPhone, setTestSmsPhone] = useState('');
+  const [testingSms, setTestingSms] = useState(false);
+  const [testSmsFeedback, setTestSmsFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+    paramPreview?: string;
+  } | null>(null);
   const [loadingSettings, setLoadingSettings] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [customExpiry, setCustomExpiry] = useState('');
@@ -619,20 +720,42 @@ export default function AdminSettingsPage() {
 
     try {
       setSavingSettings(true);
+      const payload: Record<string, string> = {
+        ...systemSettings,
+        session_expiry: expiry,
+      };
+      // 掩码值不回传：只有用户实际输入了内容才提交密钥
+      if (activeTab === 'miniapp') {
+        payload.wechat_miniapp_app_secret = miniappSecretInput.trim();
+      }
+      if (activeTab === 'paygate') {
+        payload.paygate_query_secret = paygateSecretInput.trim();
+      }
+      if (activeTab === 'sms') {
+        const provider = normalizeSmsProvider(systemSettings.sms_provider);
+        payload.sms_provider = provider;
+        payload.sms_code_expire_minutes = String(
+          Math.min(60, Math.max(1, Number.parseInt(systemSettings.sms_code_expire_minutes || '5', 10) || 5)),
+        );
+        if (provider !== 'none' && !(payload.sms_template_param || '').trim()) {
+          payload.sms_template_param =
+            provider === 'aliyun_pnvs' ? DEFAULT_SMS_PNVS_PARAM : DEFAULT_SMS_SINGLE_PARAM;
+        }
+        const secretTrimmed = smsSecretInput.trim();
+        if (secretTrimmed) {
+          payload.sms_access_secret = secretTrimmed;
+        } else {
+          delete payload.sms_access_secret;
+        }
+      } else {
+        // 避免在保存其他设置页签时意外提交掩码短信密钥
+        delete payload.sms_access_secret;
+      }
+
       const res = await fetch('/api/admin/system-settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...systemSettings,
-          session_expiry: expiry,
-          // 掩码值不回传：只有用户实际输入了内容才提交密钥
-          ...(activeTab === 'miniapp'
-            ? { wechat_miniapp_app_secret: miniappSecretInput.trim() }
-            : {}),
-          ...(activeTab === 'paygate'
-            ? { paygate_query_secret: paygateSecretInput.trim() }
-            : {}),
-        }),
+        body: JSON.stringify(payload),
         credentials: 'include',
       });
 
@@ -648,6 +771,7 @@ export default function AdminSettingsPage() {
         setSystemSettings(data);
         if (activeTab === 'miniapp') setMiniappSecretInput('');
         if (activeTab === 'paygate') setPaygateSecretInput('');
+        if (activeTab === 'sms') setSmsSecretInput('');
       } else {
         const data = await res.json();
         showToast(data.error || '保存系统设置失败', 'error');
@@ -1845,81 +1969,407 @@ export default function AdminSettingsPage() {
         </div>
       )}
 
-      {activeTab === 'sms' && (
-        <div key="sms" className="anim-tab-panel">
-          {loadingSettings ? (
-            <SettingsFormSkeleton fields={4} />
-          ) : (
-            <form onSubmit={handleSaveSystemSettings} className="flex flex-col gap-5">
-              <Card>
-                <h3 className="mb-1.5 text-[16px] font-semibold text-[var(--ink-1)]">
-                  SMS 短信服务设置 (SMS Mobile Settings)
-                </h3>
-                <p className="mb-4 text-[12.5px] text-[var(--ink-3)]">
-                  配置用于发送手机注册/绑定短信验证码的服务商信息。
-                </p>
+      {activeTab === 'sms' && (() => {
+        const currentSmsProvider = normalizeSmsProvider(systemSettings.sms_provider);
+        const isAliyunActive = currentSmsProvider === 'aliyun_sms' || currentSmsProvider === 'aliyun_pnvs';
+        const isPnvs = currentSmsProvider === 'aliyun_pnvs';
+        const parsedParam = parseSmsTemplateParam(systemSettings.sms_template_param, currentSmsProvider);
+        const effectiveTemplateJson =
+          (systemSettings.sms_template_param || '').trim() ||
+          (isPnvs ? DEFAULT_SMS_PNVS_PARAM : DEFAULT_SMS_SINGLE_PARAM);
+        const expireMinutesVal = systemSettings.sms_code_expire_minutes || '5';
+        const paramPreview = buildSmsParamPreview(effectiveTemplateJson, expireMinutesVal);
 
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-[13px] font-medium text-[var(--ink-1)]">短信服务商</label>
-                  <Select
-                    options={[
-                      { value: 'aliyun', label: '阿里云短信服务 (Aliyun SMS)' },
-                      { value: 'none', label: '暂不开启短信服务 (Mock Log Mode)' },
-                    ]}
-                    value={systemSettings.sms_provider || 'none'}
-                    onChange={(value) => setSystemSettings((prev) => ({ ...prev, sms_provider: value }))}
-                  />
-                </div>
+        const handleSelectSmsProvider = (next: SmsProviderKey) => {
+          setTestSmsFeedback(null);
+          setSystemSettings((prev) => {
+            const curTemplate = (prev.sms_template_param || '').trim();
+            const isDefaultTemplate =
+              curTemplate === '' ||
+              curTemplate === DEFAULT_SMS_SINGLE_PARAM ||
+              curTemplate === DEFAULT_SMS_PNVS_PARAM;
+            const nextTemplate =
+              next === 'aliyun_pnvs' && isDefaultTemplate
+                ? DEFAULT_SMS_PNVS_PARAM
+                : next === 'aliyun_sms' && isDefaultTemplate
+                  ? DEFAULT_SMS_SINGLE_PARAM
+                  : prev.sms_template_param;
+            return {
+              ...prev,
+              sms_provider: next,
+              ...(next !== 'none' ? { sms_template_param: nextTemplate } : {}),
+            };
+          });
+        };
 
-                <Collapsible open={systemSettings.sms_provider === 'aliyun'}>
-                  <div className="flex flex-col gap-4 pt-4">
-                    <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
-                      <Input
-                        label="AccessKey ID"
-                        placeholder="请输入阿里云 AccessKey ID"
-                        value={systemSettings.sms_access_key || ''}
-                        onChange={(e) => setSystemSettings((prev) => ({ ...prev, sms_access_key: e.target.value }))}
-                        autoComplete="off"
-                      />
-                      <Input
-                        label="AccessKey Secret"
-                        type="password"
-                        placeholder="请输入阿里云 AccessKey Secret"
-                        value={systemSettings.sms_access_secret || ''}
-                        onChange={(e) => setSystemSettings((prev) => ({ ...prev, sms_access_secret: e.target.value }))}
-                        autoComplete="new-password"
-                      />
+        const updateTemplateParamFields = (
+          nextMode: SmsParamMode,
+          nextCodeKey: string,
+          nextSecondKey: string,
+          nextSecondFixed: string,
+        ) => {
+          const jsonStr = buildSmsTemplateParamJson(nextMode, nextCodeKey, nextSecondKey, nextSecondFixed);
+          setSystemSettings((prev) => ({ ...prev, sms_template_param: jsonStr }));
+        };
+
+        const handleSendTestSms = async () => {
+          const phone = testSmsPhone.trim();
+          if (!phone) {
+            setTestSmsFeedback({ type: 'error', message: '请输入用于接收测试验证码的 11 位手机号' });
+            return;
+          }
+          setTestingSms(true);
+          setTestSmsFeedback(null);
+          try {
+            const res = await fetch('/api/admin/sms/test', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'include',
+              body: JSON.stringify({
+                phone,
+                provider: currentSmsProvider,
+                access_key: (systemSettings.sms_access_key || '').trim(),
+                access_secret: smsSecretInput.trim(),
+                sign_name: (systemSettings.sms_sign_name || '').trim(),
+                template_code: (systemSettings.sms_template_code || '').trim(),
+                template_param: effectiveTemplateJson,
+                expire_minutes: Math.min(60, Math.max(1, Number.parseInt(expireMinutesVal, 10) || 5)),
+                pnvs_scheme_name: (systemSettings.sms_pnvs_scheme_name || '').trim(),
+              }),
+            });
+            const data = await res.json();
+            if (res.ok) {
+              const msg = data.message || '测试短信已成功提交至阿里云网关，请留意手机查收';
+              setTestSmsFeedback({
+                type: 'success',
+                message: msg,
+                paramPreview: data.param_preview,
+              });
+              showToast(msg, 'success');
+            } else {
+              const msg = data.error || '测试短信发送失败';
+              setTestSmsFeedback({ type: 'error', message: msg });
+              showToast(msg, 'error');
+            }
+          } catch {
+            const msg = '请求测试短信接口失败，请检查后端服务状态';
+            setTestSmsFeedback({ type: 'error', message: msg });
+            showToast(msg, 'error');
+          } finally {
+            setTestingSms(false);
+          }
+        };
+
+        return (
+          <div key="sms" className="anim-tab-panel">
+            {loadingSettings ? (
+              <SettingsFormSkeleton fields={5} />
+            ) : (
+              <div className="flex flex-col gap-5">
+                <form onSubmit={handleSaveSystemSettings} className="flex flex-col gap-5">
+                  <Card>
+                    <h3 className="mb-1.5 text-[16px] font-semibold text-[var(--ink-1)]">
+                      短信服务通道与凭据配置
+                    </h3>
+                    <p className="mb-4 text-[12.5px] leading-relaxed text-[var(--ink-3)]">
+                      同时兼容阿里云标准短信（<code className="font-mono">dysmsapi</code>）与短信认证（<code className="font-mono">dypnsapi</code>），
+                      支持自定义签名、模板 CODE 及 1~2 个模板参数可视化映射。AccessKey Secret 以 AES-256-GCM 加密存储，接口仅回传掩码。
+                    </p>
+
+                    <div className="flex flex-col gap-2">
+                      <label className="text-[13px] font-medium text-[var(--ink-1)]">选择短信通道</label>
+                      <div className="grid grid-cols-1 gap-3 @xl:grid-cols-3">
+                        <PolicyChoiceCard
+                          isSelected={currentSmsProvider === 'aliyun_sms'}
+                          onClick={() => handleSelectSmsProvider('aliyun_sms')}
+                          icon={<Icon icon="lucide:message-square" width={18} height={18} />}
+                          title="阿里云标准短信 (SMS)"
+                          badgeText="专属签名"
+                          badgeVariant="success"
+                          description="调用 dysmsapi (SendSms)，适用于已审核通过的自定义签名与 SMS_* 模板。"
+                        />
+                        <PolicyChoiceCard
+                          isSelected={currentSmsProvider === 'aliyun_pnvs'}
+                          onClick={() => handleSelectSmsProvider('aliyun_pnvs')}
+                          icon={<Icon icon="lucide:shield-check" width={18} height={18} />}
+                          title="阿里云短信认证 (PNVS)"
+                          badgeText="免资质支持"
+                          badgeVariant="primary"
+                          description="调用 dypnsapi (SendSmsVerifyCode)，支持系统赠送签名模板及自定义认证方案。"
+                        />
+                        <PolicyChoiceCard
+                          isSelected={currentSmsProvider === 'none'}
+                          onClick={() => handleSelectSmsProvider('none')}
+                          icon={<Icon icon="lucide:terminal" width={18} height={18} />}
+                          title="暂不开启 (控制台日志)"
+                          description="开发调试模式，仅在后端日志输出验证码，不调用外部短信网关。"
+                        />
+                      </div>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
-                      <Input
-                        label="短信签名 (Sign Name)"
-                        placeholder="例如：系统安全"
-                        value={systemSettings.sms_sign_name || ''}
-                        onChange={(e) => setSystemSettings((prev) => ({ ...prev, sms_sign_name: e.target.value }))}
-                        autoComplete="off"
-                      />
-                      <Input
-                        label="短信模板 Code (Template Code)"
-                        placeholder="例如：SMS_123456789"
-                        value={systemSettings.sms_template_code || ''}
-                        onChange={(e) => setSystemSettings((prev) => ({ ...prev, sms_template_code: e.target.value }))}
-                        autoComplete="off"
-                      />
-                    </div>
+                    <Collapsible open={isAliyunActive}>
+                      <div className="flex flex-col gap-5 pt-5">
+                        {/* AccessKey 凭据 */}
+                        <div className="flex flex-col gap-3">
+                          <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
+                            <Input
+                              label="AccessKey ID"
+                              placeholder="请输入阿里云 RAM 子用户 AccessKey ID"
+                              value={systemSettings.sms_access_key || ''}
+                              onChange={(e) => setSystemSettings((prev) => ({ ...prev, sms_access_key: e.target.value }))}
+                              autoComplete="off"
+                            />
+                            <div className="flex flex-col gap-1.5">
+                              <Input
+                                label="AccessKey Secret"
+                                type="password"
+                                placeholder={
+                                  systemSettings.sms_access_secret
+                                    ? '留空表示不修改；输入 clear 表示清除'
+                                    : '请输入阿里云 AccessKey Secret'
+                                }
+                                value={smsSecretInput}
+                                onChange={(e) => setSmsSecretInput(e.target.value)}
+                                autoComplete="new-password"
+                              />
+                              <p className="text-[12px] text-[var(--ink-3)]">
+                                当前已保存：
+                                <span className="font-mono text-[var(--ink-2)]">
+                                  {systemSettings.sms_access_secret || '（未配置）'}
+                                </span>
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-start gap-2 rounded-[var(--rad-sm)] bg-[var(--bg-sunken)] px-3 py-2 text-[12px] leading-relaxed text-[var(--ink-3)]">
+                            <Icon icon="lucide:info" width={14} height={14} className="mt-0.5 shrink-0 text-[var(--accent)]" />
+                            <span>
+                              权限建议：使用最小权限 RAM 子账号，标准短信 (SMS) 授予{' '}
+                              <code className="font-mono text-[var(--ink-2)]">AliyunDysmsFullAccess</code>，
+                              短信认证 (PNVS) 授予{' '}
+                              <code className="font-mono text-[var(--ink-2)]">AliyunDypnsFullAccess</code>。
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* 签名、模板与有效期 */}
+                        <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
+                          <Input
+                            label="短信签名 (Sign Name)"
+                            placeholder={isPnvs ? '例如：恒创联众（系统赠送或自定义签名）' : '例如：蒜香飞行矮堇瓜'}
+                            value={systemSettings.sms_sign_name || ''}
+                            onChange={(e) => setSystemSettings((prev) => ({ ...prev, sms_sign_name: e.target.value }))}
+                            autoComplete="off"
+                          />
+                          <Input
+                            label="短信模板 CODE (Template Code)"
+                            placeholder={isPnvs ? '例如：100001' : '例如：SMS_474205243'}
+                            value={systemSettings.sms_template_code || ''}
+                            onChange={(e) => setSystemSettings((prev) => ({ ...prev, sms_template_code: e.target.value }))}
+                            autoComplete="off"
+                          />
+                          <Input
+                            label="验证码有效时长（分钟）"
+                            type="number"
+                            min={1}
+                            max={60}
+                            placeholder="默认 5 分钟"
+                            value={expireMinutesVal}
+                            onChange={(e) => setSystemSettings((prev) => ({ ...prev, sms_code_expire_minutes: e.target.value }))}
+                            autoComplete="off"
+                          />
+                          {isPnvs && (
+                            <Input
+                              label="认证方案名称 (SchemeName，可选)"
+                              placeholder="留空默认使用“默认方案”"
+                              value={systemSettings.sms_pnvs_scheme_name || ''}
+                              onChange={(e) => setSystemSettings((prev) => ({ ...prev, sms_pnvs_scheme_name: e.target.value }))}
+                              autoComplete="off"
+                            />
+                          )}
+                        </div>
+
+                        {/* 1~2 个模板参数可视化映射 */}
+                        <div className="flex flex-col gap-3 rounded-[var(--rad-sm)] border border-[var(--border-hairline)] p-4">
+                          <div className="flex flex-col gap-1">
+                            <span className="text-[13.5px] font-semibold text-[var(--ink-1)]">
+                              模板变量参数映射（1~2 个参数）
+                            </span>
+                            <p className="text-[12px] leading-relaxed text-[var(--ink-3)]">
+                              根据阿里云模板内容中的 <code className="font-mono">${'{...}'}</code> 占位符选择参数数量与变量名。
+                              例如单参数模板 <code className="font-mono">SMS_474205243</code> 选「单参数」，
+                              PNVS 模板 <code className="font-mono">100001</code> 选「双参数（验证码 + 有效期）」。
+                            </p>
+                          </div>
+
+                          <SegmentedControl<SmsParamMode>
+                            size="sm"
+                            wrap
+                            value={parsedParam.mode}
+                            onChange={(nextMode) =>
+                              updateTemplateParamFields(
+                                nextMode,
+                                parsedParam.codeKey,
+                                nextMode === 'code_and_min'
+                                  ? parsedParam.secondKey || 'min'
+                                  : parsedParam.secondKey === 'min'
+                                    ? 'product'
+                                    : parsedParam.secondKey || 'product',
+                                parsedParam.secondFixedValue,
+                              )
+                            }
+                            options={[
+                              { key: 'single', label: '单参数 (${code})' },
+                              { key: 'code_and_min', label: '双参数 (${code} + 有效期)' },
+                              { key: 'code_and_fixed', label: '双参数 (${code} + 固定值)' },
+                            ]}
+                          />
+
+                          <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
+                            <Input
+                              label="参数 1：验证码变量名"
+                              placeholder="默认 code"
+                              value={parsedParam.codeKey}
+                              onChange={(e) =>
+                                updateTemplateParamFields(
+                                  parsedParam.mode,
+                                  e.target.value,
+                                  parsedParam.secondKey,
+                                  parsedParam.secondFixedValue,
+                                )
+                              }
+                              autoComplete="off"
+                            />
+                            {parsedParam.mode === 'code_and_min' && (
+                              <Input
+                                label="参数 2：有效期（分钟）变量名"
+                                placeholder="默认 min"
+                                value={parsedParam.secondKey}
+                                onChange={(e) =>
+                                  updateTemplateParamFields(
+                                    parsedParam.mode,
+                                    parsedParam.codeKey,
+                                    e.target.value,
+                                    parsedParam.secondFixedValue,
+                                  )
+                                }
+                                autoComplete="off"
+                              />
+                            )}
+                            {parsedParam.mode === 'code_and_fixed' && (
+                              <>
+                                <Input
+                                  label="参数 2：自定义变量名"
+                                  placeholder="例如：product"
+                                  value={parsedParam.secondKey}
+                                  onChange={(e) =>
+                                    updateTemplateParamFields(
+                                      parsedParam.mode,
+                                      parsedParam.codeKey,
+                                      e.target.value,
+                                      parsedParam.secondFixedValue,
+                                    )
+                                  }
+                                  autoComplete="off"
+                                />
+                                <Input
+                                  label="参数 2：固定文本值"
+                                  placeholder="例如：统一认证中心"
+                                  value={parsedParam.secondFixedValue}
+                                  onChange={(e) =>
+                                    updateTemplateParamFields(
+                                      parsedParam.mode,
+                                      parsedParam.codeKey,
+                                      parsedParam.secondKey,
+                                      e.target.value,
+                                    )
+                                  }
+                                  autoComplete="off"
+                                />
+                              </>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 rounded-[var(--rad-xs)] bg-[var(--bg-sunken)] px-3 py-2 text-[12px] text-[var(--ink-2)]">
+                            <span className="text-[var(--ink-3)]">实际发送 TemplateParam JSON 预览：</span>
+                            <code className="break-all font-mono text-[var(--ink-1)]">{paramPreview}</code>
+                          </div>
+                        </div>
+                      </div>
+                    </Collapsible>
+                  </Card>
+
+                  <div className="flex justify-end">
+                    <Button variant="primary" type="submit" loading={savingSettings}>
+                      保存短信设置
+                    </Button>
                   </div>
-                </Collapsible>
-              </Card>
+                </form>
 
-              <div className="flex justify-end">
-                <Button variant="primary" type="submit" loading={savingSettings}>
-                  保存短信设置
-                </Button>
+                {isAliyunActive && (
+                  <Card>
+                    <h3 className="mb-1.5 text-[16px] font-semibold text-[var(--ink-1)]">
+                      在线发送测试短信
+                    </h3>
+                    <p className="mb-4 text-[12.5px] leading-relaxed text-[var(--ink-3)]">
+                      直接使用上方表单当前填写的通道、签名、模板与参数发起真实请求（AccessKey Secret 留空时自动沿用已保存密钥）。
+                      若使用 PNVS 快速测试模式，请先在阿里云控制台绑定对应测试手机号。
+                    </p>
+
+                    <div className="flex flex-col gap-3 @sm:flex-row @sm:items-end">
+                      <div className="min-w-0 flex-1">
+                        <Input
+                          label="测试接收手机号"
+                          placeholder="请输入 11 位中国大陆手机号，例如：18179870149"
+                          value={testSmsPhone}
+                          onChange={(e) => setTestSmsPhone(e.target.value)}
+                          autoComplete="off"
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        loading={testingSms}
+                        icon={<Icon icon="lucide:send" width={14} height={14} />}
+                        onClick={handleSendTestSms}
+                      >
+                        发送测试短信
+                      </Button>
+                    </div>
+
+                    {testSmsFeedback && (
+                      <div
+                        className={`mt-4 flex items-start gap-2.5 rounded-[var(--rad-sm)] border px-3.5 py-2.5 text-[12.5px] leading-relaxed ${
+                          testSmsFeedback.type === 'success'
+                            ? 'border-[var(--ok)]/25 bg-[var(--ok-soft)] text-[var(--ink-1)]'
+                            : 'border-[var(--err)]/25 bg-[var(--err-soft)] text-[var(--ink-1)]'
+                        }`}
+                      >
+                        <Icon
+                          icon={testSmsFeedback.type === 'success' ? 'lucide:check-circle-2' : 'lucide:alert-circle'}
+                          width={16}
+                          height={16}
+                          className={`mt-0.5 shrink-0 ${
+                            testSmsFeedback.type === 'success' ? 'text-[var(--ok)]' : 'text-[var(--err)]'
+                          }`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="break-words">{testSmsFeedback.message}</div>
+                          {testSmsFeedback.paramPreview && (
+                            <div className="mt-1 text-[12px] text-[var(--ink-3)]">
+                              脱敏参数结构：
+                              <code className="font-mono text-[var(--ink-2)]">{testSmsFeedback.paramPreview}</code>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </Card>
+                )}
               </div>
-            </form>
-          )}
-        </div>
-      )}
+            )}
+          </div>
+        );
+      })()}
 
       {activeTab === 'miniapp' && (
         <div key="miniapp" className="anim-tab-panel">

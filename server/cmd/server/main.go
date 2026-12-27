@@ -93,6 +93,7 @@ func main() {
 	emailService.SetEncryptionKey(cfg.EncryptionKey)
 	emailService.SetDefaultFrontendURL(cfg.FrontendURL)
 	smsService := service.NewSMSService(db, cfg.SMS)
+	smsService.SetEncryptionKey(cfg.EncryptionKey)
 	passkeyService := service.NewPasskeyService(db)
 	miniappService := service.NewMiniAppService(db, cfg)
 	agentService := service.NewAgentService(db, cfg)
@@ -106,6 +107,7 @@ func main() {
 	userHandler := handler.NewUserHandler(userService, sessionService, emailService, smsService, authService, ipService, tokenService, db, cfg)
 	oauthHandler := handler.NewOAuthHandler(oauthService, tokenService, authService, db, cfg)
 	adminHandler := handler.NewAdminHandler(userService, oauthService, miniappService, db, cfg, ipService, tokenService, authService)
+	adminHandler.SetSMSService(smsService)
 	passkeyHandler := handler.NewPasskeyHandler(passkeyService, authService, db, cfg)
 	miniappHandler := handler.NewMiniappHandler(authService, tokenService, oauthService, userService, miniappService, db, cfg)
 	verifyHandler := handler.NewVerifyHandler(db)
@@ -469,6 +471,9 @@ func seedSystemSettings(db *gorm.DB, cfg *config.Config) {
 	}
 	seedSystemSetting(db, "sms_sign_name", cfg.SMS.SignName)
 	seedSystemSetting(db, "sms_template_code", cfg.SMS.TemplateCode)
+	seedSystemSetting(db, service.SettingSMSTemplateParam, cfg.SMS.TemplateParam)
+	seedSystemSetting(db, service.SettingSMSExpireMinutes, strconv.Itoa(cfg.SMS.ExpireMinutes))
+	seedSystemSetting(db, service.SettingSMSPNVSSchemeName, cfg.SMS.PNVSSchemeName)
 
 	// Lockout policy presets
 	seedSystemSetting(db, "max_failed_attempts", "5")

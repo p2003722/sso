@@ -1,10 +1,12 @@
 'use client';
 
-import { useState, useEffect, useRef, Suspense, type FormEvent } from 'react';
+import { useState, useEffect, useRef, useCallback, Suspense, type FormEvent } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import M3TextField from '@/components/ui/M3TextField';
 import Button from '@/components/ui/Button';
+import MaskedContactChallenge from '@/components/auth/MaskedContactChallenge';
+import type { EmailMaskParts, PhoneMaskParts } from '@/lib/masked-contact';
 import {
   useAuthCard,
   waitMinTransition,
@@ -59,6 +61,12 @@ function TwoFactorForm() {
   const [selectedMethod, setSelectedMethod] = useState<VerifyMethod>('email');
   const [maskedPhone, setMaskedPhone] = useState('');
   const [maskedEmail, setMaskedEmail] = useState('');
+  const [phoneMask, setPhoneMask] = useState<PhoneMaskParts | null>(null);
+  const [emailMask, setEmailMask] = useState<EmailMaskParts | null>(null);
+  const [contactChallengeStep, setContactChallengeStep] = useState<'complete' | 'otp'>('complete');
+  const [challengeTarget, setChallengeTarget] = useState('');
+  const [challengeReady, setChallengeReady] = useState(false);
+  const [verifiedTarget, setVerifiedTarget] = useState('');
   const [countdown, setCountdown] = useState(0);
   const [sendingCode, setSendingCode] = useState(false);
   const [hasPasskey, setHasPasskey] = useState(false);
@@ -73,7 +81,7 @@ function TwoFactorForm() {
   const codeRef = useRef<HTMLInputElement>(null);
 
   const { abort: abortWebOtp } = useWebOTP({
-    active: selectedMethod === 'phone' && !isBackupMode && !showMethods,
+    active: selectedMethod === 'phone' && !isBackupMode && !showMethods && contactChallengeStep === 'otp',
     triggerKey: smsOtpTrigger,
     onCode: (otpCode) => setCode(otpCode.replace(/\D/g, '').slice(0, 6)),
   });
@@ -101,6 +109,8 @@ function TwoFactorForm() {
         setAvailableMethods(methods);
         setMaskedPhone(data.masked_phone || '');
         setMaskedEmail(data.masked_email || '');
+        setPhoneMask(data.phone_mask || null);
+        setEmailMask(data.email_mask || null);
         setHasPasskey(Boolean(data.has_passkey));
         setHasBackupCodes(Boolean(data.has_backup_codes));
         setAccountInfo({
@@ -158,6 +168,15 @@ function TwoFactorForm() {
         subtitle: '请输入预先保存的 8 位一次性备份恢复码',
         accountChip,
       });
+    } else if (selectedMethod !== 'totp' && contactChallengeStep === 'complete') {
+      setHeaderOverride({
+        title: '两步验证',
+        subtitle:
+          selectedMethod === 'phone'
+            ? '请补全已绑定的手机号码以获取短信验证码'
+            : '请补全已绑定的邮箱地址以获取邮件验证码',
+        accountChip,
+      });
     } else {
       setHeaderOverride({
         title: '两步验证',
@@ -165,8 +184,8 @@ function TwoFactorForm() {
           selectedMethod === 'totp'
             ? '请输入身份验证器应用中的 6 位动态验证码'
             : selectedMethod === 'phone'
-              ? `验证码将发送至已绑定手机号 ${maskedPhone}`
-              : `验证码将发送至已绑定邮箱 ${maskedEmail}`,
+              ? `验证码已发送至已绑定手机号 ${maskedPhone}`
+              : `验证码已发送至已绑定邮箱 ${maskedEmail}`,
         accountChip,
       });
     }
@@ -174,6 +193,7 @@ function TwoFactorForm() {
     accountInfo.avatarUrl,
     accountInfo.displayName,
     accountInfo.label,
+    contactChallengeStep,
     error,
     isBackupMode,
     loginBackHref,
@@ -268,27 +288,60 @@ function TwoFactorForm() {
     }
   };
 
-  const handleSendCode = async () => {
+  const handleChallengeStateChange = useCallback((fullTarget: string, isComplete: boolean) => {
+    setChallengeTarget(fullTarget);
+    setChallengeReady(isComplete);
+  }, []);
+
+  const handleSendCode = async (targetOverride?: string, advanceToOtp = false) => {
+    const target = (targetOverride ?? (advanceToOtp ? challengeTarget : verifiedTarget)).trim();
+    if (advanceToOtp && (!challengeReady || !target)) {
+      setError(selectedMethod === 'phone' ? '请先补全完整的手机号码' : '请先补全完整的邮箱地址');
+      return;
+    }
+    if (!target) {
+      setError('请返回重新核对绑定信息后再获取验证码');
+      return;
+    }
+
     setError('');
     setSendingCode(true);
+    if (advanceToOtp) {
+      setBusy(true);
+    }
     try {
-      const res = await fetch('/api/auth/2fa/send-code', {
+      const reqPromise = fetch('/api/auth/2fa/send-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           user_id: userId,
           temp_token: tempToken,
           method: selectedMethod,
+          target,
         }),
       });
+      const res = advanceToOtp ? await waitMinTransition(reqPromise, 900) : await reqPromise;
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '验证码发送失败，请重试');
       if (selectedMethod === 'phone') {
         setSmsOtpTrigger((n) => n + 1);
       }
+      setVerifiedTarget(target);
       setCountdown(60);
+      if (advanceToOtp) {
+        setCode('');
+        setDirection('forward');
+        setExiting(true);
+        await delayMs(180);
+        setContactChallengeStep('otp');
+        setExiting(false);
+        setBusy(false);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : '验证码发送失败，请重试');
+      if (advanceToOtp) {
+        setBusy(false);
+      }
     } finally {
       setSendingCode(false);
     }
@@ -298,6 +351,10 @@ function TwoFactorForm() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!isBackupMode && selectedMethod !== 'totp' && contactChallengeStep === 'complete') {
+      void handleSendCode(challengeTarget, true);
+      return;
+    }
     abortWebOtp();
     const cleaned = code.trim();
     if (cleaned.length !== codeLengthLimit) {
@@ -359,7 +416,11 @@ function TwoFactorForm() {
   return (
     <div className="flex w-full min-w-0 flex-1 flex-col">
       <div
-        key={showMethods ? 'methods' : `${selectedMethod}-${isBackupMode ? 'backup' : 'code'}`}
+        key={
+          showMethods
+            ? 'methods'
+            : `${selectedMethod}-${isBackupMode ? 'backup' : contactChallengeStep}`
+        }
         className={cn('flex flex-1 flex-col', stepAnimClass)}
       >
         {showMethods ? (
@@ -418,6 +479,7 @@ function TwoFactorForm() {
                     void animateView(() => {
                       setIsBackupMode(false);
                       setSelectedMethod('totp');
+                      setContactChallengeStep('otp');
                       setCode('');
                       setShowMethods(false);
                     })
@@ -450,6 +512,8 @@ function TwoFactorForm() {
                     void animateView(() => {
                       setIsBackupMode(false);
                       setSelectedMethod('phone');
+                      setContactChallengeStep('complete');
+                      setVerifiedTarget('');
                       setCode('');
                       setShowMethods(false);
                     })
@@ -482,6 +546,8 @@ function TwoFactorForm() {
                     void animateView(() => {
                       setIsBackupMode(false);
                       setSelectedMethod('email');
+                      setContactChallengeStep('complete');
+                      setVerifiedTarget('');
                       setCode('');
                       setShowMethods(false);
                     })
@@ -513,6 +579,7 @@ function TwoFactorForm() {
                   onClick={() =>
                     void animateView(() => {
                       setIsBackupMode(true);
+                      setContactChallengeStep('otp');
                       setCode('');
                       setShowMethods(false);
                     })
@@ -573,47 +640,77 @@ function TwoFactorForm() {
                 </div>
               )}
 
-              <div className="flex items-start gap-2.5">
-                <div className="min-w-0 flex-1">
-                  <M3TextField
-                    ref={codeRef}
-                    label={
-                      isBackupMode
-                        ? '备份恢复码'
-                        : selectedMethod === 'totp'
-                          ? '6 位动态验证码'
-                          : '6 位验证码'
-                    }
-                    name={isBackupMode ? 'backup_code' : 'otp'}
-                    type="text"
-                    inputMode={isBackupMode ? 'text' : 'numeric'}
-                    autoComplete="one-time-code"
-                    spellCheck={false}
-                    maxLength={codeLengthLimit}
-                    enterKeyHint="done"
-                    value={code}
-                    error={error || undefined}
-                    onChange={(e) => {
-                      const val = e.target.value.trim();
-                      setCode(isBackupMode ? val.slice(0, 8) : val.replace(/\D/g, '').slice(0, 6));
-                      if (error) setError('');
-                    }}
-                    className="tnum font-mono tracking-[0.14em]"
-                    autoFocus
-                  />
-                </div>
-                {selectedMethod !== 'totp' && !isBackupMode && (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={handleSendCode}
-                    disabled={countdown > 0 || sendingCode}
-                    className="tnum h-14 min-w-[108px] shrink-0 rounded-[4px]"
-                  >
-                    {sendingCode ? '发送中…' : countdown > 0 ? `${countdown}s` : '获取验证码'}
-                  </Button>
-                )}
-              </div>
+              {!isBackupMode && selectedMethod !== 'totp' && contactChallengeStep === 'complete' ? (
+                <MaskedContactChallenge
+                  key={`${selectedMethod}-${userId}`}
+                  mode={selectedMethod === 'phone' ? 'phone' : 'email'}
+                  emailMask={emailMask}
+                  maskedEmail={maskedEmail}
+                  phoneMask={phoneMask}
+                  maskedPhone={maskedPhone}
+                  error={error || undefined}
+                  onClearError={() => setError('')}
+                  onStateChange={handleChallengeStateChange}
+                />
+              ) : (
+                <>
+                  <div className="flex items-start gap-2.5">
+                    <div className="min-w-0 flex-1">
+                      <M3TextField
+                        ref={codeRef}
+                        label={
+                          isBackupMode
+                            ? '备份恢复码'
+                            : selectedMethod === 'totp'
+                              ? '6 位动态验证码'
+                              : '6 位验证码'
+                        }
+                        name={isBackupMode ? 'backup_code' : 'otp'}
+                        type="text"
+                        inputMode={isBackupMode ? 'text' : 'numeric'}
+                        autoComplete="one-time-code"
+                        spellCheck={false}
+                        maxLength={codeLengthLimit}
+                        enterKeyHint="done"
+                        value={code}
+                        error={error || undefined}
+                        onChange={(e) => {
+                          const val = e.target.value.trim();
+                          setCode(isBackupMode ? val.slice(0, 8) : val.replace(/\D/g, '').slice(0, 6));
+                          if (error) setError('');
+                        }}
+                        className="tnum font-mono tracking-[0.14em]"
+                        autoFocus
+                      />
+                    </div>
+                    {selectedMethod !== 'totp' && !isBackupMode && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => void handleSendCode(verifiedTarget, false)}
+                        disabled={countdown > 0 || sendingCode}
+                        className="tnum h-14 min-w-[100px] shrink-0 rounded-[4px]"
+                      >
+                        {sendingCode ? '发送中…' : countdown > 0 ? `${countdown}s` : '重新获取'}
+                      </Button>
+                    )}
+                  </div>
+
+                  {!isBackupMode && selectedMethod !== 'totp' && (
+                    <div className="mt-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void animateView(() => setContactChallengeStep('complete'), 'backward')
+                        }
+                        className="g-inline-link text-[13px]"
+                      >
+                        返回重新核对{selectedMethod === 'phone' ? '手机号' : '邮箱'}
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
 
               {hasBackupCodes && (selectedMethod === 'totp' || isBackupMode) && (
                 <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
@@ -646,10 +743,21 @@ function TwoFactorForm() {
                 type="submit"
                 variant="primary"
                 size="md"
-                disabled={loading}
-                className="h-10 min-w-[88px] px-6"
+                disabled={
+                  loading ||
+                  sendingCode ||
+                  (!isBackupMode &&
+                    selectedMethod !== 'totp' &&
+                    contactChallengeStep === 'complete' &&
+                    !challengeReady)
+                }
+                className="h-10 min-w-[104px] px-6"
               >
-                下一步
+                {!isBackupMode &&
+                selectedMethod !== 'totp' &&
+                contactChallengeStep === 'complete'
+                  ? '获取验证码'
+                  : '下一步'}
               </Button>
             </div>
           </form>
