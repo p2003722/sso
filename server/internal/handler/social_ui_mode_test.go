@@ -138,7 +138,7 @@ func TestSocialAuthorize_WeChatEmbedJSON(t *testing.T) {
 		t.Fatalf("非预期的微信扫码地址: %s", iframeURL.String())
 	}
 	q := iframeURL.Query()
-	if q.Get("stylelite") != "1" || q.Get("style") != "white" || q.Get("self_redirect") != "false" {
+	if q.Get("stylelite") != "1" || q.Get("fast_login") != "0" || q.Get("style") != "black" || q.Get("color_scheme") != "light" || q.Get("self_redirect") != "false" {
 		t.Fatalf("微信内嵌参数不符合预期: %s", iframeURL.RawQuery)
 	}
 

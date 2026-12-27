@@ -2,7 +2,9 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { Icon } from '@iconify/react';
+import Button from '@/components/ui/Button';
 import Skeleton from '@/components/ui/Skeleton';
+import Spinner from '@/components/ui/Spinner';
 import { getSocialProviderDisplay } from '@/lib/social-providers';
 import { openCenteredSocialPopup } from '@/lib/social-auth-bridge';
 import { cn } from '@/lib/utils';
@@ -28,7 +30,7 @@ type FeishuWindow = Window & {
   QRLogin?: (opts: FeishuQRLoginOptions) => FeishuQRLoginInstance;
 };
 
-interface EmbedInitResponse {
+export interface SocialEmbedInitResponse {
   provider: string;
   client_id: string;
   redirect_uri: string;
@@ -36,6 +38,35 @@ interface EmbedInitResponse {
   auth_url: string;
   wechat_iframe_url?: string;
   feishu_goto_url?: string;
+}
+
+function buildUrl(basePath: string, params: Record<string, string>): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v) qs.set(k, v);
+  }
+  const suffix = qs.toString();
+  return suffix ? `${basePath}?${suffix}` : basePath;
+}
+
+/**
+ * 预初始化内嵌扫码授权参数（供外层页面在顶部流光进度条期间并发调用，实现飞入首帧零等待）。
+ */
+export async function fetchSocialEmbedInit(
+  authorizeBasePath: string,
+  extraQuery?: Record<string, string>,
+): Promise<SocialEmbedInitResponse> {
+  const initUrl = buildUrl(authorizeBasePath, {
+    ...(extraQuery ?? {}),
+    ui_mode: 'embed',
+    format: 'json',
+    theme: 'light',
+  });
+  const res = await fetch(initUrl, { credentials: 'include' });
+  if (!res.ok) {
+    throw new Error(`初始化扫码失败（HTTP ${res.status}）`);
+  }
+  return (await res.json()) as SocialEmbedInitResponse;
 }
 
 let feishuSdkPromise: Promise<void> | null = null;
@@ -121,6 +152,8 @@ export interface SocialAuthFlowPanelProps {
   authorizeBasePath: string;
   /** 附加业务查询参数（不含 ui_mode/format/theme） */
   extraQuery?: Record<string, string>;
+  /** 外部预取好的内嵌扫码初始化元数据（传入后飞入首帧即直出 iframe） */
+  initialEmbedData?: SocialEmbedInitResponse | null;
   /** 当前已打开的独立小窗句柄（mode === 'popup'） */
   popupWindow?: Window | null;
   /** 判断主窗口是否已经收到同源回调广播（防止关窗竞态误报取消） */
@@ -137,19 +170,11 @@ export interface SocialAuthFlowPanelProps {
   onProgressStart?: () => void;
 }
 
-function buildUrl(basePath: string, params: Record<string, string>): string {
-  const qs = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) {
-    if (v) qs.set(k, v);
-  }
-  const suffix = qs.toString();
-  return suffix ? `${basePath}?${suffix}` : basePath;
-}
-
 /**
- * 第三方登录/绑定统一交互面板：
- * - embed 模式：在卡片或弹窗内直接渲染微信（stylelite=1）或飞书官方 QRLogin 扫码框，加载失败/超时自动回退整页跳转；
- * - popup 模式：展示简洁的独立小窗等待状态卡，监听关窗状态并提供重开窗口、改用整页跳转与取消返回。
+ * 第三方登录/绑定统一舞台卡面板（严格对标 RelayLoginStep 与 Google M3 规范）：
+ * - embed 模式：左码右文沉降舞台卡，188×188 纯白瓷片四边光学等距居中，无冗余重复标题；
+ * - popup 模式：左标右文沉降等待卡，提供重开小窗与改用当前页跳转；
+ * - 底部动作栏统一右对齐，仅保留单一「选择其他登录方式」/「取消」操作。
  */
 export default function SocialAuthFlowPanel({
   scene,
@@ -158,6 +183,7 @@ export default function SocialAuthFlowPanel({
   mode,
   authorizeBasePath,
   extraQuery,
+  initialEmbedData = null,
   popupWindow = null,
   hasReceivedCallback,
   onCancel,
@@ -171,17 +197,39 @@ export default function SocialAuthFlowPanel({
   const actionVerb = scene === 'bind' ? '绑定' : '登录';
   const feishuContainerId = `feishu-qr-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
-  const [wechatIframeUrl, setWechatIframeUrl] = useState<string>('');
+  const [wechatIframeUrl, setWechatIframeUrl] = useState<string>(
+    () => initialEmbedData?.wechat_iframe_url ?? '',
+  );
   const [embedReady, setEmbedReady] = useState(false);
   const [fallbackHint, setFallbackHint] = useState('');
 
   const fallbackTriggeredRef = useRef(false);
   const iframeLoadedRef = useRef(false);
-
-  // 稳定化查询参数依赖，避免父组件重渲染导致重复请求后端刷新 state
   const extraQueryKey = JSON.stringify(extraQuery ?? {});
 
-  // embed 模式：向后端获取签好名的公开授权初始化元数据，再渲染微信/飞书官方二维码
+  // 监听微信官方 qrconnect 的 wxQRcodeReady 消息，保证二维码淡入时机精准
+  useEffect(() => {
+    if (mode !== 'embed' || targetProvider !== 'wechat') return;
+    const handleWeChatMessage = (event: MessageEvent<unknown>) => {
+      if (event.origin !== 'https://open.weixin.qq.com') return;
+      if (typeof event.data !== 'string') return;
+      try {
+        const parsed = JSON.parse(event.data) as { type?: unknown; status?: unknown };
+        if (parsed.type === 'status' && parsed.status === 'wxQRcodeReady') {
+          iframeLoadedRef.current = true;
+          setEmbedReady(true);
+        }
+      } catch {
+        // 忽略非 JSON 消息
+      }
+    };
+    window.addEventListener('message', handleWeChatMessage, false);
+    return () => {
+      window.removeEventListener('message', handleWeChatMessage, false);
+    };
+  }, [mode, targetProvider]);
+
+  // embed 模式：获取或复用预初始化元数据，挂载官方二维码并挂接加载超时自动回退
   useEffect(() => {
     if (mode !== 'embed') return;
     let active = true;
@@ -206,25 +254,14 @@ export default function SocialAuthFlowPanel({
       }, 250);
     };
 
-    const isDark =
-      typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
-    const initUrl = buildUrl(authorizeBasePath, {
-      ...parsedExtra,
-      ui_mode: 'embed',
-      format: 'json',
-      theme: isDark ? 'dark' : 'light',
-    });
-
     let removeFeishuListener: (() => void) | null = null;
     let watchTimer: number | null = null;
 
-    fetch(initUrl, { credentials: 'include' })
-      .then(async (res) => {
-        if (!res.ok) {
-          throw new Error(`初始化扫码失败（HTTP ${res.status}）`);
-        }
-        return (await res.json()) as EmbedInitResponse;
-      })
+    const initPromise = initialEmbedData
+      ? Promise.resolve(initialEmbedData)
+      : fetchSocialEmbedInit(authorizeBasePath, parsedExtra);
+
+    initPromise
       .then(async (data) => {
         if (!active) return;
 
@@ -232,10 +269,10 @@ export default function SocialAuthFlowPanel({
           if (!data.wechat_iframe_url) {
             throw new Error('未返回微信扫码页面地址');
           }
-          setWechatIframeUrl(data.wechat_iframe_url);
+          setWechatIframeUrl((prev) => prev || data.wechat_iframe_url || '');
           watchTimer = window.setTimeout(() => {
             if (active && !iframeLoadedRef.current) {
-              triggerSafeFallback('微信扫码组件加载超时，正在自动切换至完整授权页面…');
+              triggerSafeFallback('微信二维码加载超时，正在切换至授权页面…');
             }
           }, 8000);
           return;
@@ -261,9 +298,9 @@ export default function SocialAuthFlowPanel({
           const qrObj = qrLoginFn({
             id: feishuContainerId,
             goto: gotoUrl,
-            width: '248',
-            height: '248',
-            style: 'width:248px;height:248px;border:0;display:block;margin:0 auto;',
+            width: '188',
+            height: '188',
+            style: 'width:188px;height:188px;border:0;display:block;',
           });
 
           const handleFeishuMessage = (event: MessageEvent<unknown>) => {
@@ -298,7 +335,7 @@ export default function SocialAuthFlowPanel({
       })
       .catch(() => {
         if (!active) return;
-        triggerSafeFallback(`无法在当前卡片内加载${displayName}二维码，正在自动跳转授权页面…`);
+        triggerSafeFallback(`无法在卡片内加载${displayName}二维码，正在跳转授权页面…`);
       });
 
     return () => {
@@ -314,6 +351,7 @@ export default function SocialAuthFlowPanel({
     mode,
     authorizeBasePath,
     extraQueryKey,
+    initialEmbedData,
     targetProvider,
     feishuContainerId,
     displayName,
@@ -386,92 +424,99 @@ export default function SocialAuthFlowPanel({
   if (mode === 'embed') {
     return (
       <div className="flex w-full min-w-0 flex-1 flex-col justify-between">
-        <div className="flex flex-col items-center">
-          <div className="mb-4 flex w-full items-center justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)]">
-                {meta.icon}
-              </span>
-              <div className="min-w-0">
-                <div className="truncate text-[14.5px] font-medium text-[var(--ink-1)]">
-                  {displayName}扫码{actionVerb}
-                </div>
-                <div className="truncate text-[12.5px] text-[var(--ink-3)]">
-                  打开手机{displayName}扫一扫，确认后自动完成{actionVerb}
-                </div>
+        <div className="flex flex-col gap-3">
+          {/* 左码右文沉降舞台卡：全宽贴合标题轴线，明暗双主题统一纯白瓷片承载二维码 */}
+          <div className="flex flex-col items-center gap-5 rounded-[20px] border border-[var(--border-hairline)] bg-[var(--bg-sunken)]/55 p-5 sm:flex-row sm:items-center">
+            <div className="relative h-[188px] w-[188px] shrink-0 overflow-hidden rounded-[16px] bg-white shadow-[var(--shadow-ambient)] ring-1 ring-black/[0.05]">
+              {/* 柔和骨架遮罩，直至微信/飞书二维码就绪后淡出 */}
+              <div
+                aria-hidden={embedReady}
+                className={cn(
+                  'pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-white transition-opacity duration-200',
+                  embedReady ? 'opacity-0' : 'opacity-100',
+                )}
+              >
+                <Skeleton className="h-[140px] w-[140px] rounded-[12px]" />
               </div>
-            </div>
-          </div>
 
-          <div
-            className={cn(
-              'relative flex h-[288px] w-full max-w-[300px] items-center justify-center overflow-hidden rounded-[20px] border border-[var(--border-default)] p-2',
-              'bg-[var(--bg-surface)]',
-            )}
-          >
-            {!embedReady && (
-              <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-[var(--bg-surface)] px-5 text-center">
-                <Skeleton className="h-[188px] w-[188px] rounded-[16px]" />
-                <span className="text-[12.5px] text-[var(--ink-3)]">
-                  {fallbackHint || `正在加载${displayName}安全二维码…`}
+              {targetProvider === 'wechat' && wechatIframeUrl ? (
+                <iframe
+                  src={wechatIframeUrl}
+                  title="微信扫码授权"
+                  scrolling="no"
+                  sandbox="allow-scripts allow-top-navigation allow-same-origin allow-forms"
+                  onLoad={() => {
+                    iframeLoadedRef.current = true;
+                    setEmbedReady(true);
+                  }}
+                  // 实测微信 stylelite=1 黑码位于 iframe 顶部 11px..150px（高 139px），
+                  // 偏移 top-[13px] 可让黑码在 188×188 纯白瓷片内四边白边严格等距（24.5px）
+                  className={cn(
+                    'absolute left-1/2 top-[13px] h-[175px] w-[220px] -translate-x-1/2 border-0 bg-white transition-opacity duration-200',
+                    embedReady ? 'opacity-100' : 'opacity-0',
+                  )}
+                />
+              ) : targetProvider === 'feishu' ? (
+                <div
+                  id={feishuContainerId}
+                  className={cn(
+                    'flex h-[188px] w-[188px] items-center justify-center bg-white transition-opacity duration-200',
+                    embedReady ? 'opacity-100' : 'opacity-0',
+                  )}
+                />
+              ) : null}
+            </div>
+
+            <div className="flex w-full min-w-0 flex-1 flex-col gap-2.5 text-center sm:text-left">
+              <div className="inline-flex items-center justify-center gap-2 sm:justify-start">
+                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-xs">
+                  {meta.icon}
+                </span>
+                <span className="text-[15px] font-medium text-[var(--ink-1)]">
+                  {displayName}扫一扫
                 </span>
               </div>
-            )}
 
-            {targetProvider === 'wechat' && wechatIframeUrl ? (
-              <iframe
-                src={wechatIframeUrl}
-                title="微信扫码授权"
-                sandbox="allow-scripts allow-top-navigation allow-same-origin allow-forms"
-                onLoad={() => {
-                  iframeLoadedRef.current = true;
-                  setEmbedReady(true);
-                }}
-                className="h-[272px] w-[280px] border-0 bg-transparent"
-              />
-            ) : targetProvider === 'feishu' ? (
-              <div
-                id={feishuContainerId}
-                className="flex h-[256px] w-[256px] items-center justify-center overflow-hidden rounded-[12px]"
-              />
-            ) : null}
+              <p className="text-[13px] leading-[1.6] text-[var(--ink-2)]">
+                打开手机{displayName}扫描二维码，在手机端确认后即可自动完成{actionVerb}。
+              </p>
+
+              {fallbackHint ? (
+                <div className="flex items-center justify-center gap-1.5 pt-1 text-[12.5px] text-[var(--ink-2)] sm:justify-start">
+                  <Spinner size="sm" />
+                  <span>{fallbackHint}</span>
+                </div>
+              ) : (
+                <p className="pt-1 text-[12.5px] text-[var(--ink-3)]">
+                  二维码未显示？{' '}
+                  <button
+                    type="button"
+                    onClick={handleOpenPopupSync}
+                    className="cursor-pointer font-medium text-[var(--accent)] transition-opacity hover:underline hover:opacity-85"
+                  >
+                    改用授权页打开
+                  </button>
+                </p>
+              )}
+            </div>
           </div>
-
-          {fallbackHint && (
-            <p className="mt-3 flex items-center gap-1.5 text-[12.5px] text-[var(--ink-2)]">
-              <Icon icon="lucide:loader-2" width={13} height={13} className="animate-spin text-[var(--accent)]" aria-hidden="true" />
-              <span>{fallbackHint}</span>
-            </p>
-          )}
         </div>
 
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-2 pt-2">
-          <button
-            type="button"
-            onClick={handleCancelClick}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[13.5px] font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
-          >
-            <Icon icon="lucide:arrow-left" width={15} height={15} aria-hidden="true" />
-            <span>{scene === 'bind' ? '返回' : '返回其他方式'}</span>
-          </button>
-
-          <div className="flex items-center gap-1">
+        {/* 底部操作区：100% 对齐全站 Google M3 右下角蓝色文字胶囊 */}
+        <div className="mt-auto flex items-center justify-end pt-8">
+          {scene === 'bind' ? (
+            <Button type="button" variant="secondary" size="sm" onClick={handleCancelClick}>
+              取消
+            </Button>
+          ) : (
             <button
               type="button"
-              onClick={handleOpenPopupSync}
-              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[13px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+              onClick={handleCancelClick}
+              className="inline-flex h-10 cursor-pointer items-center rounded-full px-4 text-[14px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
             >
-              <Icon icon="lucide:external-link" width={14} height={14} aria-hidden="true" />
-              <span>新窗口打开</span>
+              选择其他登录方式
             </button>
-            <button
-              type="button"
-              onClick={() => onFallbackRedirect()}
-              className="inline-flex h-9 cursor-pointer items-center rounded-full px-3 text-[13px] font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
-            >
-              直接跳转
-            </button>
-          </div>
+          )}
         </div>
       </div>
     );
@@ -479,45 +524,56 @@ export default function SocialAuthFlowPanel({
 
   return (
     <div className="flex w-full min-w-0 flex-1 flex-col justify-between">
-      <div className="flex flex-col items-center rounded-[20px] border border-[var(--border-default)] bg-[var(--bg-canvas)]/50 px-6 py-8 text-center">
-        <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-xs">
+      <div className="flex flex-col items-center gap-5 rounded-[20px] border border-[var(--border-hairline)] bg-[var(--bg-sunken)]/55 p-5 sm:flex-row sm:items-start">
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-ambient)]">
           {meta.icon}
         </div>
-        <h2 className="text-[17px] font-medium tracking-[-0.01em] text-[var(--ink-1)]">
-          正在等待 {displayName} 授权
-        </h2>
-        <p className="mt-2 max-w-[340px] text-[13.5px] leading-[1.6] text-[var(--ink-2)]">
-          请在弹出的独立窗口中完成{displayName}账号确认，授权完成后本页面会自动继续。
-        </p>
 
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
-          <button
-            type="button"
-            onClick={handleOpenPopupSync}
-            className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent)] px-5 text-[13.5px] font-medium text-[var(--accent-ink)] transition-colors hover:bg-[var(--accent-hover)]"
-          >
-            <Icon icon="lucide:refresh-cw" width={14} height={14} aria-hidden="true" />
-            <span>重新打开窗口</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onFallbackRedirect()}
-            className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] px-4 text-[13.5px] font-medium text-[var(--ink-1)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
-          >
-            <span>改用当前页跳转</span>
-          </button>
+        <div className="flex w-full min-w-0 flex-1 flex-col items-center gap-2 text-center sm:items-start sm:text-left">
+          <div className="inline-flex items-center gap-2 text-[15px] font-medium text-[var(--ink-1)]">
+            <Spinner size="sm" />
+            <span>正在等待 {displayName} 授权确认</span>
+          </div>
+          <p className="text-[13px] leading-[1.6] text-[var(--ink-2)]">
+            请在弹出的独立窗口中完成{displayName}账号验证，完成后当前页面将自动继续。
+          </p>
+
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={handleOpenPopupSync}
+              icon={<Icon icon="lucide:refresh-cw" width={13} height={13} aria-hidden="true" />}
+              className="h-9 px-4"
+            >
+              重新唤起窗口
+            </Button>
+            <button
+              type="button"
+              onClick={() => onFallbackRedirect()}
+              className="inline-flex h-9 cursor-pointer items-center rounded-full px-3 text-[13px] font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
+            >
+              改用当前页跳转
+            </button>
+          </div>
         </div>
       </div>
 
-      <div className="mt-6 flex items-center justify-between pt-2">
-        <button
-          type="button"
-          onClick={handleCancelClick}
-          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[13.5px] font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
-        >
-          <Icon icon="lucide:arrow-left" width={15} height={15} aria-hidden="true" />
-          <span>{scene === 'bind' ? '取消绑定' : '取消并选择其他方式'}</span>
-        </button>
+      <div className="mt-auto flex items-center justify-end pt-8">
+        {scene === 'bind' ? (
+          <Button type="button" variant="secondary" size="sm" onClick={handleCancelClick}>
+            取消
+          </Button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleCancelClick}
+            className="inline-flex h-10 cursor-pointer items-center rounded-full px-4 text-[14px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+          >
+            选择其他登录方式
+          </button>
+        )}
       </div>
     </div>
   );

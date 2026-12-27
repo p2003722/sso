@@ -3,10 +3,19 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Icon } from '@iconify/react';
-import SocialAuthFlowPanel from '@/components/auth/SocialAuthFlowPanel';
+import SocialAuthFlowPanel, {
+  fetchSocialEmbedInit,
+  type SocialEmbedInitResponse,
+} from '@/components/auth/SocialAuthFlowPanel';
 import SocialLoginButtons from '@/components/auth/SocialLoginButtons';
 import Skeleton from '@/components/ui/Skeleton';
-import { AuthTransitionLink, useAuthCard } from '@/contexts/AuthCardContext';
+import {
+  AuthTransitionLink,
+  delayMs,
+  useAuthCard,
+  waitMinTransition,
+  type AuthTransitionDirection,
+} from '@/contexts/AuthCardContext';
 import { useAuth } from '@/hooks/useAuth';
 import {
   canEmbedSocialProvider,
@@ -17,14 +26,24 @@ import {
   subscribeSocialAuthCallback,
 } from '@/lib/social-auth-bridge';
 import { filterActiveSocialProviders, getSocialProviderDisplay } from '@/lib/social-providers';
-import { buildAuthQuerySuffix, navigateAfterAuth, preparePostAuthRedirectUrl } from '@/lib/utils';
+import {
+  buildAuthQuerySuffix,
+  cn,
+  navigateAfterAuth,
+  preparePostAuthRedirectUrl,
+} from '@/lib/utils';
 
 interface ActiveSocialFlow {
   providerKey: string;
   targetProvider: string;
   mode: 'embed' | 'popup';
   popupWindow: Window | null;
+  initialEmbedData: SocialEmbedInitResponse | null;
   retryToken: number;
+}
+
+function formatProviderTitle(name: string): string {
+  return /^[A-Za-z0-9]/.test(name) ? `使用 ${name} 登录` : `使用${name}登录`;
 }
 
 function SocialLoginContent() {
@@ -43,7 +62,13 @@ function SocialLoginContent() {
   const [authError, setAuthError] = useState('');
   const [activeFlow, setActiveFlow] = useState<ActiveSocialFlow | null>(null);
 
+  const [stepDir, setStepDir] = useState<AuthTransitionDirection>('forward');
+  const [stepExiting, setStepExiting] = useState(false);
+  const [hasStepTransitioned, setHasStepTransitioned] = useState(false);
+
   const callbackReceivedRef = useRef(false);
+  const transitioningRef = useRef(false);
+  const flowSeqRef = useRef(0);
 
   const extraQuery = useMemo(() => {
     const query: Record<string, string> = {};
@@ -64,17 +89,14 @@ function SocialLoginContent() {
     [rawRedirectParam, isAddAccount],
   );
 
-  // 动态同步左侧大标题与副标题
+  // 动态同步左侧大标题与副标题（消除单栏下“右侧”方位词错位与重复复读）
   useEffect(() => {
     if (activeFlow) {
       const meta = getSocialProviderDisplay(activeFlow.providerKey);
       const name = activeFlow.providerKey === 'twitter' ? 'X' : meta.name;
       setHeaderOverride({
-        title: `使用${name}登录`,
-        subtitle:
-          activeFlow.mode === 'embed'
-            ? `请使用手机${name}扫描右侧二维码完成安全认证`
-            : `请在弹出的独立窗口中完成${name}账号授权`,
+        title: formatProviderTitle(name),
+        subtitle: '验证通过后将自动登录你的 SSO 账号',
       });
     } else if (isAddAccount) {
       setHeaderOverride({
@@ -111,6 +133,18 @@ function SocialLoginContent() {
     return () => {
       active = false;
     };
+  }, []);
+
+  const handleBackToProviders = useCallback(async () => {
+    if (transitioningRef.current) return;
+    transitioningRef.current = true;
+    setStepDir('backward');
+    setHasStepTransitioned(true);
+    setStepExiting(true);
+    await delayMs(180);
+    setActiveFlow(null);
+    setStepExiting(false);
+    transitioningRef.current = false;
   }, []);
 
   // 订阅同源独立小窗或内嵌 iframe 回传的授权结果，实现主卡片无缝接管
@@ -151,13 +185,14 @@ function SocialLoginContent() {
   }, [refreshUser, router, setBusy, navigateWithTransition]);
 
   /**
-   * 三级自适应入口（必须在用户点击事件的同步调用栈内决策，确保 window.open 不被浏览器拦截）：
-   * 1. 移动端 / 窄屏 / App 内置 WebView → 第三级：当前页整页跳转；
-   * 2. 桌面端支持内嵌的渠道（开放平台微信、飞书）→ 第一级：卡片内原生扫码；
-   * 3. 其余渠道 → 第二级：居中独立弹出小窗；若浏览器拦截弹窗则立即自动回退整页跳转。
+   * 三级自适应入口（弹窗通道必须在点击事件的同步调用栈内触发 window.open）：
+   * 1. 移动端 / 窄屏 / App 内置 WebView → 当前页整页跳转；
+   * 2. 桌面端支持内嵌的渠道（开放平台微信、飞书）→ 流光预取 + 横向滑屏切入沉降舞台卡扫码；
+   * 3. 其余渠道 → 同步打开居中独立小窗，拦截时零报错自动回退整页跳转。
    */
   const handleSelectProvider = useCallback(
     (providerKey: string) => {
+      if (transitioningRef.current) return;
       setAuthError('');
       callbackReceivedRef.current = false;
       const targetProvider = resolveTargetSocialProvider(providerKey, providers);
@@ -169,13 +204,37 @@ function SocialLoginContent() {
       }
 
       if (canEmbedSocialProvider(providerKey, providers)) {
-        setActiveFlow({
-          providerKey,
-          targetProvider,
-          mode: 'embed',
-          popupWindow: null,
-          retryToken: Date.now(),
-        });
+        transitioningRef.current = true;
+        setBusy(true);
+        const nextToken = ++flowSeqRef.current;
+
+        void (async () => {
+          try {
+            const initData = await waitMinTransition(
+              fetchSocialEmbedInit(`/api/social/${targetProvider}/authorize`, extraQuery),
+              650,
+            );
+            setStepDir('forward');
+            setHasStepTransitioned(true);
+            setStepExiting(true);
+            await delayMs(180);
+            setActiveFlow({
+              providerKey,
+              targetProvider,
+              mode: 'embed',
+              popupWindow: null,
+              initialEmbedData: initData,
+              retryToken: nextToken,
+            });
+            setStepExiting(false);
+            setBusy(false);
+          } catch {
+            // 预取失败时无缝降级为当前页整页跳转
+            window.location.assign(buildAuthorizeUrl(targetProvider));
+          } finally {
+            transitioningRef.current = false;
+          }
+        })();
         return;
       }
 
@@ -186,15 +245,20 @@ function SocialLoginContent() {
         return;
       }
 
+      const nextToken = ++flowSeqRef.current;
+      setStepDir('forward');
+      setHasStepTransitioned(true);
+      setStepExiting(false);
       setActiveFlow({
         providerKey,
         targetProvider,
         mode: 'popup',
         popupWindow: popup,
-        retryToken: Date.now(),
+        initialEmbedData: null,
+        retryToken: nextToken,
       });
     },
-    [providers, buildAuthorizeUrl, setBusy],
+    [providers, buildAuthorizeUrl, extraQuery, setBusy],
   );
 
   const handleFallbackRedirect = useCallback(
@@ -210,6 +274,9 @@ function SocialLoginContent() {
       if (!prev) return null;
       const meta = getSocialProviderDisplay(prev.providerKey);
       const name = prev.providerKey === 'twitter' ? 'X' : meta.name;
+      setStepDir('backward');
+      setHasStepTransitioned(true);
+      setStepExiting(false);
       setAuthError(`已取消 ${name} 授权窗口，您可以重新选择登录方式。`);
       return null;
     });
@@ -224,30 +291,47 @@ function SocialLoginContent() {
   const backToLoginHref = backQuery ? `/login?${backQuery}` : '/login';
   const activeList = filterActiveSocialProviders(providers);
 
+  const stepAnimClass = stepExiting
+    ? stepDir === 'forward'
+      ? 'anim-step-exit-forward'
+      : 'anim-step-exit-backward'
+    : hasStepTransitioned
+      ? stepDir === 'forward'
+        ? 'anim-step-forward'
+        : 'anim-step-backward'
+      : '';
+
   return (
-    <div className="flex w-full min-w-0 flex-1 flex-col justify-between">
+    <div
+      key={activeFlow ? `${activeFlow.targetProvider}-${activeFlow.mode}-${activeFlow.retryToken}` : 'providers-grid'}
+      className={cn('flex w-full min-w-0 flex-1 flex-col justify-between', stepAnimClass)}
+    >
       {activeFlow ? (
         <SocialAuthFlowPanel
-          key={`${activeFlow.targetProvider}-${activeFlow.mode}-${activeFlow.retryToken}`}
           scene="login"
           providerKey={activeFlow.providerKey}
           targetProvider={activeFlow.targetProvider}
           mode={activeFlow.mode}
           authorizeBasePath={`/api/social/${activeFlow.targetProvider}/authorize`}
           extraQuery={extraQuery}
+          initialEmbedData={activeFlow.initialEmbedData}
           popupWindow={activeFlow.popupWindow}
           hasReceivedCallback={hasReceivedCallback}
-          onCancel={() => setActiveFlow(null)}
+          onCancel={() => void handleBackToProviders()}
           onFallbackRedirect={() => handleFallbackRedirect(activeFlow.targetProvider)}
           onOpenPopup={(nextPopup) => {
             callbackReceivedRef.current = false;
+            const nextToken = ++flowSeqRef.current;
+            setStepDir('forward');
+            setHasStepTransitioned(true);
             setActiveFlow((prev) =>
               prev
                 ? {
                     ...prev,
                     mode: 'popup',
                     popupWindow: nextPopup,
-                    retryToken: Date.now(),
+                    initialEmbedData: null,
+                    retryToken: nextToken,
                   }
                 : null,
             );

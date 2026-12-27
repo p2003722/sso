@@ -85,11 +85,11 @@ func buildSocialAuthorizePayload(providerName, clientID, redirectURI, state, aut
 			"login_type":    {"jssdk"},
 			"self_redirect": {"false"},
 			"stylelite":     {"1"},
-		}
-		if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("theme")), "dark") {
-			qrParams.Set("style", "white")
-		} else {
-			qrParams.Set("style", "black")
+			// 关闭本机快捷登录端口探测，避免触发 Chrome 本地网络权限弹窗并保证二维码布局稳定
+			"fast_login":   {"0"},
+			// 固定输出白底黑码，放入站内纯白二维码瓷片后明暗双主题均零色差
+			"style":        {"black"},
+			"color_scheme": {"light"},
 		}
 		payload["wechat_iframe_url"] = "https://open.weixin.qq.com/connect/qrconnect?" + qrParams.Encode()
 	case "feishu":
