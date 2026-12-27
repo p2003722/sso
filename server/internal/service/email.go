@@ -29,7 +29,7 @@ import (
 
 const (
 	// DefaultMailBrandName 默认发件品牌名（避免泛化的「SSO 用户中心」文案触发反垃圾策略）。
-	DefaultMailBrandName = "PengYG 账号中心"
+	DefaultMailBrandName = "蒜香飞行矮堇瓜"
 	// DefaultMailSiteDomain 默认可核验服务域名兜底值。
 	DefaultMailSiteDomain = "sso.pengyg.top"
 )
@@ -192,15 +192,6 @@ func isPureASCII(s string) bool {
 func (s *EmailService) resolveBrandName(smtpCfg config.SMTPConfig) string {
 	if name := sanitizeHeaderToken(smtpCfg.FromName); name != "" {
 		return name
-	}
-	if s.db != nil {
-		var appNameSetting database.SystemSetting
-		if err := s.db.First(&appNameSetting, "key = ?", "app_name").Error; err == nil {
-			val := sanitizeHeaderToken(appNameSetting.Value)
-			if val != "" && val != "SSO 用户中心" {
-				return val
-			}
-		}
 	}
 	return DefaultMailBrandName
 }

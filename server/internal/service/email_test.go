@@ -181,7 +181,7 @@ func TestBuildVerificationEmail_EMLRFCCompliance(t *testing.T) {
 		t.Fatalf("EHLO 主机名期望 sso.pengyg.top，实际 %q", ehloHost)
 	}
 	assertRFCCompliantEML(t, raw, DefaultMailBrandName, "sso@pengyg.top", "pengyg.top", "两步安全验证", []string{
-		"PengYG 账号中心",
+		"蒜香飞行矮堇瓜",
 		"sso.pengyg.top",
 		"两步安全验证",
 		"839204",
@@ -242,7 +242,7 @@ func TestBuildVerificationEmail_EMLRFCCompliance(t *testing.T) {
 		t.Fatalf("构造密码重置邮件失败: %v", err)
 	}
 	assertRFCCompliantEML(t, resetRaw, DefaultMailBrandName, "sso@pengyg.top", "pengyg.top", "重置账号密码", []string{
-		"PengYG 账号中心",
+		"蒜香飞行矮堇瓜",
 		"sso.pengyg.top",
 		"https://sso.pengyg.top/auth/reset-password?token=abc123",
 		"30 分钟",
@@ -253,7 +253,7 @@ func TestBuildVerificationEmail_EMLRFCCompliance(t *testing.T) {
 		t.Fatalf("构造通知邮件失败: %v", err)
 	}
 	assertRFCCompliantEML(t, notifyRaw, DefaultMailBrandName, "sso@pengyg.top", "pengyg.top", "安全确认", []string{
-		"PengYG 账号中心",
+		"蒜香飞行矮堇瓜",
 		"sso.pengyg.top",
 		"556677",
 	})
