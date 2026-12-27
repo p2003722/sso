@@ -169,15 +169,15 @@ export default function AccountPopover({
         aria-label={`${displayName} 的账号菜单`}
         title={displayName}
         className={cn(
-          'inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition-[background-color,box-shadow,transform] duration-150 hover:bg-[var(--bg-hover)] active:scale-[0.96]',
+          'inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full transition-[background-color,box-shadow,transform] duration-150 hover:bg-[var(--bg-hover)] active:scale-[0.96]',
           open && 'bg-[var(--bg-hover)] ring-2 ring-[var(--accent)]/30',
         )}
       >
-        <span className="inline-flex h-8 w-8 overflow-hidden rounded-full">
+        <span className="inline-flex h-9 w-9 overflow-hidden rounded-full">
           {user?.avatar_url ? (
             <img src={user.avatar_url} alt={displayName} className="h-full w-full object-cover" />
           ) : (
-            <span className="inline-flex h-full w-full items-center justify-center bg-[var(--ink-btn)] text-[12px] font-medium text-[var(--on-ink-btn)]">
+            <span className="inline-flex h-full w-full items-center justify-center bg-[var(--ink-btn)] text-[13.5px] font-medium text-[var(--on-ink-btn)]">
               {initials}
             </span>
           )}

@@ -426,14 +426,14 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
   const visibleSections = SECTIONS.filter((sec) => !sec.adminOnly || isAdmin);
 
   const renderSidebarBody = () => (
-    <div className="flex h-full w-64 shrink-0 flex-col justify-between bg-[var(--bg-canvas)]">
-      <div className="flex h-16 shrink-0 items-center justify-between gap-2 px-5">
+    <div className="flex h-full w-72 shrink-0 flex-col justify-between bg-[var(--bg-canvas)]">
+      <div className="flex h-16 shrink-0 items-center justify-between gap-2 px-6">
         <Link
           href="/home"
           className="flex min-w-0 items-center gap-2.5 text-[var(--ink-1)] transition-opacity hover:opacity-80"
         >
-          <BrandMark size={26} />
-          <span className="truncate text-[17px] font-medium tracking-[-0.01em]">SSO 账号</span>
+          <BrandMark size={28} />
+          <span className="truncate text-[21px] font-normal tracking-[-0.01em]">SSO 账号</span>
         </Link>
 
         <button
@@ -441,21 +441,21 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
           onClick={toggleRailStorage}
           aria-label="收起侧边栏"
           title="收起侧边栏"
-          className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
+          className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-3)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
         >
           <Icon icon="lucide:panel-left-close" width={16} height={16} />
         </button>
       </div>
 
-      <div className="no-scrollbar flex-1 space-y-5 overflow-y-auto px-3 py-2">
+      <div className="no-scrollbar flex-1 space-y-6 overflow-y-auto px-4 py-2">
         {visibleSections.map((sec, idx) => (
           <div key={sec.title}>
             {idx > 0 && (
-              <div className="mb-2 px-3.5 text-[11px] font-medium tracking-wide text-[var(--ink-3)]">
+              <div className="mb-2 px-4 text-[12.5px] font-medium tracking-wide text-[var(--ink-3)]">
                 {sec.title}
               </div>
             )}
-            <nav aria-label={`${sec.title}导航`} className="flex flex-col items-start gap-1">
+            <nav aria-label={`${sec.title}导航`} className="flex flex-col items-start gap-1.5">
               {sec.items.map((item) => {
                 const isActive = pathname === item.href;
                 const meta = item.meta ? activeCounts[item.meta] : undefined;
@@ -465,25 +465,25 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
                     href={item.href}
                     aria-current={isActive ? 'page' : undefined}
                     className={cn(
-                      'group inline-flex w-fit max-w-full items-center gap-3 whitespace-nowrap rounded-full py-1 pl-1 pr-4 text-[13.5px] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)] active:scale-[0.98]',
+                      'group inline-flex w-fit max-w-full items-center gap-3.5 whitespace-nowrap rounded-full py-1.5 pl-1.5 pr-6 text-[15px] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)] active:scale-[0.98]',
                       isActive
-                        ? 'bg-[var(--bg-active)] font-medium text-[var(--nav-active-ink)]'
-                        : 'font-normal text-[var(--ink-1)] hover:bg-[var(--bg-hover)]',
+                        ? 'bg-[var(--bg-active)] font-semibold text-[var(--nav-active-ink)]'
+                        : 'font-medium text-[var(--ink-1)] hover:bg-[var(--bg-hover)]',
                     )}
                   >
                     <span
                       className={cn(
-                        'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-[background-color,color,transform] duration-200 ease-[cubic-bezier(0.2,0,0,1)] group-hover:scale-105',
+                        'inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full transition-[background-color,color,transform] duration-200 ease-[cubic-bezier(0.2,0,0,1)] group-hover:scale-105',
                         isActive ? item.circleActive : item.circleIdle,
                       )}
                     >
-                      <Icon icon={item.icon} width={16} height={16} />
+                      <Icon icon={item.icon} width={20} height={20} />
                     </span>
                     <span className="truncate">{item.label}</span>
                     {typeof meta === 'number' && meta > 0 && (
                       <span
                         className={cn(
-                          'tnum ml-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-medium leading-none',
+                          'tnum ml-0.5 rounded-full px-2 py-0.5 text-[12px] font-medium leading-none',
                           isActive
                             ? 'bg-[var(--bg-surface)]/85 text-[var(--nav-active-ink)]'
                             : 'bg-[var(--bg-sunken)] text-[var(--ink-2)]',
@@ -500,8 +500,8 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
         ))}
       </div>
 
-      <div className="px-5 py-4">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--ink-3)]">
+      <div className="px-6 py-4">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-[var(--ink-3)]">
           <a
             href="/.well-known/openid-configuration"
             target="_blank"
@@ -580,7 +580,7 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
         aria-hidden={collapsed}
         className={cn(
           'hidden shrink-0 transition-[width,opacity] duration-200 ease-[cubic-bezier(0.2,0,0,1)] md:sticky md:top-0 md:block md:h-[100dvh]',
-          collapsed ? 'pointer-events-none w-0 overflow-hidden opacity-0' : 'w-64 opacity-100',
+          collapsed ? 'pointer-events-none w-0 overflow-hidden opacity-0' : 'w-72 opacity-100',
         )}
       >
         {renderSidebarBody()}
@@ -613,10 +613,10 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
                 type="button"
                 onClick={onOpenPalette}
                 aria-label="打开命令面板与搜索"
-                className="flex h-10 w-full max-w-[440px] cursor-pointer items-center justify-between gap-3 rounded-full bg-[var(--bg-sunken)] px-4 text-[13.5px] text-[var(--ink-2)] transition-colors duration-150 hover:bg-[var(--bg-hover)]"
+                className="flex h-11 w-full max-w-[480px] cursor-pointer items-center justify-between gap-3 rounded-full bg-[var(--bg-sunken)] px-4 text-[14.5px] text-[var(--ink-2)] transition-colors duration-150 hover:bg-[var(--bg-hover)]"
               >
                 <span className="flex min-w-0 items-center gap-2.5">
-                  <Icon icon="lucide:search" width={16} height={16} className="shrink-0 text-[var(--ink-2)]" />
+                  <Icon icon="lucide:search" width={18} height={18} className="shrink-0 text-[var(--ink-2)]" />
                   <span className="truncate">搜索账号设置与订单…</span>
                 </span>
                 <kbd className="shrink-0 rounded-[6px] bg-[var(--bg-surface)]/80 px-1.5 py-0.5 font-mono-cn text-[11px] font-medium text-[var(--ink-3)]">
