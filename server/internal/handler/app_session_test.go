@@ -734,6 +734,8 @@ func TestAppSession_BrowserPortalCookieZeroPollution(t *testing.T) {
 	})
 	loginReq := httptest.NewRequest(http.MethodPost, "http://localhost:8080/api/auth/login", bytes.NewReader(loginBody))
 	loginReq.Header.Set("Content-Type", "application/json")
+	// 复用用户已建立会话的授信设备指纹，模拟同一浏览器独立应用登录流（避免触发新设备严格自适应 2FA）
+	loginReq.AddCookie(&http.Cookie{Name: "device_id", Value: env.authService.SignDeviceID("dev-p")})
 	loginRec := httptest.NewRecorder()
 	env.router.ServeHTTP(loginRec, loginReq)
 	if loginRec.Code != http.StatusOK {

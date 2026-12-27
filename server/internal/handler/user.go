@@ -22,7 +22,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/pquerna/otp/totp"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
@@ -1301,7 +1300,7 @@ func (h *UserHandler) CancelAccount(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "未设置或未启用验证器两步验证"})
 				return
 			}
-			valid := totp.Validate(req.Code, fullUser.TwoFactorSecret)
+			valid := h.authService.ValidateUserTOTP(fullUser.ID, fullUser.TwoFactorSecret, req.Code) == nil
 			if !valid {
 				// Try backup codes
 				if fullUser.TwoFactorBackupCodes != "" {

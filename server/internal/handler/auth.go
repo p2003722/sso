@@ -191,6 +191,41 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, resp)
 }
 
+func (h *AuthHandler) enforceAuthTiming(r *http.Request, startedAt time.Time) {
+	if h.authService == nil {
+		return
+	}
+	h.authService.EnforceAuthTiming(r.Context(), startedAt)
+}
+
+func maskIdentifierHint(raw string) string {
+	val := strings.TrimSpace(raw)
+	if val == "" {
+		return ""
+	}
+	if strings.Contains(val, "@") {
+		return MaskEmail(val)
+	}
+	allDigits := true
+	for i := 0; i < len(val); i++ {
+		c := val[i]
+		if c < '0' || c > '9' {
+			if !(i == 0 && c == '+') {
+				allDigits = false
+				break
+			}
+		}
+	}
+	if allDigits && len(val) >= 7 {
+		return MaskPhone(val)
+	}
+	runes := []rune(val)
+	if len(runes) <= 1 {
+		return "*"
+	}
+	return string(runes[0]) + "***"
+}
+
 // Login handles POST /api/auth/login.
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -208,6 +243,9 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	startedAt := time.Now()
+	defer h.enforceAuthTiming(r, startedAt)
+
 	deviceID := h.getOrSetDeviceID(w, r)
 	app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, req.Redirect)
 	sessOpts := buildSessionCreateOptions(app, platform, isAppFlow)
@@ -215,10 +253,14 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var tfErr *service.TwoFactorError
 		if errors.As(err, &tfErr) {
-			h.authService.LogAudit(tfErr.UserID, "login", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			meta := map[string]interface{}{
 				"requires_2fa": true,
 				"device_id":    deviceID,
-			})
+			}
+			if tfErr.Reason != "" {
+				meta["step_up_reason"] = tfErr.Reason
+			}
+			h.authService.LogAudit(tfErr.UserID, "login", ExtractIP(r), r.UserAgent(), meta)
 			if tfErr.Type == "setup" {
 				writeJSON(w, http.StatusOK, map[string]interface{}{
 					"requires_2fa_setup": true,
@@ -234,12 +276,33 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+		auditUserID := ""
+		if user != nil {
+			auditUserID = user.ID
+		}
 		switch {
+		case errors.Is(err, service.ErrIPTemporarilyBlocked):
+			h.authService.LogAudit("", "login_failed", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+				"reason":          "ip_temporarily_blocked",
+				"device_id":       deviceID,
+				"identifier_hint": maskIdentifierHint(req.Email),
+			})
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": service.ErrIPTemporarilyBlocked.Error()})
 		case errors.Is(err, service.ErrUserNotFound), errors.Is(err, service.ErrInvalidPassword):
+			h.authService.LogAudit(auditUserID, "login_failed", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+				"reason":          "invalid_credentials",
+				"device_id":       deviceID,
+				"identifier_hint": maskIdentifierHint(req.Email),
+			})
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "用户名或密码错误"})
 		case errors.Is(err, service.ErrUserDisabled):
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "账号已被停用/禁用"})
 		case errors.Is(err, service.ErrAccountLocked):
+			h.authService.LogAudit(auditUserID, "login_failed", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+				"reason":          "account_locked",
+				"device_id":       deviceID,
+				"identifier_hint": maskIdentifierHint(req.Email),
+			})
 			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "账号已被临时锁定，请15分钟后再试"})
 		case errors.Is(err, service.ErrAccountPendingDeletion):
 			// Generate recovery temp token
@@ -357,6 +420,9 @@ func (h *AuthHandler) LoginWithCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	startedAt := time.Now()
+	defer h.enforceAuthTiming(r, startedAt)
+
 	if status, errMsg := h.validateLoginCodeTarget(req.Target, req.Type, req.Identifier); status != 0 {
 		writeJSON(w, status, map[string]string{"error": errMsg})
 		return
@@ -369,11 +435,15 @@ func (h *AuthHandler) LoginWithCode(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var tfErr *service.TwoFactorError
 		if errors.As(err, &tfErr) {
-			h.authService.LogAudit(tfErr.UserID, "login_code", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			meta := map[string]interface{}{
 				"type":         req.Type,
 				"requires_2fa": true,
 				"device_id":    deviceID,
-			})
+			}
+			if tfErr.Reason != "" {
+				meta["step_up_reason"] = tfErr.Reason
+			}
+			h.authService.LogAudit(tfErr.UserID, "login_code", ExtractIP(r), r.UserAgent(), meta)
 			if tfErr.Type == "setup" {
 				writeJSON(w, http.StatusOK, map[string]interface{}{
 					"requires_2fa_setup": true,
@@ -389,7 +459,23 @@ func (h *AuthHandler) LoginWithCode(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+		if errors.Is(err, service.ErrIPTemporarilyBlocked) {
+			h.authService.LogAudit("", "login_failed", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+				"reason":          "ip_temporarily_blocked",
+				"method":          req.Type,
+				"device_id":       deviceID,
+				"identifier_hint": maskIdentifierHint(req.Target),
+			})
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": service.ErrIPTemporarilyBlocked.Error()})
+			return
+		}
 		if errors.Is(err, service.ErrInvalidCode) {
+			h.authService.LogAudit("", "login_failed", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+				"reason":          "invalid_code",
+				"method":          req.Type,
+				"device_id":       deviceID,
+				"identifier_hint": maskIdentifierHint(req.Target),
+			})
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "验证码无效或已过期"})
 			return
 		}
@@ -971,6 +1057,14 @@ func (h *AuthHandler) Identify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	startedAt := time.Now()
+	defer h.enforceAuthTiming(r, startedAt)
+
+	if h.authService != nil && h.authService.IsIPBlocked(ExtractIP(r)) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": service.ErrIPTemporarilyBlocked.Error()})
+		return
+	}
+
 	var user database.User
 	err := h.db.Where("LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) OR phone = ?", identifier, identifier, identifier).First(&user).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -1046,6 +1140,9 @@ func (h *AuthHandler) RecoverAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	startedAt := time.Now()
+	defer h.enforceAuthTiming(r, startedAt)
+
 	var user *database.User
 	var session *database.Session
 	var err error
@@ -1061,6 +1158,8 @@ func (h *AuthHandler) RecoverAccount(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		switch {
+		case errors.Is(err, service.ErrIPTemporarilyBlocked):
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": service.ErrIPTemporarilyBlocked.Error()})
 		case errors.Is(err, service.ErrUserNotFound), errors.Is(err, service.ErrInvalidPassword):
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "用户名或密码错误"})
 		default:
@@ -1105,6 +1204,9 @@ func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	startedAt := time.Now()
+	defer h.enforceAuthTiming(r, startedAt)
+
 	rawToken, err := h.authService.ForgotPassword(req.Email)
 	if err != nil {
 		// Don't reveal internal errors, always return success message
@@ -1138,6 +1240,9 @@ func (h *AuthHandler) InitForgotPassword(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "账号标识符不能为空"})
 		return
 	}
+
+	startedAt := time.Now()
+	defer h.enforceAuthTiming(r, startedAt)
 
 	deviceID := h.getOrSetDeviceID(w, r)
 	userID, tempToken, methods, phone, email, err := h.authService.InitPasswordReset(req.Identifier, deviceID)
@@ -1226,6 +1331,9 @@ func (h *AuthHandler) VerifyForgotPasswordCode(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	startedAt := time.Now()
+	defer h.enforceAuthTiming(r, startedAt)
+
 	deviceID := h.getOrSetDeviceID(w, r)
 	resetToken, err := h.authService.VerifyPasswordResetCode(req.UserID, req.TempToken, req.Method, req.Code, deviceID)
 	if err != nil {
@@ -1253,6 +1361,9 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "令牌和新密码不能为空"})
 		return
 	}
+
+	startedAt := time.Now()
+	defer h.enforceAuthTiming(r, startedAt)
 
 	// Validate password strength
 	if msg := ValidatePasswordStrength(req.NewPassword); msg != "" {
@@ -1285,6 +1396,9 @@ func (h *AuthHandler) ResetPasswordWithCode(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "账号信息、重置码和新密码不能为空"})
 		return
 	}
+
+	startedAt := time.Now()
+	defer h.enforceAuthTiming(r, startedAt)
 
 	if msg := ValidatePasswordStrength(req.NewPassword); msg != "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
@@ -1323,6 +1437,9 @@ func (h *AuthHandler) Verify2FA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	startedAt := time.Now()
+	defer h.enforceAuthTiming(r, startedAt)
+
 	method := req.Method
 	if method == "" {
 		method = "totp"
@@ -1333,7 +1450,18 @@ func (h *AuthHandler) Verify2FA(w http.ResponseWriter, r *http.Request) {
 	sessOpts := buildSessionCreateOptions(app, platform, isAppFlow)
 	user, session, err := h.authService.VerifyTwoFactorCode(req.UserID, method, req.Code, req.TempToken, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 	if err != nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": sanitizeError(err)})
+		reason := sanitizeError(err)
+		status := http.StatusUnauthorized
+		if errors.Is(err, service.ErrIPTemporarilyBlocked) {
+			status = http.StatusTooManyRequests
+			reason = "ip_temporarily_blocked"
+		}
+		h.authService.LogAudit(req.UserID, "login_2fa_failed", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"method":    method,
+			"device_id": deviceID,
+			"reason":    reason,
+		})
+		writeJSON(w, status, map[string]string{"error": sanitizeError(err)})
 		return
 	}
 

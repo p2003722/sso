@@ -206,6 +206,35 @@ func (s *AIOpsService) detectBruteForce(since time.Time, report *OpsReport) {
 			})
 		}
 	}
+
+	// 依据 3：单一 IP 认证失败激增（疑似撞库/暴力破解）
+	var failIPCounts []IPCount
+	s.db.Model(&database.AuditLog{}).
+		Select("ip_address as ip, count(*) as count").
+		Where("created_at >= ? AND action IN ? AND ip_address != ''", since, []string{"login_failed", "login_2fa_failed"}).
+		Group("ip_address").
+		Having("count(*) >= ?", 10).
+		Order("count desc").
+		Limit(10).
+		Scan(&failIPCounts)
+	for _, ipc := range failIPCounts {
+		severity := "medium"
+		if ipc.Count >= 20 {
+			severity = "high"
+		}
+		report.Findings = append(report.Findings, Finding{
+			Rule:     "credential_stuffing_ip",
+			Severity: severity,
+			Title:    fmt.Sprintf("IP %s 在窗口内连续触发 %d 次认证失败", ipc.IP, ipc.Count),
+			Description: "单一来源 IP 短时间内产生大量密码错误或二次验证失败事件，存在跨账号撞库或暴力破解风险。",
+			Suggestions: []string{
+				"在审计日志中按该 IP 排查涉及的目标账号范围",
+				"确认恶意来源后可在网关或防火墙层封禁该 IP",
+				"保持自适应风控处于严格（strict）模式并推动高权限用户绑定通行密钥",
+			},
+			Evidence: map[string]interface{}{"ip": ipc.IP, "failed_count": ipc.Count},
+		})
+	}
 }
 
 // detectLockedUsers 已由 bruteForce 覆盖，占位保留扩展点。

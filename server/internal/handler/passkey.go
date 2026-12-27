@@ -743,6 +743,7 @@ func (h *PasskeyHandler) Login2FAConfirm(w http.ResponseWriter, r *http.Request)
 
 	h.authService.LogAudit(user.ID, "login_2fa_passkey", ExtractIP(r), r.UserAgent(), map[string]interface{}{
 		"credential_id": base64.URLEncoding.EncodeToString(credential.ID),
+		"device_id":     deviceID,
 		"session_type":  session.SessionType,
 	})
 

@@ -118,6 +118,8 @@ type AuthService struct {
 	onSessionsRevoked   func([]string)
 	adminResetCodeMu    sync.Mutex
 	adminResetCodeFails map[string]int
+	securityGuard       *SecurityGuard
+	timingFloorOverride *time.Duration
 }
 
 // NewAuthService creates a new AuthService.
@@ -128,6 +130,7 @@ func NewAuthService(db *gorm.DB, sessionExpiry time.Duration, ipService *IPServi
 		ipService:           ipService,
 		auditService:        NewAuditService(db, ipService),
 		adminResetCodeFails: make(map[string]int),
+		securityGuard:       NewSecurityGuard(),
 	}
 }
 
@@ -294,9 +297,18 @@ func (s *AuthService) RegisterWithProfile(email, password, username, displayName
 
 // Login authenticates a user with email/username/phone and password and creates a session.
 func (s *AuthService) Login(loginKey, password, ip, userAgent, deviceID string, opts ...SessionCreateOptions) (*database.User, *database.Session, error) {
+	if s.securityGuard != nil && s.securityGuard.CheckIPBlocked(ip) {
+		BurnDummyPasswordHash(password)
+		return nil, nil, ErrIPTemporarilyBlocked
+	}
+
 	var user database.User
 	err := s.db.Where("LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) OR phone = ?", loginKey, loginKey, loginKey).First(&user).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
+		BurnDummyPasswordHash(password)
+		if s.securityGuard != nil {
+			s.securityGuard.RecordAuthFailure(ip, loginKey)
+		}
 		return nil, nil, ErrUserNotFound
 	}
 	if err != nil {
@@ -304,15 +316,20 @@ func (s *AuthService) Login(loginKey, password, ip, userAgent, deviceID string, 
 	}
 
 	if !user.IsActive {
+		BurnDummyPasswordHash(password)
 		return nil, nil, ErrUserDisabled
 	}
 
 	// Check account lockout
 	if user.LockedUntil != nil && time.Now().Before(*user.LockedUntil) {
-		return nil, nil, ErrAccountLocked
+		BurnDummyPasswordHash(password)
+		if s.securityGuard != nil {
+			s.securityGuard.RecordAuthFailure(ip, user.Username)
+		}
+		return &user, nil, ErrAccountLocked
 	}
 
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
+	if !VerifyPasswordConstantTime(user.PasswordHash, password) {
 		// Increment failed attempts
 		user.FailedLoginAttempts++
 		if user.FailedLoginAttempts >= s.getMaxFailedAttempts() {
@@ -323,8 +340,14 @@ func (s *AuthService) Login(loginKey, password, ip, userAgent, deviceID string, 
 			"failed_login_attempts": user.FailedLoginAttempts,
 			"locked_until":          user.LockedUntil,
 		})
-		return nil, nil, ErrInvalidPassword
+		if s.securityGuard != nil {
+			s.securityGuard.RecordAuthFailure(ip, user.Username)
+		}
+		return &user, nil, ErrInvalidPassword
 	}
+
+	// 记录本次成功前是否存在连续失败记录，供严格自适应风控升级判断。
+	hadPriorFailures := user.FailedLoginAttempts > 0
 
 	// Reset failed attempts on successful login
 	if user.FailedLoginAttempts > 0 || user.LockedUntil != nil {
@@ -341,13 +364,13 @@ func (s *AuthService) Login(loginKey, password, ip, userAgent, deviceID string, 
 		return &user, nil, ErrAccountPendingDeletion
 	}
 
-	// Check 2FA requirement
-	if errType, required := s.checkTwoFactorRequirement(&user, ip, userAgent, deviceID); required {
+	// Check 2FA requirement (including strict adaptive Step-up 2FA)
+	if errType, reason, required := s.evaluateLoginTwoFactor(&user, ip, userAgent, deviceID, hadPriorFailures, ""); required {
 		tempToken, err := s.generateTwoFactorTempToken(&user, deviceID)
 		if err != nil {
 			return nil, nil, fmt.Errorf("generate 2fa temp token: %w", err)
 		}
-		return &user, nil, &TwoFactorError{Type: errType, UserID: user.ID, TempToken: tempToken}
+		return &user, nil, &TwoFactorError{Type: errType, UserID: user.ID, TempToken: tempToken, Reason: reason}
 	}
 
 	session, err := s.createSessionWithOptions(user.ID, ip, userAgent, deviceID, resolveSessionOptions(opts...))
@@ -360,6 +383,10 @@ func (s *AuthService) Login(loginKey, password, ip, userAgent, deviceID string, 
 
 // LoginWithCode authenticates a user using a verification code.
 func (s *AuthService) LoginWithCode(target, code, codeType, ip, userAgent, deviceID string, opts ...SessionCreateOptions) (*database.User, *database.Session, error) {
+	if s.securityGuard != nil && s.securityGuard.CheckIPBlocked(ip) {
+		return nil, nil, ErrIPTemporarilyBlocked
+	}
+
 	// Verify the code
 	var vc database.VerificationCode
 	err := s.db.Where("target = ? AND type = ? AND used = ? AND expires_at > ?",
@@ -367,6 +394,9 @@ func (s *AuthService) LoginWithCode(target, code, codeType, ip, userAgent, devic
 		Order("created_at DESC").
 		First(&vc).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
+		if s.securityGuard != nil {
+			s.securityGuard.RecordAuthFailure(ip, target)
+		}
 		return nil, nil, ErrInvalidCode
 	}
 	if err != nil {
@@ -375,11 +405,17 @@ func (s *AuthService) LoginWithCode(target, code, codeType, ip, userAgent, devic
 
 	if vc.Attempts >= 5 {
 		s.db.Model(&vc).Update("used", true)
+		if s.securityGuard != nil {
+			s.securityGuard.RecordAuthFailure(ip, target)
+		}
 		return nil, nil, errors.New("验证码已失效，请重新获取")
 	}
 
 	if vc.Code != code {
 		s.db.Model(&vc).UpdateColumn("attempts", gorm.Expr("attempts + 1"))
+		if s.securityGuard != nil {
+			s.securityGuard.RecordAuthFailure(ip, target)
+		}
 		return nil, nil, ErrInvalidCode
 	}
 
@@ -464,13 +500,13 @@ func (s *AuthService) LoginWithCode(target, code, codeType, ip, userAgent, devic
 		user.PhoneBoundAt = &now
 	}
 
-	// Check 2FA requirement
-	if errType, required := s.checkTwoFactorRequirement(&user, ip, userAgent, deviceID); required {
+	// Check 2FA requirement（传入已验证的渠道，避免仅单一验证渠道的账号在验证码登录后重复触发同渠道挑战）
+	if errType, reason, required := s.evaluateLoginTwoFactor(&user, ip, userAgent, deviceID, user.FailedLoginAttempts > 0, fieldName); required {
 		tempToken, err := s.generateTwoFactorTempToken(&user, deviceID)
 		if err != nil {
 			return nil, nil, fmt.Errorf("generate 2fa temp token: %w", err)
 		}
-		return &user, nil, &TwoFactorError{Type: errType, UserID: user.ID, TempToken: tempToken}
+		return &user, nil, &TwoFactorError{Type: errType, UserID: user.ID, TempToken: tempToken, Reason: reason}
 	}
 
 	session, err := s.createSessionWithOptions(user.ID, ip, userAgent, deviceID, resolveSessionOptions(opts...))
@@ -567,12 +603,12 @@ func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserIn
 		}
 
 		// Check 2FA requirement
-		if errType, required := s.checkTwoFactorRequirement(&user, ip, userAgent, deviceID); required {
+		if errType, reason, required := s.evaluateLoginTwoFactor(&user, ip, userAgent, deviceID, user.FailedLoginAttempts > 0, ""); required {
 			tempToken, err := s.generateTwoFactorTempToken(&user, deviceID)
 			if err != nil {
 				return nil, nil, fmt.Errorf("generate 2fa temp token: %w", err)
 			}
-			return &user, nil, &TwoFactorError{Type: errType, UserID: user.ID, TempToken: tempToken}
+			return &user, nil, &TwoFactorError{Type: errType, UserID: user.ID, TempToken: tempToken, Reason: reason}
 		}
 
 		session, err := s.createSessionWithOptions(user.ID, ip, userAgent, deviceID, resolveSessionOptions(opts...))
@@ -684,12 +720,12 @@ func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserIn
 	}
 
 	// Check 2FA requirement
-	if errType, required := s.checkTwoFactorRequirement(&user, ip, userAgent, deviceID); required {
+	if errType, reason, required := s.evaluateLoginTwoFactor(&user, ip, userAgent, deviceID, user.FailedLoginAttempts > 0, ""); required {
 		tempToken, err := s.generateTwoFactorTempToken(&user, deviceID)
 		if err != nil {
 			return nil, nil, fmt.Errorf("generate 2fa temp token: %w", err)
 		}
-		return &user, nil, &TwoFactorError{Type: errType, UserID: user.ID, TempToken: tempToken}
+		return &user, nil, &TwoFactorError{Type: errType, UserID: user.ID, TempToken: tempToken, Reason: reason}
 	}
 
 	session, err := s.createSessionWithOptions(user.ID, ip, userAgent, deviceID, resolveSessionOptions(opts...))
@@ -1251,6 +1287,17 @@ func (s *AuthService) VerifyPasswordResetCode(userID, tempToken, method, code, d
 		return "", err
 	}
 
+	onResetVerifyFail := func(baseErr error) error {
+		if s.securityGuard != nil && s.securityGuard.RecordTempTokenFailure(user.PasswordResetTempToken, defaultTwoFactorMaxF) {
+			s.db.Model(user).Updates(map[string]interface{}{
+				"password_reset_temp_token":            "",
+				"password_reset_temp_token_expires_at": nil,
+			})
+			return ErrTwoFactorMaxAttempts
+		}
+		return baseErr
+	}
+
 	var valid bool
 	if method == "phone" {
 		if user.Phone == "" || !user.PhoneVerified {
@@ -1262,17 +1309,17 @@ func (s *AuthService) VerifyPasswordResetCode(userID, tempToken, method, code, d
 			Order("created_at DESC").
 			First(&vc).Error
 		if err != nil {
-			return "", errors.New("短信验证码无效或已过期")
+			return "", onResetVerifyFail(errors.New("短信验证码无效或已过期"))
 		}
 
 		if vc.Attempts >= 5 {
 			s.db.Model(&vc).Update("used", true)
-			return "", errors.New("验证码已失效，请重新获取")
+			return "", onResetVerifyFail(errors.New("验证码已失效，请重新获取"))
 		}
 
 		if vc.Code != code {
 			s.db.Model(&vc).UpdateColumn("attempts", gorm.Expr("attempts + 1"))
-			return "", errors.New("短信验证码错误")
+			return "", onResetVerifyFail(errors.New("短信验证码错误"))
 		}
 
 		s.db.Model(&vc).Updates(map[string]interface{}{
@@ -1290,17 +1337,17 @@ func (s *AuthService) VerifyPasswordResetCode(userID, tempToken, method, code, d
 			Order("created_at DESC").
 			First(&vc).Error
 		if err != nil {
-			return "", errors.New("邮箱验证码无效或已过期")
+			return "", onResetVerifyFail(errors.New("邮箱验证码无效或已过期"))
 		}
 
 		if vc.Attempts >= 5 {
 			s.db.Model(&vc).Update("used", true)
-			return "", errors.New("验证码已失效，请重新获取")
+			return "", onResetVerifyFail(errors.New("验证码已失效，请重新获取"))
 		}
 
 		if vc.Code != code {
 			s.db.Model(&vc).UpdateColumn("attempts", gorm.Expr("attempts + 1"))
-			return "", errors.New("邮箱验证码错误")
+			return "", onResetVerifyFail(errors.New("邮箱验证码错误"))
 		}
 
 		s.db.Model(&vc).Updates(map[string]interface{}{
@@ -1312,7 +1359,15 @@ func (s *AuthService) VerifyPasswordResetCode(userID, tempToken, method, code, d
 		if user.TwoFactorSecret == "" {
 			return "", errors.New("用户未绑定身份验证器")
 		}
-		valid = totp.Validate(code, user.TwoFactorSecret)
+		var replayed bool
+		if s.securityGuard != nil {
+			valid, replayed = s.securityGuard.ConsumeTOTP(user.ID, user.TwoFactorSecret, code)
+		} else {
+			valid = totp.Validate(code, user.TwoFactorSecret)
+		}
+		if replayed {
+			return "", onResetVerifyFail(ErrTOTPCodeReplayed)
+		}
 		if !valid {
 			// Try backup codes
 			if user.TwoFactorBackupCodes != "" {
@@ -1336,10 +1391,14 @@ func (s *AuthService) VerifyPasswordResetCode(userID, tempToken, method, code, d
 			}
 		}
 		if !valid {
-			return "", errors.New("两步验证码错误")
+			return "", onResetVerifyFail(errors.New("两步验证码错误"))
 		}
 	} else {
 		return "", errors.New("不支持的验证方式")
+	}
+
+	if s.securityGuard != nil {
+		s.securityGuard.ClearTempTokenFailure(user.PasswordResetTempToken)
 	}
 
 	// Generate final reset token
@@ -1391,8 +1450,17 @@ func hashToken(token string) string {
 
 // RecoverAccount restores a user account from pending cancellation.
 func (s *AuthService) RecoverAccount(userID, password, ip, userAgent, deviceID string, opts ...SessionCreateOptions) (*database.User, *database.Session, error) {
+	if s.securityGuard != nil && s.securityGuard.CheckIPBlocked(ip) {
+		BurnDummyPasswordHash(password)
+		return nil, nil, ErrIPTemporarilyBlocked
+	}
+
 	var user database.User
 	if err := s.db.First(&user, "id = ?", userID).Error; err != nil {
+		BurnDummyPasswordHash(password)
+		if s.securityGuard != nil {
+			s.securityGuard.RecordAuthFailure(ip, userID)
+		}
 		return nil, nil, ErrUserNotFound
 	}
 
@@ -1401,10 +1469,14 @@ func (s *AuthService) RecoverAccount(userID, password, ip, userAgent, deviceID s
 	}
 
 	if time.Now().After(*user.DeletionScheduledAt) {
+		BurnDummyPasswordHash(password)
 		return nil, nil, ErrUserNotFound // Already expired
 	}
 
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
+	if !VerifyPasswordConstantTime(user.PasswordHash, password) {
+		if s.securityGuard != nil {
+			s.securityGuard.RecordAuthFailure(ip, user.Username)
+		}
 		return nil, nil, ErrInvalidPassword
 	}
 
@@ -1469,6 +1541,7 @@ type TwoFactorError struct {
 	Type      string // "verify" or "setup"
 	UserID    string
 	TempToken string
+	Reason    string // 触发原因（如 user_2fa_strict、new_untrusted_device、elevated_ip_risk）
 }
 
 func (e *TwoFactorError) Error() string {
@@ -1636,50 +1709,191 @@ func (s *AuthService) IsCommonLoginLocation(userID, currentIP string) bool {
 	return count3d >= 2 || count7d >= 3
 }
 
-func (s *AuthService) checkTwoFactorRequirement(user *database.User, ip, userAgent, deviceID string) (string, bool) {
-	// Check force settings
+// countUserPasskeys 统计用户已绑定通行密钥数量；表未迁移时安全降级为 0。
+func (s *AuthService) countUserPasskeys(userID string) int64 {
+	var pkCount int64
+	if err := s.db.Model(&database.UserPasskey{}).Where("user_id = ?", userID).Count(&pkCount).Error; err != nil {
+		return 0
+	}
+	return pkCount
+}
+
+// userHasAny2FAMethod 判断用户是否拥有至少一种可用二次验证方式（含通行密钥）。
+func (s *AuthService) userHasAny2FAMethod(user *database.User) bool {
+	if user == nil {
+		return false
+	}
+	return user.TwoFactorSecret != "" ||
+		(user.Email != "" && user.EmailVerified) ||
+		(user.Phone != "" && user.PhoneVerified) ||
+		s.countUserPasskeys(user.ID) > 0
+}
+
+// userHasOther2FAMethod 判断除刚完成校验的单一渠道外，是否仍存在其他可用二次验证因子。
+func (s *AuthService) userHasOther2FAMethod(user *database.User, excludeChannel string) bool {
+	if user == nil {
+		return false
+	}
+	if user.TwoFactorSecret != "" || s.countUserPasskeys(user.ID) > 0 {
+		return true
+	}
+	if excludeChannel != "email" && user.Email != "" && user.EmailVerified {
+		return true
+	}
+	if excludeChannel != "phone" && user.Phone != "" && user.PhoneVerified {
+		return true
+	}
+	return false
+}
+
+// IsKnownTrustedDevice 判定当前 deviceID 是否为该账号的已知授信设备。
+// 当账号历史上既无任何会话也无任何成功登录审计记录时，返回 coldStart=true 以便首次登录建立信任基线。
+func (s *AuthService) IsKnownTrustedDevice(userID, deviceID string) (trusted bool, coldStart bool) {
+	successActions := []string{"login", "login_code", "login_passkey", "login_2fa", "login_2fa_passkey", "social_login"}
+
+	var sessTotal int64
+	if err := s.db.Model(&database.Session{}).Where("user_id = ?", userID).Count(&sessTotal).Error; err != nil {
+		sessTotal = 0
+	}
+	var loginLogTotal int64
+	if err := s.db.Model(&database.AuditLog{}).Where("user_id = ? AND action IN ?", userID, successActions).Count(&loginLogTotal).Error; err != nil {
+		loginLogTotal = 0
+	}
+	if sessTotal == 0 && loginLogTotal == 0 {
+		return false, true
+	}
+
+	trimmedDeviceID := strings.TrimSpace(deviceID)
+	if trimmedDeviceID == "" {
+		return false, false
+	}
+
+	var activeMatch int64
+	if err := s.db.Model(&database.Session{}).
+		Where("user_id = ? AND device_id = ? AND expires_at > ?", userID, trimmedDeviceID, time.Now()).
+		Count(&activeMatch).Error; err == nil && activeMatch > 0 {
+		return true, false
+	}
+
+	thirtyDaysAgo := time.Now().Add(-30 * 24 * time.Hour)
+	var logs []database.AuditLog
+	if err := s.db.Select("metadata").
+		Where("user_id = ? AND action IN ? AND created_at >= ?", userID, successActions, thirtyDaysAgo).
+		Order("created_at DESC").
+		Limit(100).
+		Find(&logs).Error; err == nil {
+		for _, entry := range logs {
+			if entry.Metadata == "" {
+				continue
+			}
+			var meta map[string]interface{}
+			if json.Unmarshal([]byte(entry.Metadata), &meta) == nil {
+				if metaDevice, ok := meta["device_id"].(string); ok && metaDevice == trimmedDeviceID {
+					return true, false
+				}
+			}
+		}
+	}
+
+	return false, false
+}
+
+// evaluateLoginTwoFactor 统一评估显式 2FA、全局强制策略与 Google 级严格自适应风控 Step-up。
+func (s *AuthService) evaluateLoginTwoFactor(
+	user *database.User,
+	ip, userAgent, deviceID string,
+	hadPriorFailures bool,
+	verifiedChannel string,
+) (string, string, bool) {
 	forceAll := database.GetSetting(s.db, "force_2fa_all", "false") == "true"
 	forceAdmin := database.GetSetting(s.db, "force_2fa_admin", "false") == "true"
 	isForced := forceAll || (forceAdmin && user.Role == "admin")
 
-	has2FAMethod := user.TwoFactorSecret != "" || (user.Email != "" && user.EmailVerified) || (user.Phone != "" && user.PhoneVerified)
+	has2FAMethod := s.userHasAny2FAMethod(user)
+	adaptiveMode := strings.ToLower(strings.TrimSpace(database.GetSetting(s.db, SettingAdaptiveRiskMode, AdaptiveRiskModeStrict)))
+	if adaptiveMode == "" {
+		adaptiveMode = AdaptiveRiskModeStrict
+	}
+	ipElevated := s.securityGuard != nil && s.securityGuard.IsIPElevatedRisk(ip)
 
-	// If 2FA is forced but the user hasn't set up any method, they must go to setup
+	// 强制 2FA 但用户未配置任何可用方式时，必须先完成绑定。
 	if isForced && !user.TwoFactorEnabled && !has2FAMethod {
-		return "setup", true
+		return "setup", "forced_2fa_setup", true
 	}
 
-	// Determine user's final 2FA Mode
-	mode := user.TwoFactorMode
-	if mode == "" {
-		mode = "strict"
-	}
+	// 分支 A：用户已显式开启 2FA，或命中管理员全局强制策略。
+	if user.TwoFactorEnabled || isForced {
+		mode := user.TwoFactorMode
+		if mode == "" {
+			mode = "strict"
+		}
+		if isForced && mode == "loose" {
+			mode = "smart"
+		}
 
-	// If 2FA is forced but user selected "loose", demote to "smart" (at least check remote logins)
-	if isForced && mode == "loose" {
-		mode = "smart"
-	}
-
-	if !user.TwoFactorEnabled && !isForced {
-		return "", false
-	}
-
-	// Apply mode logic
-	if mode == "strict" {
-		return "verify", true
-	} else if mode == "loose" {
-		return "", false
-	} else { // smart, flexible
-		// Trigger only if current location or device is not common
+		if mode == "strict" {
+			return "verify", "user_2fa_strict", true
+		}
+		if mode == "loose" {
+			return "", "", false
+		}
 		if !s.IsCommonDeviceAndLocation(user.ID, ip, userAgent, deviceID) {
-			return "verify", true
+			return "verify", "uncommon_device_or_location", true
+		}
+		if adaptiveMode == AdaptiveRiskModeStrict {
+			trusted, coldStart := s.IsKnownTrustedDevice(user.ID, deviceID)
+			if (!trusted && !coldStart) || hadPriorFailures || ipElevated {
+				return "verify", "strict_risk_step_up", true
+			}
+		}
+		return "", "", false
+	}
+
+	// 分支 B：未显式开启 2FA 且未全局强制，但绑定了可用手段时执行自适应风控 Step-up。
+	if !has2FAMethod {
+		return "", "", false
+	}
+	if verifiedChannel != "" && !s.userHasOther2FAMethod(user, verifiedChannel) {
+		return "", "", false
+	}
+	if adaptiveMode == AdaptiveRiskModeOff {
+		return "", "", false
+	}
+	if hadPriorFailures {
+		return "verify", "prior_failed_attempts", true
+	}
+	if ipElevated {
+		return "verify", "elevated_ip_risk", true
+	}
+	if !s.IsCommonLoginLocation(user.ID, ip) {
+		return "verify", "uncommon_location", true
+	}
+	if adaptiveMode == AdaptiveRiskModeStrict {
+		trusted, coldStart := s.IsKnownTrustedDevice(user.ID, deviceID)
+		if !trusted && !coldStart {
+			return "verify", "new_untrusted_device", true
+		}
+		return "", "", false
+	}
+	if adaptiveMode == AdaptiveRiskModeBalanced {
+		if !s.IsCommonDeviceAndLocation(user.ID, ip, userAgent, deviceID) {
+			return "verify", "uncommon_device_or_location", true
 		}
 	}
 
-	return "", false
+	return "", "", false
+}
+
+func (s *AuthService) checkTwoFactorRequirement(user *database.User, ip, userAgent, deviceID string) (string, bool) {
+	errType, _, required := s.evaluateLoginTwoFactor(user, ip, userAgent, deviceID, user.FailedLoginAttempts > 0, "")
+	return errType, required
 }
 
 func (s *AuthService) VerifyTwoFactorCode(userID, method, code, tempToken, ip, userAgent, deviceID string, opts ...SessionCreateOptions) (*database.User, *database.Session, error) {
+	if s.securityGuard != nil && s.securityGuard.CheckIPBlocked(ip) {
+		return nil, nil, ErrIPTemporarilyBlocked
+	}
+
 	var user database.User
 	err := s.db.First(&user, "id = ?", userID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -1702,13 +1916,25 @@ func (s *AuthService) VerifyTwoFactorCode(userID, method, code, tempToken, ip, u
 		return nil, nil, errors.New("会话令牌已过期，请重新登录")
 	}
 
-	if !user.TwoFactorEnabled {
-		// If 2FA is forced but not explicitly enabled, we still allow verifying
-		// if they are completing the setup/forced flow. E.g., via Email/Phone.
-		// So we check if it is required.
+	// 兼容自适应风控 Step-up 签发的临时令牌（此时 TwoFactorEnabled 可能仍为 false）
+	if !user.TwoFactorEnabled && !s.userHasAny2FAMethod(&user) {
 		if _, required := s.checkTwoFactorRequirement(&user, ip, userAgent, deviceID); !required {
 			return nil, nil, errors.New("两步验证未启用")
 		}
+	}
+
+	onVerifyFail := func(baseErr error) error {
+		if s.securityGuard != nil {
+			s.securityGuard.RecordAuthFailure(ip, user.Username)
+			if s.securityGuard.RecordTempTokenFailure(tokenHash, defaultTwoFactorMaxF) {
+				s.db.Model(&user).Updates(map[string]interface{}{
+					"two_factor_temp_token":            "",
+					"two_factor_temp_token_expires_at": nil,
+				})
+				return ErrTwoFactorMaxAttempts
+			}
+		}
+		return baseErr
 	}
 
 	var valid bool
@@ -1722,17 +1948,17 @@ func (s *AuthService) VerifyTwoFactorCode(userID, method, code, tempToken, ip, u
 			Order("created_at DESC").
 			First(&vc).Error
 		if err != nil {
-			return nil, nil, errors.New("短信验证码无效或已过期")
+			return nil, nil, onVerifyFail(errors.New("短信验证码无效或已过期"))
 		}
 
 		if vc.Attempts >= 5 {
 			s.db.Model(&vc).Update("used", true)
-			return nil, nil, errors.New("验证码已失效，请重新获取")
+			return nil, nil, onVerifyFail(errors.New("验证码已失效，请重新获取"))
 		}
 
 		if vc.Code != code {
 			s.db.Model(&vc).UpdateColumn("attempts", gorm.Expr("attempts + 1"))
-			return nil, nil, errors.New("短信验证码错误")
+			return nil, nil, onVerifyFail(errors.New("短信验证码错误"))
 		}
 
 		s.db.Model(&vc).Updates(map[string]interface{}{
@@ -1750,17 +1976,17 @@ func (s *AuthService) VerifyTwoFactorCode(userID, method, code, tempToken, ip, u
 			Order("created_at DESC").
 			First(&vc).Error
 		if err != nil {
-			return nil, nil, errors.New("邮箱验证码无效或已过期")
+			return nil, nil, onVerifyFail(errors.New("邮箱验证码无效或已过期"))
 		}
 
 		if vc.Attempts >= 5 {
 			s.db.Model(&vc).Update("used", true)
-			return nil, nil, errors.New("验证码已失效，请重新获取")
+			return nil, nil, onVerifyFail(errors.New("验证码已失效，请重新获取"))
 		}
 
 		if vc.Code != code {
 			s.db.Model(&vc).UpdateColumn("attempts", gorm.Expr("attempts + 1"))
-			return nil, nil, errors.New("邮箱验证码错误")
+			return nil, nil, onVerifyFail(errors.New("邮箱验证码错误"))
 		}
 
 		s.db.Model(&vc).Updates(map[string]interface{}{
@@ -1769,8 +1995,16 @@ func (s *AuthService) VerifyTwoFactorCode(userID, method, code, tempToken, ip, u
 		})
 		valid = true
 	} else {
-		// Default to totp
-		valid = totp.Validate(code, user.TwoFactorSecret)
+		// Default to totp (with RFC 6238 replay protection)
+		var replayed bool
+		if s.securityGuard != nil {
+			valid, replayed = s.securityGuard.ConsumeTOTP(user.ID, user.TwoFactorSecret, code)
+		} else {
+			valid = totp.Validate(code, user.TwoFactorSecret)
+		}
+		if replayed {
+			return nil, nil, onVerifyFail(ErrTOTPCodeReplayed)
+		}
 		if !valid {
 			// Try backup codes
 			if user.TwoFactorBackupCodes != "" {
@@ -1794,8 +2028,12 @@ func (s *AuthService) VerifyTwoFactorCode(userID, method, code, tempToken, ip, u
 			}
 		}
 		if !valid {
-			return nil, nil, errors.New("两步验证码错误")
+			return nil, nil, onVerifyFail(errors.New("两步验证码错误"))
 		}
+	}
+
+	if s.securityGuard != nil {
+		s.securityGuard.ClearTempTokenFailure(tokenHash)
 	}
 
 	// Clear temp token
@@ -1912,6 +2150,9 @@ func (s *AuthService) ConfirmTwoFactorSetup(userID, code, tempToken, ip, userAge
 	if !valid {
 		return nil, errors.New("验证码错误，请重试")
 	}
+	if s.securityGuard != nil {
+		s.securityGuard.MarkTOTPUsed(user.ID, code)
+	}
 
 	// Move temporary secret and backup codes to permanent columns, clear temp token
 	updates := map[string]interface{}{
@@ -1983,7 +2224,15 @@ func (s *AuthService) DisableTwoFactor(userID, method, code string) error {
 		if user.TwoFactorSecret == "" {
 			return errors.New("用户未绑定身份验证器")
 		}
-		valid = totp.Validate(code, user.TwoFactorSecret)
+		var replayed bool
+		if s.securityGuard != nil {
+			valid, replayed = s.securityGuard.ConsumeTOTP(user.ID, user.TwoFactorSecret, code)
+		} else {
+			valid = totp.Validate(code, user.TwoFactorSecret)
+		}
+		if replayed {
+			return ErrTOTPCodeReplayed
+		}
 		if !valid {
 			// Try backup codes
 			if user.TwoFactorBackupCodes != "" {
@@ -2131,7 +2380,15 @@ func (s *AuthService) VerifySecurityAction(userID, password, method, code, verif
 				return errors.New("邮箱验证码无效或已过期")
 			}
 		} else if method == "totp" {
-			valid = totp.Validate(code, user.TwoFactorSecret)
+			var replayed bool
+			if s.securityGuard != nil {
+				valid, replayed = s.securityGuard.ConsumeTOTP(user.ID, user.TwoFactorSecret, code)
+			} else {
+				valid = totp.Validate(code, user.TwoFactorSecret)
+			}
+			if replayed {
+				return ErrTOTPCodeReplayed
+			}
 			if !valid {
 				// Try backup codes
 				if user.TwoFactorBackupCodes != "" {

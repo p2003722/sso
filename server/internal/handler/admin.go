@@ -878,6 +878,12 @@ func (h *AdminHandler) GetSystemSettings(w http.ResponseWriter, r *http.Request)
 	if _, ok := res[service.SettingPKCEMethodPolicy]; !ok {
 		res[service.SettingPKCEMethodPolicy] = service.PKCEPolicyS256Only
 	}
+	if _, ok := res[service.SettingAdaptiveRiskMode]; !ok {
+		res[service.SettingAdaptiveRiskMode] = service.AdaptiveRiskModeStrict
+	}
+	if _, ok := res[service.SettingAuthTimingFloorMs]; !ok {
+		res[service.SettingAuthTimingFloorMs] = "400"
+	}
 	if _, ok := res[service.SettingPayGateEnabled]; !ok {
 		if h.cfg.PayGate.Enabled {
 			res[service.SettingPayGateEnabled] = "true"
@@ -961,6 +967,19 @@ func (h *AdminHandler) UpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 			if key == service.SettingPKCEMethodPolicy {
 				if val != service.PKCEPolicyS256Only && val != service.PKCEPolicyAllowPlain {
 					return fmt.Errorf("无效的 PKCE 校验策略，仅支持 s256_only 或 allow_plain")
+				}
+			}
+
+			if key == service.SettingAdaptiveRiskMode {
+				if val != service.AdaptiveRiskModeStrict && val != service.AdaptiveRiskModeBalanced && val != service.AdaptiveRiskModeOff {
+					return fmt.Errorf("无效的自适应风控策略，仅支持 strict、balanced 或 off")
+				}
+			}
+
+			if key == service.SettingAuthTimingFloorMs && val != "" {
+				ms, err := strconv.Atoi(val)
+				if err != nil || ms < 0 || ms > 2000 {
+					return fmt.Errorf("认证最小核验耗时窗口必须是 0 至 2000 之间的整数（毫秒）")
 				}
 			}
 

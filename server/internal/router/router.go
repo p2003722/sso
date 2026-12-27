@@ -40,6 +40,7 @@ func New(
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Logger)
+	r.Use(middleware.SecurityHeaders)
 	r.Use(middleware.CORSMiddleware(frontendURLFunc, additionalOriginsFunc, isDev))
 	if sigManager != nil {
 		r.Use(sigManager.Middleware)
