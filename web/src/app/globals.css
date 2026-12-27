@@ -1382,6 +1382,14 @@
   animation: g-lpi-secondary-scale 2s linear infinite;
 }
 
+/* 控制台整页遮罩顶置进度条使用更紧凑的 1.25s 横贯冲线周期 */
+.g-progress-track-fixed .g-progress-primary,
+.g-progress-track-fixed .g-progress-primary > .g-progress-inner,
+.g-progress-track-fixed .g-progress-secondary,
+.g-progress-track-fixed .g-progress-secondary > .g-progress-inner {
+  animation-duration: 1.25s;
+}
+
 .anim-step-exit-forward {
   animation: g-step-out-forward 180ms cubic-bezier(0.4, 0, 1, 1) both;
 }

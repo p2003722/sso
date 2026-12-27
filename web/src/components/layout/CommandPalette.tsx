@@ -104,13 +104,6 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
           toggleTheme();
         },
       },
-      {
-        id: 'rail',
-        label: '折叠 / 展开侧边导航',
-        hint: '布局',
-        icon: 'lucide:panel-left-close',
-        run: () => window.dispatchEvent(new CustomEvent('sso:rail-toggle')),
-      },
     ];
     if (isAdmin) {
       list.push(

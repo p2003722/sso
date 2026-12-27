@@ -9,9 +9,9 @@ import CommandPalette from '@/components/layout/CommandPalette';
 import { ModulesProvider } from '@/components/layout/ModulesContext';
 
 /**
- * 控制台统一壳层布局（AI Studio 工作台风格）：
- * - 完整保留鉴权跳转、滚动复位、sso_rail 与 sso:rail-toggle 折叠事件
- * - 使用 WorkspaceShell 替代旧 TopBar + MobileNavStrip + Rail
+ * 控制台统一壳层布局（AI Studio / Google 账号中心风格）：
+ * - 完整保留鉴权跳转、滚动复位与全局命令面板事件
+ * - 使用 WorkspaceShell 常驻展开侧栏
  */
 export default function DashboardLayout({
   children,
@@ -41,20 +41,9 @@ export default function DashboardLayout({
   }, [pathname]);
 
   useEffect(() => {
-    const toggle = () => {
-      try {
-        const next = localStorage.getItem('sso_rail') !== '1';
-        localStorage.setItem('sso_rail', next ? '1' : '0');
-      } catch {
-        // 忽略无痕模式存储异常
-      }
-      window.dispatchEvent(new Event('sso:rail-change'));
-    };
     const openPalette = () => setPaletteOpen(true);
-    window.addEventListener('sso:rail-toggle', toggle);
     window.addEventListener('sso:open-palette', openPalette);
     return () => {
-      window.removeEventListener('sso:rail-toggle', toggle);
       window.removeEventListener('sso:open-palette', openPalette);
     };
   }, []);

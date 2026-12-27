@@ -39,7 +39,7 @@ export function GoogleProgressBar({
     <div
       className={cn(
         'g-progress-track',
-        fixed && '!fixed top-0 right-0 left-0 !z-[120] !bg-[#d3e3fd] dark:!bg-[#004a77]/65',
+        fixed && 'g-progress-track-fixed !fixed top-0 right-0 left-0 !z-[120] !bg-[#d3e3fd] dark:!bg-[#004a77]/65',
         active ? 'opacity-100' : 'opacity-0',
       )}
       role="progressbar"

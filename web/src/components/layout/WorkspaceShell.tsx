@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
@@ -34,8 +34,26 @@ function isConsoleHref(pathname: string): boolean {
   );
 }
 
+const PROGRESS_CYCLE_MS = 1250;
+const PROGRESS_FINISH_PHASE_MS = 1180;
+
 function waitMs(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+/**
+ * 等待数据预取完成，并与顶置 1.25s 进度条冲线相位对齐，避免光束半途被截断。
+ */
+async function waitFullProgressSweep(work: Promise<unknown>): Promise<void> {
+  const startedAt = performance.now();
+  await Promise.all([work, waitMs(PROGRESS_FINISH_PHASE_MS)]);
+  const elapsed = performance.now() - startedAt;
+  if (elapsed > PROGRESS_CYCLE_MS) {
+    const inCycle = elapsed % PROGRESS_CYCLE_MS;
+    if (inCycle < PROGRESS_FINISH_PHASE_MS) {
+      await waitMs(PROGRESS_FINISH_PHASE_MS - inCycle);
+    }
+  }
 }
 
 interface NavItem {
@@ -160,27 +178,6 @@ const SECTIONS: Section[] = [
   },
 ];
 
-const subscribeRail = (callback: () => void) => {
-  window.addEventListener('storage', callback);
-  window.addEventListener('sso:rail-change', callback);
-  return () => {
-    window.removeEventListener('storage', callback);
-    window.removeEventListener('sso:rail-change', callback);
-  };
-};
-const getRailSnapshot = () => {
-  try {
-    return window.localStorage.getItem('sso_rail') === '1';
-  } catch {
-    return false;
-  }
-};
-const getServerRailSnapshot = () => false;
-
-function toggleRailStorage() {
-  window.dispatchEvent(new CustomEvent('sso:rail-toggle'));
-}
-
 interface WorkspaceShellProps {
   onOpenPalette: () => void;
   contentKey?: string;
@@ -188,8 +185,9 @@ interface WorkspaceShellProps {
 }
 
 /**
- * 控制台统一外壳（Google 2026 M3 Expressive 无缝画布 + 智能三栏）：
- * - 切页签直切无整页入场动画、无顶部切页进度条，保持高频操作干脆利落
+ * 控制台统一外壳（Google 2026 M3 Expressive 无缝画布）：
+ * - 常驻展开 w-72 侧栏，无收缩按钮
+ * - 切页时覆层遮罩并同步等待 1.25s 顶置进度条完整横贯冲线后再切入目标路由
  * - 右上角集成多账号切换头像弹窗，支持添加/切换/单退/全退账号
  */
 export default function WorkspaceShell({ onOpenPalette, contentKey, children }: WorkspaceShellProps) {
@@ -205,8 +203,6 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
     logoutAccount,
     logoutAllAccounts,
   } = useAuth();
-  const collapsed = useSyncExternalStore(subscribeRail, getRailSnapshot, getServerRailSnapshot);
-  const expandBtn = useAnimatedOpen(collapsed, 150);
   const [counts, setCounts] = useState<{ ownerId?: string; sessions?: number; users?: number }>({});
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
   const [navBusy, setNavBusy] = useState(false);
@@ -261,10 +257,9 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
       }
 
       await Promise.race([
-        Promise.all([
+        waitFullProgressSweep(
           prefetchConsoleRoute(nextHref, { userId: currentUserId, isAdmin }),
-          waitMs(420),
-        ]),
+        ),
         waitMs(6000),
       ]);
 
@@ -377,14 +372,24 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
 
   const handleSwitchAccount = async (targetUserId: string) => {
     const seq = ++navSeqRef.current;
+    const startedAt = performance.now();
     setNavBusy(true);
     try {
       clearPageCache();
-      await Promise.all([switchAccount(targetUserId), waitMs(420)]);
+      await switchAccount(targetUserId);
       const nextAcc = accounts.find((acc) => acc.user_id === targetUserId);
       const nextIsAdmin = nextAcc?.role === 'admin';
       const targetPath = pathname.startsWith('/admin') && !nextIsAdmin ? '/home' : pathname;
       await prefetchConsoleRoute(targetPath, { userId: targetUserId, isAdmin: nextIsAdmin });
+      const elapsed = performance.now() - startedAt;
+      if (elapsed < PROGRESS_FINISH_PHASE_MS) {
+        await waitMs(PROGRESS_FINISH_PHASE_MS - elapsed);
+      } else if (elapsed > PROGRESS_CYCLE_MS) {
+        const inCycle = elapsed % PROGRESS_CYCLE_MS;
+        if (inCycle < PROGRESS_FINISH_PHASE_MS) {
+          await waitMs(PROGRESS_FINISH_PHASE_MS - inCycle);
+        }
+      }
       setToast({ message: '已切换活跃账号', type: 'success' });
     } catch (err) {
       setToast({
@@ -427,7 +432,7 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
 
   const renderSidebarBody = () => (
     <div className="flex h-full w-72 shrink-0 flex-col justify-between bg-[var(--bg-canvas)]">
-      <div className="flex h-16 shrink-0 items-center justify-between gap-2 px-6">
+      <div className="flex h-16 shrink-0 items-center px-6">
         <Link
           href="/home"
           className="flex min-w-0 items-center gap-2.5 text-[var(--ink-1)] transition-opacity hover:opacity-80"
@@ -435,16 +440,6 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
           <BrandMark size={28} />
           <span className="truncate text-[21px] font-normal tracking-[-0.01em]">SSO 账号</span>
         </Link>
-
-        <button
-          type="button"
-          onClick={toggleRailStorage}
-          aria-label="收起侧边栏"
-          title="收起侧边栏"
-          className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-3)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
-        >
-          <Icon icon="lucide:panel-left-close" width={16} height={16} />
-        </button>
       </div>
 
       <div className="no-scrollbar flex-1 space-y-6 overflow-y-auto px-4 py-2">
@@ -574,14 +569,10 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
         </div>
       </header>
 
-      {/* 桌面端常驻无边框侧栏（支持折叠） */}
+      {/* 桌面端常驻无边框侧栏 */}
       <aside
         aria-label="控制台侧边导航"
-        aria-hidden={collapsed}
-        className={cn(
-          'hidden shrink-0 transition-[width,opacity] duration-200 ease-[cubic-bezier(0.2,0,0,1)] md:sticky md:top-0 md:block md:h-[100dvh]',
-          collapsed ? 'pointer-events-none w-0 overflow-hidden opacity-0' : 'w-72 opacity-100',
-        )}
+        className="hidden w-72 shrink-0 md:sticky md:top-0 md:block md:h-[100dvh]"
       >
         {renderSidebarBody()}
       </aside>
@@ -590,24 +581,6 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
       <div className="flex min-h-[calc(100dvh-3.5rem)] min-w-0 flex-1 flex-col bg-[var(--bg-canvas)] md:min-h-[100dvh]">
         <header className="sticky top-0 z-30 hidden h-16 shrink-0 items-center justify-between gap-4 bg-[var(--bg-canvas)]/92 px-6 backdrop-blur-md md:flex lg:px-8">
           <div className="flex min-w-0 flex-1 items-center gap-3">
-            {expandBtn.rendered && (
-              <button
-                type="button"
-                onClick={toggleRailStorage}
-                aria-label="展开侧边栏"
-                title="展开侧边栏"
-                data-state={expandBtn.state}
-                className={cn(
-                  'inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-2)] transition-[opacity,transform,background-color,color] duration-150 ease-[cubic-bezier(0.2,0,0,1)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]',
-                  expandBtn.state === 'open'
-                    ? 'scale-100 opacity-100'
-                    : 'pointer-events-none scale-90 opacity-0',
-                )}
-              >
-                <Icon icon="lucide:panel-left-open" width={17} height={17} />
-              </button>
-            )}
-
             {!isAccountHome && (
               <button
                 type="button"

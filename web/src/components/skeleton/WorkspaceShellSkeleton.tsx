@@ -3,7 +3,7 @@
 import Skeleton from '@/components/ui/Skeleton';
 
 /**
- * 控制台整体外壳骨架屏（与 WorkspaceShell 布局 1:1 同构）：
+ * 控制台整体外壳骨架屏（与常驻 w-72 WorkspaceShell 布局 1:1 同构）：
  * 用于冷启动鉴权阶段与根级 loading.tsx，消除空白画布孤立转圈。
  */
 export default function WorkspaceShellSkeleton() {
@@ -19,43 +19,39 @@ export default function WorkspaceShellSkeleton() {
 
       {/* 移动端粘性顶栏骨架 */}
       <div className="flex h-14 shrink-0 items-center justify-between px-4 md:hidden">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
           <Skeleton variant="circular" width="24px" height="24px" />
-          <Skeleton variant="text" width="76px" height="16px" />
+          <Skeleton variant="text" width="84px" height="18px" />
         </div>
-        <div className="flex items-center gap-2">
-          <Skeleton variant="circular" width="32px" height="32px" />
-          <Skeleton variant="circular" width="32px" height="32px" />
-          <Skeleton variant="circular" width="32px" height="32px" />
+        <div className="flex items-center gap-1.5">
+          <Skeleton variant="circular" width="36px" height="36px" />
+          <Skeleton variant="circular" width="36px" height="36px" />
         </div>
       </div>
 
-      {/* 桌面端左侧栏骨架 */}
+      {/* 桌面端常驻左侧栏骨架 */}
       <aside
         aria-hidden="true"
-        className="hidden w-64 shrink-0 flex-col justify-between bg-[var(--bg-canvas)] md:flex"
+        className="hidden w-72 shrink-0 flex-col justify-between bg-[var(--bg-canvas)] md:flex"
       >
         <div>
-          <div className="flex h-16 items-center justify-between px-5">
-            <div className="flex items-center gap-2.5">
-              <Skeleton variant="circular" width="26px" height="26px" />
-              <Skeleton variant="text" width="78px" height="18px" />
-            </div>
+          <div className="flex h-16 items-center gap-2.5 px-6">
             <Skeleton variant="circular" width="28px" height="28px" />
+            <Skeleton variant="text" width="88px" height="20px" />
           </div>
 
-          <div className="space-y-1.5 px-3 py-2">
-            {[74, 88, 96, 84, 90, 96, 78].map((w, idx) => (
-              <div key={idx} className="flex items-center gap-3 py-1 pl-1 pr-3">
-                <Skeleton variant="circular" width="32px" height="32px" />
-                <Skeleton variant="text" width={`${w}px`} height="14px" />
+          <div className="space-y-1.5 px-4 py-2">
+            {[78, 92, 104, 88, 96, 104, 84].map((w, idx) => (
+              <div key={idx} className="flex items-center gap-3.5 py-1.5 pl-1.5 pr-4">
+                <Skeleton variant="circular" width="42px" height="42px" />
+                <Skeleton variant="text" width={`${w}px`} height="15px" />
               </div>
             ))}
           </div>
         </div>
 
-        <div className="px-5 py-4">
-          <Skeleton variant="text" width="124px" height="12px" />
+        <div className="px-6 py-4">
+          <Skeleton variant="text" width="132px" height="12px" />
         </div>
       </aside>
 
@@ -65,11 +61,11 @@ export default function WorkspaceShellSkeleton() {
           <Skeleton
             variant="rectangular"
             width="100%"
-            height="40px"
+            height="44px"
             borderRadius="9999px"
-            className="max-w-[440px]"
+            className="max-w-[480px]"
           />
-          <Skeleton variant="circular" width="36px" height="36px" />
+          <Skeleton variant="circular" width="40px" height="40px" />
         </div>
 
         <div className="mx-auto w-full max-w-[700px] flex-1 px-4 pb-10 pt-6 sm:px-6 lg:px-8">
