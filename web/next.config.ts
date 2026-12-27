@@ -54,6 +54,11 @@ const nextConfig: NextConfig = {
           { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
         ],
       },
+      // 仅允许同源内嵌回调页在极少数子 iframe 回退场景下被父卡片接收 postMessage
+      {
+        source: '/auth/callback',
+        headers: [{ key: 'X-Frame-Options', value: 'SAMEORIGIN' }],
+      },
     ];
   },
 };

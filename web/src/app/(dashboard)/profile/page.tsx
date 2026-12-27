@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Icon } from '@iconify/react';
@@ -15,9 +15,18 @@ import Spinner from '@/components/ui/Spinner';
 import Toast from '@/components/ui/Toast';
 import ProfileSkeleton from '@/components/skeleton/ProfileSkeleton';
 import MobileBackButton from '@/components/layout/MobileBackButton';
+import SocialAuthFlowPanel from '@/components/auth/SocialAuthFlowPanel';
 import { GoogleMark, MicrosoftMark, XMark } from '@/components/icons/BrandMarks';
 import { useAuth } from '@/hooks/useAuth';
 import { readPageCache, writePageCache } from '@/lib/page-cache';
+import {
+  canEmbedSocialProvider,
+  openCenteredSocialPopup,
+  resolveSocialCallbackAction,
+  resolveTargetSocialProvider,
+  shouldForceFullPageSocialRedirect,
+  subscribeSocialAuthCallback,
+} from '@/lib/social-auth-bridge';
 import { devError } from '@/lib/utils';
 import type { SocialIdentity, Passkey } from '@/types';
 import BindingSection from './components/BindingSection';
@@ -139,6 +148,18 @@ export default function ProfilePage() {
   const [showUnbindModal, setShowUnbindModal] = useState(false);
   const [unbindType, setUnbindType] = useState<'email' | 'phone' | 'totp'>('email');
   const [unbindAction, setUnbindAction] = useState<'unbind' | 'change'>('unbind');
+
+  // 第三方账号绑定弹窗态（复用内嵌扫码 / 独立弹出小窗面板）
+  const [socialLinkOpen, setSocialLinkOpen] = useState(false);
+  const [socialLinkFlow, setSocialLinkFlow] = useState<{
+    providerKey: string;
+    targetProvider: string;
+    mode: 'embed' | 'popup';
+    popupWindow: Window | null;
+    retryToken: number;
+  } | null>(null);
+  const socialLinkCallbackRef = useRef(false);
+  const socialLinkSeqRef = useRef(0);
 
   const showToast = useCallback((message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
@@ -398,20 +419,77 @@ export default function ProfilePage() {
   };
 
   const handleLinkSocial = (provider: string) => {
-    let targetProvider = provider;
-    if (provider === 'wechat') {
-      const isWeChatClient =
-        typeof window !== 'undefined' && /MicroMessenger/i.test(window.navigator.userAgent);
-      if (isWeChatClient && activeProviders.includes('wechat_mp')) {
-        targetProvider = 'wechat_mp';
-      } else if (activeProviders.includes('wechat')) {
-        targetProvider = 'wechat';
-      } else {
-        targetProvider = activeProviders.includes('wechat_mp') ? 'wechat_mp' : 'wechat';
-      }
+    socialLinkCallbackRef.current = false;
+    const targetProvider = resolveTargetSocialProvider(provider, activeProviders);
+
+    if (shouldForceFullPageSocialRedirect()) {
+      window.location.assign(`/api/social/${targetProvider}/link`);
+      return;
     }
-    window.location.assign(`/api/social/${targetProvider}/link`);
+
+    if (canEmbedSocialProvider(provider, activeProviders)) {
+      setSocialLinkFlow({
+        providerKey: provider,
+        targetProvider,
+        mode: 'embed',
+        popupWindow: null,
+        retryToken: ++socialLinkSeqRef.current,
+      });
+      setSocialLinkOpen(true);
+      return;
+    }
+
+    const popup = openCenteredSocialPopup(`/api/social/${targetProvider}/link?ui_mode=popup`);
+    if (!popup) {
+      window.location.assign(`/api/social/${targetProvider}/link`);
+      return;
+    }
+
+    setSocialLinkFlow({
+      providerKey: provider,
+      targetProvider,
+      mode: 'popup',
+      popupWindow: popup,
+      retryToken: ++socialLinkSeqRef.current,
+    });
+    setSocialLinkOpen(true);
   };
+
+  const closeSocialLinkModal = useCallback(() => {
+    setSocialLinkOpen(false);
+    setSocialLinkFlow((prev) => {
+      if (prev?.popupWindow) {
+        try {
+          if (!prev.popupWindow.closed) {
+            prev.popupWindow.close();
+          }
+        } catch {
+          // 忽略跨源关窗权限限制
+        }
+      }
+      return prev;
+    });
+  }, []);
+
+  const hasSocialLinkCallback = useCallback(() => socialLinkCallbackRef.current, []);
+
+  // 订阅独立小窗或内嵌扫码回传的第三方账号绑定结果，实现无刷新更新绑定状态
+  useEffect(() => {
+    return subscribeSocialAuthCallback((params) => {
+      const action = resolveSocialCallbackAction(params);
+      if (action.type === 'bind_success') {
+        socialLinkCallbackRef.current = true;
+        setSocialLinkOpen(false);
+        const providerName = socialProviders.find((p) => p.key === action.provider)?.name || '';
+        showToast(providerName ? `${providerName}账号绑定成功！` : '第三方账号绑定成功！', 'success');
+        void fetchData();
+      } else if (action.type === 'bind_error' || action.type === 'error') {
+        socialLinkCallbackRef.current = true;
+        setSocialLinkOpen(false);
+        showToast(action.error || '绑定第三方账号失败', 'error');
+      }
+    });
+  }, [showToast, fetchData]);
 
   const handleUnlinkSocial = (identityId: string, providerName: string) => {
     setConfirmModal({
@@ -943,6 +1021,60 @@ export default function ProfilePage() {
         imageSrc={cropImageSrc}
         onCrop={handleCropComplete}
       />
+
+      <Modal
+        open={socialLinkOpen}
+        onClose={closeSocialLinkModal}
+        title={
+          socialLinkFlow
+            ? `绑定${socialProviders.find((p) => p.key === socialLinkFlow.providerKey)?.name || '第三方'}账号`
+            : '绑定第三方账号'
+        }
+        description={
+          socialLinkFlow?.mode === 'embed'
+            ? '扫码确认后将自动绑定至当前 SSO 账号'
+            : '在弹出的独立窗口中完成授权即可自动绑定'
+        }
+        size="sm"
+      >
+        {socialLinkFlow && (
+          <SocialAuthFlowPanel
+            key={`${socialLinkFlow.targetProvider}-${socialLinkFlow.mode}-${socialLinkFlow.retryToken}`}
+            scene="bind"
+            providerKey={socialLinkFlow.providerKey}
+            targetProvider={socialLinkFlow.targetProvider}
+            mode={socialLinkFlow.mode}
+            authorizeBasePath={`/api/social/${socialLinkFlow.targetProvider}/link`}
+            popupWindow={socialLinkFlow.popupWindow}
+            hasReceivedCallback={hasSocialLinkCallback}
+            onCancel={closeSocialLinkModal}
+            onFallbackRedirect={() => {
+              setSocialLinkOpen(false);
+              window.location.assign(`/api/social/${socialLinkFlow.targetProvider}/link`);
+            }}
+            onOpenPopup={(nextPopup) => {
+              socialLinkCallbackRef.current = false;
+              const nextToken = ++socialLinkSeqRef.current;
+              setSocialLinkFlow((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      mode: 'popup',
+                      popupWindow: nextPopup,
+                      retryToken: nextToken,
+                    }
+                  : null,
+              );
+            }}
+            onPopupClosedByUser={() => {
+              setSocialLinkOpen(false);
+              const providerName =
+                socialProviders.find((p) => p.key === socialLinkFlow.providerKey)?.name || '第三方';
+              showToast(`已取消${providerName}授权窗口`, 'error');
+            }}
+          />
+        )}
+      </Modal>
     </div>
   );
 }

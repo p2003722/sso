@@ -27,6 +27,83 @@ import (
 )
 
 const socialRelayCookieName = "social_relay"
+const socialUIModeCookieName = "social_ui_mode"
+
+// normalizeSocialUIMode 仅允许受控的 UI 授权模式值（popup / embed）。
+func normalizeSocialUIMode(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "popup":
+		return "popup"
+	case "embed":
+		return "embed"
+	default:
+		return ""
+	}
+}
+
+// setOrClearSocialUIModeCookie 记录或清除本次第三方授权的 UI 呈现模式，
+// 防止跨站 COOP 清空 window.opener 后回调页无法识别弹出小窗或内嵌帧身份。
+func setOrClearSocialUIModeCookie(w http.ResponseWriter, uiMode string, sameSite http.SameSite, secure bool) {
+	if uiMode != "" {
+		http.SetCookie(w, &http.Cookie{
+			Name:     socialUIModeCookieName,
+			Value:    uiMode,
+			Path:     "/",
+			MaxAge:   600,
+			HttpOnly: true,
+			SameSite: sameSite,
+			Secure:   secure,
+		})
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     socialUIModeCookieName,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+	})
+}
+
+// buildSocialAuthorizePayload 组装内嵌扫码初始化 JSON 响应（严禁包含 client_secret）。
+func buildSocialAuthorizePayload(providerName, clientID, redirectURI, state, authURL string, r *http.Request) map[string]string {
+	payload := map[string]string{
+		"provider":     providerName,
+		"client_id":    clientID,
+		"redirect_uri": redirectURI,
+		"state":        state,
+		"auth_url":     authURL,
+	}
+
+	switch providerName {
+	case "wechat":
+		qrParams := url.Values{
+			"appid":         {clientID},
+			"scope":         {"snsapi_login"},
+			"redirect_uri":  {redirectURI},
+			"state":         {state},
+			"login_type":    {"jssdk"},
+			"self_redirect": {"false"},
+			"stylelite":     {"1"},
+		}
+		if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("theme")), "dark") {
+			qrParams.Set("style", "white")
+		} else {
+			qrParams.Set("style", "black")
+		}
+		payload["wechat_iframe_url"] = "https://open.weixin.qq.com/connect/qrconnect?" + qrParams.Encode()
+	case "feishu":
+		gotoParams := url.Values{
+			"client_id":     {clientID},
+			"redirect_uri":  {redirectURI},
+			"response_type": {"code"},
+			"state":         {state},
+		}
+		payload["feishu_goto_url"] = "https://passport.feishu.cn/suite/passport/oauth/authorize?" + gotoParams.Encode()
+	}
+
+	return payload
+}
 
 func (h *SocialHandler) resolveFrontendBaseURL(r *http.Request) string {
 	frontendURL := database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL)
@@ -212,6 +289,8 @@ func (h *SocialHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 		SameSite: cookieSameSite,
 		Secure:   cookieSecure,
 	})
+	uiMode := normalizeSocialUIMode(r.URL.Query().Get("ui_mode"))
+	setOrClearSocialUIModeCookie(w, uiMode, cookieSameSite, cookieSecure)
 
 	// Store original client application redirect URL if present
 	redirectParam := r.URL.Query().Get("redirect")
@@ -333,6 +412,10 @@ func (h *SocialHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	authURL := p.GetAuthURL(state, redirectURI)
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "json") {
+		writeJSON(w, http.StatusOK, buildSocialAuthorizePayload(providerName, sc.ClientID, redirectURI, state, authURL, r))
+		return
+	}
 	http.Redirect(w, r, authURL, http.StatusTemporaryRedirect)
 }
 
@@ -702,6 +785,8 @@ func (h *SocialHandler) LinkAccount(w http.ResponseWriter, r *http.Request) {
 		SameSite: cookieSameSite,
 		Secure:   cookieSecure,
 	})
+	uiMode := normalizeSocialUIMode(r.URL.Query().Get("ui_mode"))
+	setOrClearSocialUIModeCookie(w, uiMode, cookieSameSite, cookieSecure)
 
 	redirectURI := sc.RedirectURL
 	if redirectURI == "" {
@@ -710,6 +795,10 @@ func (h *SocialHandler) LinkAccount(w http.ResponseWriter, r *http.Request) {
 	}
 
 	authURL := p.GetAuthURL(state, redirectURI)
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "json") {
+		writeJSON(w, http.StatusOK, buildSocialAuthorizePayload(providerName, sc.ClientID, redirectURI, state, authURL, r))
+		return
+	}
 	http.Redirect(w, r, authURL, http.StatusTemporaryRedirect)
 }
 
@@ -724,9 +813,22 @@ func (h *SocialHandler) redirectToFrontend(w http.ResponseWriter, r *http.Reques
 		redirectParam = redirectCookie.Value
 	}
 
+	// 读取并清除本次授权 UI 模式 Cookie，避免跨站 COOP 清空 window.opener 导致小窗失联
+	uiModeParam := ""
+	if uiModeCookie, err := r.Cookie(socialUIModeCookieName); err == nil && uiModeCookie.Value != "" {
+		uiModeParam = normalizeSocialUIMode(uiModeCookie.Value)
+	}
+
 	// Always clear the cookies
 	http.SetCookie(w, &http.Cookie{
 		Name:     "social_redirect",
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+	})
+	http.SetCookie(w, &http.Cookie{
+		Name:     socialUIModeCookieName,
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
@@ -749,6 +851,9 @@ func (h *SocialHandler) redirectToFrontend(w http.ResponseWriter, r *http.Reques
 
 	if redirectParam != "" {
 		params.Set("redirect", redirectParam)
+	}
+	if uiModeParam != "" {
+		params.Set("ui_mode", uiModeParam)
 	}
 	
 	if success != "" {
