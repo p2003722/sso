@@ -6,6 +6,8 @@ import { Icon } from '@iconify/react';
 import M3TextField from '@/components/ui/M3TextField';
 import Button from '@/components/ui/Button';
 import PasswordStrength from '@/components/ui/PasswordStrength';
+import MaskedContactChallenge from '@/components/auth/MaskedContactChallenge';
+import type { EmailMaskParts, PhoneMaskParts } from '@/lib/masked-contact';
 import { validatePasswordPolicy } from '@/lib/password';
 import {
   useAuthCard,
@@ -41,8 +43,14 @@ function ForgotPasswordContent() {
   const [methods, setMethods] = useState<string[]>([]);
   const [maskedPhone, setMaskedPhone] = useState('');
   const [maskedEmail, setMaskedEmail] = useState('');
+  const [phoneMask, setPhoneMask] = useState<PhoneMaskParts | null>(null);
+  const [emailMask, setEmailMask] = useState<EmailMaskParts | null>(null);
 
   const [selectedMethod, setSelectedMethod] = useState('');
+  const [contactChallengeStep, setContactChallengeStep] = useState<'complete' | 'otp'>('complete');
+  const [challengeTarget, setChallengeTarget] = useState('');
+  const [challengeReady, setChallengeReady] = useState(false);
+  const [verifiedTarget, setVerifiedTarget] = useState('');
   const [code, setCode] = useState('');
   const [countdown, setCountdown] = useState(0);
   const [sendingCode, setSendingCode] = useState(false);
@@ -155,16 +163,27 @@ function ForgotPasswordContent() {
         accountChip: chip,
       });
     } else if (step === 2) {
-      setHeaderOverride({
-        title: '输入验证码',
-        subtitle:
-          selectedMethod === 'totp'
-            ? '请输入身份验证器 App 显示的 6 位动态验证码'
-            : selectedMethod === 'phone'
-              ? `请输入发送至 ${maskedPhone || '绑定手机'} 的 6 位验证码`
-              : `请输入发送至 ${maskedEmail || '绑定邮箱'} 的 6 位验证码`,
-        accountChip: chip,
-      });
+      if (selectedMethod !== 'totp' && contactChallengeStep === 'complete') {
+        setHeaderOverride({
+          title: '验证身份',
+          subtitle:
+            selectedMethod === 'phone'
+              ? '请补全已绑定的手机号码以获取短信验证码'
+              : '请补全已绑定的邮箱地址以获取邮件验证码',
+          accountChip: chip,
+        });
+      } else {
+        setHeaderOverride({
+          title: '输入验证码',
+          subtitle:
+            selectedMethod === 'totp'
+              ? '请输入身份验证器 App 显示的 6 位动态验证码'
+              : selectedMethod === 'phone'
+                ? `请输入发送至 ${maskedPhone || '绑定手机'} 的 6 位验证码`
+                : `请输入发送至 ${maskedEmail || '绑定邮箱'} 的 6 位验证码`,
+          accountChip: chip,
+        });
+      }
     } else if (step === 3) {
       setHeaderOverride({
         title: '设置新密码',
@@ -178,7 +197,7 @@ function ForgotPasswordContent() {
         accountChip: null,
       });
     }
-  }, [animateStep, autoInitializing, identifier, maskedEmail, maskedPhone, mode, selectedMethod, setHeaderOverride, step]);
+  }, [animateStep, autoInitializing, contactChallengeStep, identifier, maskedEmail, maskedPhone, mode, selectedMethod, setHeaderOverride, step]);
 
   const runInit = useCallback(
     async (target: string, minWaitMs = 2000, seamless = false) => {
@@ -217,6 +236,8 @@ function ForgotPasswordContent() {
         setMethods(availableMethods);
         setMaskedPhone(data.masked_phone || '');
         setMaskedEmail(data.masked_email || '');
+        setPhoneMask(data.phone_mask || null);
+        setEmailMask(data.email_mask || null);
         setSelectedMethod(availableMethods[0]);
 
         setDirection('forward');
@@ -263,20 +284,40 @@ function ForgotPasswordContent() {
     await runInit(identifier, 2000);
   };
 
-  const handleSendCode = async () => {
+  const handleChallengeStateChange = useCallback((fullTarget: string, isComplete: boolean) => {
+    setChallengeTarget(fullTarget);
+    setChallengeReady(isComplete);
+  }, []);
+
+  const handleSendCode = async (targetOverride?: string, advanceToOtp = false) => {
+    const target = (targetOverride ?? (advanceToOtp ? challengeTarget : verifiedTarget)).trim();
+    if (advanceToOtp && (!challengeReady || !target)) {
+      setError(selectedMethod === 'phone' ? '请先补全完整的手机号码' : '请先补全完整的邮箱地址');
+      return;
+    }
+    if (!target) {
+      setError('请返回重新核对绑定信息后再获取验证码');
+      return;
+    }
+
     setError('');
     setSendingCode(true);
+    if (advanceToOtp) {
+      setBusy(true);
+    }
 
     try {
-      const res = await fetch('/api/auth/forgot-password/send-code', {
+      const reqPromise = fetch('/api/auth/forgot-password/send-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           user_id: userId,
           temp_token: tempToken,
           method: selectedMethod,
+          target,
         }),
       });
+      const res = advanceToOtp ? await waitMinTransition(reqPromise, 900) : await reqPromise;
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || '验证码发送失败');
@@ -284,9 +325,22 @@ function ForgotPasswordContent() {
       if (selectedMethod === 'phone') {
         setSmsOtpTrigger((n) => n + 1);
       }
+      setVerifiedTarget(target);
       setCountdown(60);
+      if (advanceToOtp) {
+        setCode('');
+        setDirection('forward');
+        setExiting(true);
+        await delayMs(180);
+        setContactChallengeStep('otp');
+        setExiting(false);
+        setBusy(false);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : '发送失败，请重试');
+      if (advanceToOtp) {
+        setBusy(false);
+      }
     } finally {
       setSendingCode(false);
     }
@@ -294,6 +348,10 @@ function ForgotPasswordContent() {
 
   const handleVerify = async (e: FormEvent) => {
     e.preventDefault();
+    if (selectedMethod !== 'totp' && contactChallengeStep === 'complete') {
+      void handleSendCode(challengeTarget, true);
+      return;
+    }
     abortWebOtp();
     const cleaned = code.trim();
     if (!cleaned || cleaned.length !== 6) {
@@ -701,6 +759,8 @@ function ForgotPasswordContent() {
                       onClick={() => {
                         setSelectedMethod(method);
                         setCode('');
+                        setVerifiedTarget('');
+                        setContactChallengeStep(method === 'totp' ? 'otp' : 'complete');
                         void animateStep(2, 'forward', 1200);
                       }}
                       className="flex w-full cursor-pointer items-start gap-4 rounded-[4px] px-2 py-4 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75"
@@ -740,37 +800,75 @@ function ForgotPasswordContent() {
 
         {step === 2 && (
           <form onSubmit={handleVerify} noValidate className="flex flex-1 flex-col justify-between">
-            <div className="flex items-start gap-2.5">
-              <div className="min-w-0 flex-1">
-                <M3TextField
-                  ref={codeRef}
-                  label={selectedMethod === 'totp' ? '动态验证码' : '6 位验证码'}
-                  name="otp"
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  pattern="[0-9]{6}"
-                  maxLength={6}
-                  enterKeyHint="done"
-                  value={code}
+            <div className="flex flex-col gap-5">
+              {selectedMethod !== 'totp' && contactChallengeStep === 'complete' ? (
+                <MaskedContactChallenge
+                  key={`${selectedMethod}-${userId}`}
+                  mode={selectedMethod === 'phone' ? 'phone' : 'email'}
+                  emailMask={emailMask}
+                  maskedEmail={maskedEmail}
+                  phoneMask={phoneMask}
+                  maskedPhone={maskedPhone}
+                  initialFullIdentifier={identifier}
                   error={error || undefined}
-                  onChange={(e) => {
-                    setCode(e.target.value.replace(/\D/g, '').slice(0, 6));
-                    if (error) setError('');
-                  }}
-                  autoFocus
+                  onClearError={() => setError('')}
+                  onStateChange={handleChallengeStateChange}
                 />
-              </div>
-              {selectedMethod !== 'totp' && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  disabled={countdown > 0 || sendingCode}
-                  onClick={handleSendCode}
-                  className="tnum h-14 min-w-[108px] shrink-0 rounded-[4px]"
-                >
-                  {sendingCode ? '发送中…' : countdown > 0 ? `${countdown}s` : '获取验证码'}
-                </Button>
+              ) : (
+                <>
+                  <div className="flex items-start gap-2.5">
+                    <div className="min-w-0 flex-1">
+                      <M3TextField
+                        ref={codeRef}
+                        label={selectedMethod === 'totp' ? '动态验证码' : '6 位验证码'}
+                        name="otp"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        pattern="[0-9]{6}"
+                        maxLength={6}
+                        enterKeyHint="done"
+                        value={code}
+                        error={error || undefined}
+                        onChange={(e) => {
+                          setCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                          if (error) setError('');
+                        }}
+                        autoFocus
+                      />
+                    </div>
+                    {selectedMethod !== 'totp' && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={countdown > 0 || sendingCode}
+                        onClick={() => void handleSendCode(verifiedTarget, false)}
+                        className="tnum h-14 min-w-[100px] shrink-0 rounded-[4px]"
+                      >
+                        {sendingCode ? '发送中…' : countdown > 0 ? `${countdown}s` : '重新获取'}
+                      </Button>
+                    )}
+                  </div>
+                  {selectedMethod !== 'totp' && (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setError('');
+                          setDirection('backward');
+                          setExiting(true);
+                          window.setTimeout(() => {
+                            setContactChallengeStep('complete');
+                            setExiting(false);
+                          }, 180);
+                        }}
+                        className="g-inline-link text-[13px]"
+                      >
+                        返回重新核对{selectedMethod === 'phone' ? '手机号' : '邮箱'}
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </div>
 
@@ -779,6 +877,7 @@ function ForgotPasswordContent() {
                 type="button"
                 onClick={() => {
                   setCode('');
+                  setVerifiedTarget('');
                   void animateStep(1, 'backward', 1000);
                 }}
                 className="-ml-3.5 cursor-pointer rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
@@ -789,10 +888,14 @@ function ForgotPasswordContent() {
                 type="submit"
                 variant="primary"
                 size="md"
-                disabled={loading}
-                className="h-10 min-w-[88px] px-6"
+                disabled={
+                  loading ||
+                  sendingCode ||
+                  (selectedMethod !== 'totp' && contactChallengeStep === 'complete' && !challengeReady)
+                }
+                className="h-10 min-w-[104px] px-6"
               >
-                下一步
+                {selectedMethod !== 'totp' && contactChallengeStep === 'complete' ? '获取验证码' : '下一步'}
               </Button>
             </div>
           </form>

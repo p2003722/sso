@@ -14,6 +14,8 @@ import M3TextField from '@/components/ui/M3TextField';
 import Button from '@/components/ui/Button';
 import RelayLoginStep, { createRelaySession, type RelayState } from './RelayLoginStep';
 import WeChatSeamlessGuide from './WeChatSeamlessGuide';
+import MaskedContactChallenge from './MaskedContactChallenge';
+import type { EmailMaskParts, PhoneMaskParts } from '@/lib/masked-contact';
 import { filterActiveSocialProviders } from '@/lib/social-providers';
 import { useAuthCard, waitMinTransition, delayMs, AuthTransitionLink } from '@/contexts/AuthCardContext';
 import { cn } from '@/lib/utils';
@@ -44,6 +46,8 @@ interface IdentifiedAccount {
   has_phone: boolean;
   masked_email: string;
   masked_phone: string;
+  email_mask?: EmailMaskParts | null;
+  phone_mask?: PhoneMaskParts | null;
 }
 
 const subscribeNoop = () => () => {};
@@ -102,6 +106,11 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [codeFieldErrors, setCodeFieldErrors] = useState<{ otp?: string }>({});
+  const [contactChallengeStep, setContactChallengeStep] = useState<'complete' | 'otp'>('complete');
+  const [challengeTarget, setChallengeTarget] = useState('');
+  const [challengeReady, setChallengeReady] = useState(false);
+  const [verifiedContactTarget, setVerifiedContactTarget] = useState('');
+  const [contactChallengeError, setContactChallengeError] = useState('');
   const [passkeyStatus, setPasskeyStatus] = useState<'idle' | 'verifying' | 'failed'>('idle');
   const [forceShowPasswordLogin, setForceShowPasswordLogin] = useState(false);
 
@@ -178,6 +187,11 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     passkeyAbortRef.current = null;
     setError('');
     setCodeFieldErrors({});
+    setContactChallengeStep('complete');
+    setChallengeTarget('');
+    setChallengeReady(false);
+    setVerifiedContactTarget('');
+    setContactChallengeError('');
     setPassword('');
     setShowPassword(false);
     setCode('');
@@ -251,6 +265,27 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         subtitle: '选择一种方式确认是您本人在操作',
         accountChip: chip,
       });
+    } else if (step === 'email_code' || step === 'sms_code') {
+      if (contactChallengeStep === 'complete') {
+        setHeaderOverride({
+          title: '验证身份',
+          subtitle:
+            step === 'email_code'
+              ? '请补全已绑定的邮箱地址以获取验证码'
+              : '请补全已绑定的手机号码以获取短信验证码',
+          accountChip: chip,
+        });
+      } else {
+        setHeaderOverride({
+          title: '输入验证码',
+          subtitle: `验证码已发送至 ${
+            step === 'email_code'
+              ? identified.masked_email || '已绑定邮箱'
+              : identified.masked_phone || '已绑定手机号'
+          }`,
+          accountChip: chip,
+        });
+      }
     } else {
       setHeaderOverride({
         title: identified.display_name || '欢迎',
@@ -259,6 +294,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       });
     }
   }, [
+    contactChallengeStep,
     embedded,
     forceShowPasswordLogin,
     handleSwitchAccount,
@@ -577,19 +613,55 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     }
   };
 
-  const sendCode = async () => {
+  const handleChallengeStateChange = useCallback((fullTarget: string, isComplete: boolean) => {
+    setChallengeTarget(fullTarget);
+    setChallengeReady(isComplete);
+  }, []);
+
+  const switchChallengeSubStep = useCallback(async (nextSub: 'complete' | 'otp') => {
     setError('');
     setCodeFieldErrors({});
-    try {
-      const type = step === 'email_code' ? 'email_login' : 'sms_login';
-      const identifier = identified?.identifier || identified?.display_label || identifierInput.trim();
+    setContactChallengeError('');
+    setDirection(nextSub === 'otp' ? 'forward' : 'backward');
+    setExiting(true);
+    await delayMs(180);
+    setContactChallengeStep(nextSub);
+    setExiting(false);
+  }, []);
 
-      const res = await fetch('/api/auth/send-code', {
+  const sendCode = async (targetOverride?: string, advanceToOtp = false) => {
+    setError('');
+    setCodeFieldErrors({});
+    setContactChallengeError('');
+
+    const target = (targetOverride ?? (advanceToOtp ? challengeTarget : verifiedContactTarget)).trim();
+    if (advanceToOtp && (!challengeReady || !target)) {
+      setContactChallengeError(
+        step === 'email_code' ? '请先补全完整的邮箱地址' : '请先补全完整的手机号码',
+      );
+      return;
+    }
+    if (!target) {
+      setError('请返回重新核对绑定信息后再获取验证码');
+      return;
+    }
+
+    const type = step === 'email_code' ? 'email_login' : 'sms_login';
+    const identifier = identified?.identifier || identified?.display_label || identifierInput.trim();
+
+    if (advanceToOtp) {
+      setLoading(true);
+      setBusy(true);
+    }
+
+    try {
+      const reqPromise = fetch('/api/auth/send-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ target: '', type, identifier }),
+        body: JSON.stringify({ target, type, identifier }),
       });
+      const res = advanceToOtp ? await waitMinTransition(reqPromise, 900) : await reqPromise;
 
       const data = await res.json();
       if (!res.ok) {
@@ -600,6 +672,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         setSmsOtpTrigger((n) => n + 1);
       }
 
+      setVerifiedContactTarget(target);
       setCountdown(60);
       const timer = setInterval(() => {
         setCountdown((prev) => {
@@ -610,9 +683,28 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
           return prev - 1;
         });
       }, 1000);
+
+      if (advanceToOtp) {
+        setCode('');
+        setDirection('forward');
+        setExiting(true);
+        await delayMs(180);
+        setContactChallengeStep('otp');
+        setExiting(false);
+        setBusy(false);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : '验证码发送失败，请重试';
-      setError(msg);
+      if (advanceToOtp) {
+        setBusy(false);
+        setContactChallengeError(msg);
+      } else {
+        setError(msg);
+      }
+    } finally {
+      if (advanceToOtp) {
+        setLoading(false);
+      }
     }
   };
 
@@ -621,6 +713,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     abortWebOtp();
     setError('');
     setCodeFieldErrors({});
+    setContactChallengeError('');
 
     if (step === 'password') {
       if (!password) {
@@ -629,6 +722,10 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         return;
       }
     } else if (step === 'email_code' || step === 'sms_code') {
+      if (contactChallengeStep === 'complete') {
+        void sendCode(challengeTarget, true);
+        return;
+      }
       if (!code.trim()) {
         setCodeFieldErrors({ otp: '请输入验证码' });
         otpRef.current?.focus();
@@ -648,13 +745,13 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         body.password = password;
       } else if (step === 'email_code') {
         endpoint = '/api/auth/login/code';
-        body.target = '';
+        body.target = verifiedContactTarget;
         body.code = code;
         body.type = 'email_login';
         body.identifier = identified?.identifier || identified?.display_label || identifierInput.trim();
       } else {
         endpoint = '/api/auth/login/code';
-        body.target = '';
+        body.target = verifiedContactTarget;
         body.code = code;
         body.type = 'sms_login';
         body.identifier = identified?.identifier || identified?.display_label || identifierInput.trim();
@@ -1112,6 +1209,9 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                     type="button"
                     onClick={() => {
                       setCode('');
+                      setContactChallengeStep('complete');
+                      setVerifiedContactTarget('');
+                      setContactChallengeError('');
                       setPrevVerifyStep('email_code');
                       void transitionToStep('email_code', 'forward', 1800);
                     }}
@@ -1132,6 +1232,9 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                     type="button"
                     onClick={() => {
                       setCode('');
+                      setContactChallengeStep('complete');
+                      setVerifiedContactTarget('');
+                      setContactChallengeError('');
                       setPrevVerifyStep('sms_code');
                       void transitionToStep('sms_code', 'forward', 1800);
                     }}
@@ -1215,11 +1318,11 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
           </div>
         )}
 
-        {/* Step 2D：邮箱 / 短信验证码登录屏 */}
+        {/* Step 2D：邮箱 / 短信验证码登录屏（子步 1 补全锁定前后缀 → 子步 2 输入 6 位验证码） */}
         {(step === 'email_code' || step === 'sms_code') && (
           <form onSubmit={handleAuthSubmit} noValidate className="flex flex-1 flex-col justify-between">
             <div className="flex flex-col gap-5">
-              {webAuthnSupported && identified?.has_passkey && (
+              {webAuthnSupported && identified?.has_passkey && contactChallengeStep === 'complete' && (
                 <div className="flex items-start gap-3 rounded-[12px] bg-[#d3e3fd] px-4 py-3.5 text-[14px] leading-[1.45] text-[#041e49] dark:bg-[#004a77]/75 dark:text-[#d3e3fd]">
                   <span
                     aria-hidden="true"
@@ -1231,58 +1334,67 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 </div>
               )}
 
-              {step === 'email_code' ? (
-                <p className="text-[14px] leading-[1.6] text-[var(--ink-2)]">
-                  验证码将发送至您绑定的邮箱{' '}
-                  <span className="font-medium text-[var(--ink-1)]">
-                    {identified?.masked_email || '已绑定邮箱'}
-                  </span>
-                  ，请输入 6 位验证码确认身份。
-                </p>
+              {contactChallengeStep === 'complete' ? (
+                <MaskedContactChallenge
+                  key={`${step}-${identified?.display_label || ''}`}
+                  mode={step === 'email_code' ? 'email' : 'phone'}
+                  emailMask={identified?.email_mask}
+                  maskedEmail={identified?.masked_email}
+                  phoneMask={identified?.phone_mask}
+                  maskedPhone={identified?.masked_phone}
+                  initialFullIdentifier={identified?.identifier || identifierInput}
+                  error={contactChallengeError || undefined}
+                  onClearError={() => setContactChallengeError('')}
+                  onStateChange={handleChallengeStateChange}
+                />
               ) : (
-                <p className="text-[14px] leading-[1.6] text-[var(--ink-2)]">
-                  验证码将发送至您绑定的手机{' '}
-                  <span className="font-medium text-[var(--ink-1)]">
-                    {identified?.masked_phone || '已绑定手机号'}
-                  </span>
-                  ，请输入 6 位验证码确认身份。
-                </p>
-              )}
+                <>
+                  <div className="flex items-start gap-2.5">
+                    <div className="min-w-0 flex-1">
+                      <M3TextField
+                        ref={otpRef}
+                        label="6 位验证码"
+                        name="otp"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        pattern="[0-9]*"
+                        maxLength={6}
+                        enterKeyHint="done"
+                        value={code}
+                        error={codeFieldErrors.otp || error || undefined}
+                        onChange={(e) => {
+                          setCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                          if (codeFieldErrors.otp) {
+                            setCodeFieldErrors((prev) => ({ ...prev, otp: undefined }));
+                          }
+                          if (error) setError('');
+                        }}
+                        autoFocus
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => void sendCode(verifiedContactTarget, false)}
+                      disabled={countdown > 0}
+                      className="tnum h-14 min-w-[100px] shrink-0 rounded-[4px]"
+                    >
+                      {countdown > 0 ? `${countdown}s` : '重新获取'}
+                    </Button>
+                  </div>
 
-              <div className="flex items-start gap-2.5">
-                <div className="min-w-0 flex-1">
-                  <M3TextField
-                    ref={otpRef}
-                    label="验证码"
-                    name="otp"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    pattern="[0-9]*"
-                    maxLength={6}
-                    enterKeyHint="done"
-                    value={code}
-                    error={codeFieldErrors.otp || error || undefined}
-                    onChange={(e) => {
-                      setCode(e.target.value);
-                      if (codeFieldErrors.otp) {
-                        setCodeFieldErrors((prev) => ({ ...prev, otp: undefined }));
-                      }
-                      if (error) setError('');
-                    }}
-                    autoFocus
-                  />
-                </div>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={sendCode}
-                  disabled={countdown > 0}
-                  className="tnum h-14 shrink-0 rounded-[4px]"
-                >
-                  {countdown > 0 ? `${countdown}s` : '获取验证码'}
-                </Button>
-              </div>
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => void switchChallengeSubStep('complete')}
+                      className="g-inline-link text-[13px]"
+                    >
+                      返回重新核对{step === 'email_code' ? '邮箱' : '手机号'}
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="mt-auto flex flex-wrap items-center justify-end gap-3 pt-8">
@@ -1298,10 +1410,10 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 type="submit"
                 variant="primary"
                 size="md"
-                disabled={loading}
-                className="h-10 min-w-[88px] px-6"
+                disabled={loading || (contactChallengeStep === 'complete' && !challengeReady)}
+                className="h-10 min-w-[104px] px-6"
               >
-                下一步
+                {contactChallengeStep === 'complete' ? '获取验证码' : '下一步'}
               </Button>
             </div>
           </form>

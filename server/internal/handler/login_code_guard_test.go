@@ -159,17 +159,57 @@ func TestLoginCodeGuard(t *testing.T) {
 		t.Fatalf("未绑定手机号登录请求不得创建新用户: before=%d after=%d", beforeCount, afterCount)
 	}
 
-	// 7. 已锁定账号仅传 identifier（不传 target）即可直发并完成邮箱验证码登录（使用 bob 避开 alice 60 秒防刷限流）
+	// 7. 已锁定账号必须补全完整目标（拒绝空 target 盲发，乱输统一报“不一致”不泄露存在性）
 	rec = postJSON(h.SendCode, "/api/auth/send-code", `{"type":"email_login","identifier":"bob"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("空 target 盲发期望 400，实际 %d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = postJSON(h.SendCode, "/api/auth/send-code", `{"target":"wrong@gmail.com","type":"email_login","identifier":"bob"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("乱输未绑定邮箱期望 400，实际 %d body=%s", rec.Code, rec.Body.String())
+	}
+	errResp = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &errResp)
+	if errResp["error"] != "该邮箱与当前账号绑定的邮箱不一致" {
+		t.Fatalf("已锁定账号乱输邮箱应统一提示不一致而不泄露注册状态，实际: %v", errResp)
+	}
+	rec = postJSON(h.SendCode, "/api/auth/send-code", `{"target":"bob@example.com","type":"email_login","identifier":"bob"}`)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("仅传 identifier 发送 email_login 期望 200，实际 %d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("正确补全邮箱发送 email_login 期望 200，实际 %d body=%s", rec.Code, rec.Body.String())
 	}
 	var latestVC database.VerificationCode
 	if err := db.Where("target = ? AND type = ? AND used = ?", "bob@example.com", "email_login", false).Order("created_at DESC").First(&latestVC).Error; err != nil {
 		t.Fatalf("期望为 bob@example.com 生成验证码，实际查询失败: %v", err)
 	}
-	rec = postJSON(h.LoginWithCode, "/api/auth/login/code", `{"code":"`+latestVC.Code+`","type":"email_login","identifier":"bob"}`)
+	rec = postJSON(h.LoginWithCode, "/api/auth/login/code", `{"target":"bob@example.com","code":"`+latestVC.Code+`","type":"email_login","identifier":"bob"}`)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("仅传 identifier 与验证码登录期望 200，实际 %d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("完整补全目标与验证码登录期望 200，实际 %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMaskPartsHelpers(t *testing.T) {
+	em := BuildEmailMaskParts("admin@sso.local")
+	if em == nil || em.Prefix != "ad" || em.Suffix != "@sso.local" {
+		t.Fatalf("长邮箱拆分异常: %+v", em)
+	}
+	shortEm := BuildEmailMaskParts("ab@qq.com")
+	if shortEm == nil || shortEm.Prefix != "a" || shortEm.Suffix != "@qq.com" {
+		t.Fatalf("2位邮箱拆分异常: %+v", shortEm)
+	}
+	singleEm := BuildEmailMaskParts("x@qq.com")
+	if singleEm == nil || singleEm.Prefix != "" || singleEm.Suffix != "@qq.com" {
+		t.Fatalf("1位邮箱拆分异常: %+v", singleEm)
+	}
+
+	pm := BuildPhoneMaskParts("18179870149")
+	if pm == nil || pm.Prefix != "181" || pm.Suffix != "0149" || pm.MissingLen != 4 {
+		t.Fatalf("11位手机号拆分异常: %+v", pm)
+	}
+	if MaskPhone("18179870149") != "181****0149" {
+		t.Fatalf("11位手机号脱敏异常: %s", MaskPhone("18179870149"))
+	}
+	pmIntl := BuildPhoneMaskParts("+8618179870149")
+	if pmIntl == nil || pmIntl.Prefix != "+86181" || pmIntl.Suffix != "0149" || pmIntl.MissingLen != 4 {
+		t.Fatalf("带区号手机号拆分异常: %+v", pmIntl)
 	}
 }

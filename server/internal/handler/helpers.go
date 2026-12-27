@@ -72,6 +72,76 @@ func ValidatePasswordStrength(password string) string {
 	return ""
 }
 
+// EmailMaskParts 描述邮箱补全验证所需的锁定前缀与域名后缀。
+type EmailMaskParts struct {
+	Prefix string `json:"prefix"`
+	Suffix string `json:"suffix"`
+}
+
+// PhoneMaskParts 描述手机号补全验证所需的锁定前缀、尾号后缀与待补全位数。
+type PhoneMaskParts struct {
+	Prefix     string `json:"prefix"`
+	Suffix     string `json:"suffix"`
+	MissingLen int    `json:"missing_len"`
+}
+
+// BuildEmailMaskParts 将绑定邮箱拆分为锁定前缀与 @域名 后缀，供前端补全验证框渲染。
+func BuildEmailMaskParts(email string) *EmailMaskParts {
+	email = strings.TrimSpace(email)
+	parts := strings.Split(email, "@")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return nil
+	}
+	nameRunes := []rune(parts[0])
+	suffix := "@" + parts[1]
+	switch {
+	case len(nameRunes) > 2:
+		return &EmailMaskParts{
+			Prefix: string(nameRunes[:2]),
+			Suffix: suffix,
+		}
+	case len(nameRunes) == 2:
+		return &EmailMaskParts{
+			Prefix: string(nameRunes[:1]),
+			Suffix: suffix,
+		}
+	default:
+		return &EmailMaskParts{
+			Prefix: "",
+			Suffix: suffix,
+		}
+	}
+}
+
+// BuildPhoneMaskParts 将绑定手机号拆分为锁定前缀、尾号后缀与中间缺失位数（默认保留中间 4 位补全）。
+func BuildPhoneMaskParts(phone string) *PhoneMaskParts {
+	phone = strings.TrimSpace(phone)
+	if phone == "" {
+		return nil
+	}
+	runes := []rune(phone)
+	switch {
+	case len(runes) >= 8:
+		return &PhoneMaskParts{
+			Prefix:     string(runes[:len(runes)-8]),
+			Suffix:     string(runes[len(runes)-4:]),
+			MissingLen: 4,
+		}
+	case len(runes) >= 5:
+		return &PhoneMaskParts{
+			Prefix:     string(runes[:1]),
+			Suffix:     string(runes[len(runes)-2:]),
+			MissingLen: len(runes) - 3,
+		}
+	default:
+		return &PhoneMaskParts{
+			Prefix:     "",
+			Suffix:     "",
+			MissingLen: len(runes),
+		}
+	}
+}
+
 // MaskEmail masks an email string, showing only the first 2 characters of the name and the domain.
 func MaskEmail(email string) string {
 	parts := strings.Split(email, "@")
@@ -88,12 +158,12 @@ func MaskEmail(email string) string {
 	return name[:2] + "***@" + domain
 }
 
-// MaskPhone masks a phone number, showing only the first 3 and last 4 digits.
+// MaskPhone masks a phone number, preserving prefix and the last 4 digits.
 func MaskPhone(phone string) string {
-	if len(phone) < 7 {
-		return phone
+	if p := BuildPhoneMaskParts(phone); p != nil && p.MissingLen > 0 {
+		return p.Prefix + strings.Repeat("*", p.MissingLen) + p.Suffix
 	}
-	return phone[:3] + "****" + phone[len(phone)-4:]
+	return phone
 }
 
 // MaskIP 对 IP 地址进行隐私脱敏展示（IPv4 保留前两段，IPv6 保留前两块）。
