@@ -8,6 +8,7 @@ import Skeleton from '@/components/ui/Skeleton';
 import EmptyState from '@/components/ui/EmptyState';
 import { cn } from '@/lib/utils';
 import { formatAuditActionLabel } from '@/lib/audit-labels';
+import { peekPrefetched } from '@/lib/prefetch-pool';
 
 export function ModuleCard({
   title,
@@ -117,7 +118,12 @@ export function LinksModule({
 export function ActivityModule({ title = '最近活动' }: { title?: string }) {
   const [logs, setLogs] = useState<
     Array<{ id: string; action: string; metadata?: string; location?: string; created_at: string }> | null
-  >(null);
+  >(() => {
+    const hit = peekPrefetched<{
+      logs?: Array<{ id: string; action: string; metadata?: string; location?: string; created_at: string }>;
+    }>('/api/user/logs?page=1&page_size=4');
+    return hit?.logs ?? null;
+  });
 
   useEffect(() => {
     let active = true;
@@ -190,7 +196,19 @@ export function AdminActivityModule() {
       user?: { username?: string; display_name?: string; avatar_url?: string | null };
       created_at: string;
     }> | null
-  >(null);
+  >(() => {
+    const hit = peekPrefetched<{
+      logs?: Array<{
+        id: string;
+        user_id?: string;
+        action: string;
+        metadata?: string;
+        user?: { username?: string; display_name?: string; avatar_url?: string | null };
+        created_at: string;
+      }>;
+    }>('/api/admin/logs?page=1&page_size=5');
+    return hit?.logs ?? null;
+  });
 
   useEffect(() => {
     let active = true;

@@ -24,6 +24,7 @@ import { Icon } from '@iconify/react';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import { InfoModule, AdminActivityModule } from '@/components/layout/modules';
 import SegmentedControl from '@/components/ui/SegmentedControl';
+import { peekPrefetched } from '@/lib/prefetch-pool';
 
 interface UserRow {
   id: string;
@@ -490,11 +491,14 @@ const isSuperAdminAccount = (u?: { username?: string; email?: string } | null) =
 
 export default function AdminUsersPage() {
   const router = useRouter();
+  const [initialUsersResp] = useState<{ users?: UserRow[]; total?: number } | null>(() =>
+    peekPrefetched<{ users?: UserRow[]; total?: number }>('/api/admin/users?page=1&page_size=10'),
+  );
   const [search, setSearch] = useState('');
-  const [users, setUsers] = useState<UserRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [users, setUsers] = useState<UserRow[]>(() => initialUsersResp?.users || []);
+  const [loading, setLoading] = useState(() => !initialUsersResp);
   const prevSearchRef = useRef(search);
-  const [total, setTotal] = useState(0);
+  const [total, setTotal] = useState(() => initialUsersResp?.total || 0);
 
   // Current logged in user info (to check superadmin privilege)
   const [currentUser, setCurrentUser] = useState<{ id: string; username: string; email: string } | null>(null);

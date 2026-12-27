@@ -12,6 +12,7 @@ import AdminDashboardSkeleton from '@/components/skeleton/AdminDashboardSkeleton
 import { formatProviderName } from '@/lib/utils';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import { LinksModule, AdminActivityModule } from '@/components/layout/modules';
+import { peekPrefetched } from '@/lib/prefetch-pool';
 
 interface StatsData {
   total_users: number;
@@ -423,9 +424,12 @@ function getActionDescription(log: {
 
 export default function AdminDashboardPage() {
   const router = useRouter();
-  const [stats, setStats] = useState<StatsData | null>(null);
-  const [loadedAt, setLoadedAt] = useState<Date | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [initialStats] = useState<StatsData | null>(() =>
+    peekPrefetched<StatsData>('/api/admin/stats'),
+  );
+  const [stats, setStats] = useState<StatsData | null>(() => initialStats);
+  const [loadedAt, setLoadedAt] = useState<Date | null>(() => (initialStats ? new Date() : null));
+  const [loading, setLoading] = useState(() => !initialStats);
 
   useEffect(() => {
     fetch('/api/admin/stats', { credentials: 'include' })

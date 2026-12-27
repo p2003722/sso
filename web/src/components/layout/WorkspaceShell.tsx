@@ -1,18 +1,43 @@
 'use client';
 
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Icon } from '@iconify/react';
 import { useAuth } from '@/hooks/useAuth';
 import { api } from '@/lib/api';
+import { prefetchConsoleRoute } from '@/lib/prefetch-pool';
+import { clearPageCache } from '@/lib/page-cache';
 import { BrandMark } from '@/components/ui/BrandMark';
+import { GoogleProgressBar } from '@/components/ui/GoogleProgressBar';
 import Toast from '@/components/ui/Toast';
 import AccountPopover from '@/components/layout/AccountPopover';
 import { HeadSlot, ModulesSlot } from '@/components/layout/ModulesContext';
 import { useAnimatedOpen } from '@/hooks/useAnimatedOpen';
 import { cn } from '@/lib/utils';
+
+const CONSOLE_ROUTE_PREFIXES = [
+  '/home',
+  '/profile',
+  '/security',
+  '/orders',
+  '/authorized-apps',
+  '/sessions',
+  '/logs',
+  '/agent-delegations',
+  '/admin',
+];
+
+function isConsoleHref(pathname: string): boolean {
+  return CONSOLE_ROUTE_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
+
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
 
 interface NavItem {
   href: string;
@@ -186,9 +211,130 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [counts, setCounts] = useState<{ ownerId?: string; sessions?: number; users?: number }>({});
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
+  const [navBusy, setNavBusy] = useState(false);
+  const [prevPathname, setPrevPathname] = useState(pathname);
+  const navSeqRef = useRef(0);
+  const navFallbackTimerRef = useRef<number | null>(null);
+
+  // 目标路由抵达的同一帧立即撤除遮罩（零帧延迟且符合 React 19 ESLint）
+  if (pathname !== prevPathname) {
+    setPrevPathname(pathname);
+    if (navBusy) {
+      setNavBusy(false);
+    }
+  }
+
+  const isOverlayActive = navBusy || switchingAccount;
+  const veil = useAnimatedOpen(isOverlayActive, 160);
 
   const isAccountHome = pathname === '/home';
   const currentUserId = user?.id;
+
+  const navigateWithMask = useCallback(
+    async (rawHref: string) => {
+      if (typeof window === 'undefined') return;
+      let targetUrl: URL;
+      try {
+        targetUrl = new URL(rawHref, window.location.origin);
+      } catch {
+        router.push(rawHref);
+        return;
+      }
+      if (targetUrl.origin !== window.location.origin) {
+        window.location.href = targetUrl.href;
+        return;
+      }
+      const nextHref = `${targetUrl.pathname}${targetUrl.search}${targetUrl.hash}`;
+      const currentHref = `${window.location.pathname}${window.location.search}`;
+      if (nextHref === currentHref || targetUrl.pathname === pathname) {
+        return;
+      }
+
+      const seq = ++navSeqRef.current;
+      if (navFallbackTimerRef.current !== null) {
+        window.clearTimeout(navFallbackTimerRef.current);
+        navFallbackTimerRef.current = null;
+      }
+      setMobileOpen(false);
+      setNavBusy(true);
+      try {
+        router.prefetch(nextHref);
+      } catch {
+        // 忽略预取异常
+      }
+
+      await Promise.race([
+        Promise.all([
+          prefetchConsoleRoute(nextHref, { userId: currentUserId, isAdmin }),
+          waitMs(420),
+        ]),
+        waitMs(6000),
+      ]);
+
+      if (seq !== navSeqRef.current) return;
+      router.push(nextHref);
+      navFallbackTimerRef.current = window.setTimeout(() => {
+        if (seq === navSeqRef.current) {
+          setNavBusy(false);
+        }
+      }, 2500);
+    },
+    [currentUserId, isAdmin, pathname, router],
+  );
+
+  // 供命令面板 ⌘K 等非链接入口统一触发整页遮罩 + 预加载切页
+  useEffect(() => {
+    const onConsoleNav = (e: Event) => {
+      const custom = e as CustomEvent<{ href?: string }>;
+      if (custom.detail?.href) {
+        void navigateWithMask(custom.detail.href);
+      }
+    };
+    window.addEventListener('sso:console-navigate', onConsoleNav);
+    return () => {
+      window.removeEventListener('sso:console-navigate', onConsoleNav);
+      if (navFallbackTimerRef.current !== null) {
+        window.clearTimeout(navFallbackTimerRef.current);
+      }
+    };
+  }, [navigateWithMask]);
+
+  const handleContainerClickCapture = (e: MouseEvent<HTMLDivElement>) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    const anchor = target?.closest('a[href]') as HTMLAnchorElement | null;
+    if (!anchor) return;
+    if (anchor.target && anchor.target !== '_self') return;
+    if (anchor.hasAttribute('download')) return;
+
+    const rawHref = anchor.getAttribute('href') || '';
+    if (
+      !rawHref ||
+      rawHref.startsWith('#') ||
+      rawHref.startsWith('mailto:') ||
+      rawHref.startsWith('tel:') ||
+      rawHref.startsWith('javascript:')
+    ) {
+      return;
+    }
+
+    let parsed: URL;
+    try {
+      parsed = new URL(anchor.href, window.location.origin);
+    } catch {
+      return;
+    }
+    if (parsed.origin !== window.location.origin) return;
+    if (!isConsoleHref(parsed.pathname)) return;
+    if (parsed.pathname === pathname && !parsed.search && parsed.hash) return;
+    if (parsed.pathname === pathname && parsed.search === window.location.search) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    void navigateWithMask(`${parsed.pathname}${parsed.search}${parsed.hash}`);
+  };
 
   useEffect(() => {
     if (!currentUserId) return;
@@ -233,8 +379,15 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
   const activeCounts = counts.ownerId === currentUserId ? counts : {};
 
   const handleSwitchAccount = async (targetUserId: string) => {
+    const seq = ++navSeqRef.current;
+    setNavBusy(true);
     try {
-      await switchAccount(targetUserId);
+      clearPageCache();
+      await Promise.all([switchAccount(targetUserId), waitMs(420)]);
+      const nextAcc = accounts.find((acc) => acc.user_id === targetUserId);
+      const nextIsAdmin = nextAcc?.role === 'admin';
+      const targetPath = pathname.startsWith('/admin') && !nextIsAdmin ? '/home' : pathname;
+      await prefetchConsoleRoute(targetPath, { userId: targetUserId, isAdmin: nextIsAdmin });
       setMobileOpen(false);
       setToast({ message: '已切换活跃账号', type: 'success' });
     } catch (err) {
@@ -242,6 +395,10 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
         message: err instanceof Error ? err.message : '切换账号失败，请重试',
         type: 'error',
       });
+    } finally {
+      if (seq === navSeqRef.current) {
+        setNavBusy(false);
+      }
     }
   };
 
@@ -394,7 +551,23 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
   );
 
   return (
-    <div className="flex min-h-[100dvh] w-full flex-col bg-[var(--bg-canvas)] text-[var(--ink-1)] md:flex-row">
+    <div
+      onClickCapture={handleContainerClickCapture}
+      className="flex min-h-[100dvh] w-full flex-col bg-[var(--bg-canvas)] text-[var(--ink-1)] md:flex-row"
+    >
+      {/* 视口顶置 Google 4px 流光进度条与柔和半透明遮罩（数据与路由全就绪后撤除） */}
+      <GoogleProgressBar active={isOverlayActive} fixed label="正在加载页面" />
+      {veil.rendered && (
+        <div
+          aria-hidden="true"
+          data-state={veil.state}
+          className={cn(
+            'fixed inset-0 z-[110] cursor-progress bg-[var(--bg-canvas)]/58 transition-opacity duration-150 dark:bg-[var(--bg-canvas)]/62',
+            veil.state === 'open' ? 'opacity-100' : 'pointer-events-none opacity-0',
+          )}
+        />
+      )}
+
       {/* 移动端粘性顶栏 */}
       <header className="sticky top-0 z-40 flex h-14 shrink-0 items-center justify-between gap-2 bg-[var(--bg-canvas)]/92 px-4 backdrop-blur-md md:hidden">
         <Link

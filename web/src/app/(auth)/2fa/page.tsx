@@ -561,6 +561,18 @@ function TwoFactorForm() {
         ) : (
           <form onSubmit={handleSubmit} noValidate className="flex flex-1 flex-col justify-between">
             <div>
+              {hasPasskey && (
+                <div className="mb-5 flex items-start gap-3 rounded-[12px] bg-[#d3e3fd] px-4 py-3.5 text-[14px] leading-[1.45] text-[#041e49] dark:bg-[#004a77]/75 dark:text-[#d3e3fd]">
+                  <span
+                    aria-hidden="true"
+                    className="mt-0.5 inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-[#0b57d0] font-sans text-[11.5px] font-bold leading-none text-white dark:bg-[#a8c7fa] dark:text-[#062e6f]"
+                  >
+                    i
+                  </span>
+                  <span>不妨选择“试试其他方式”，改用通行密钥更轻松更安全地完成验证</span>
+                </div>
+              )}
+
               <div className="flex items-start gap-2.5">
                 <div className="min-w-0 flex-1">
                   <M3TextField
@@ -621,13 +633,13 @@ function TwoFactorForm() {
               )}
             </div>
 
-            <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-8">
+            <div className="mt-auto flex flex-wrap items-center justify-end gap-3 pt-8">
               <button
                 type="button"
                 onClick={() => void animateView(() => setShowMethods(true), 'backward')}
-                className="-ml-3.5 cursor-pointer rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+                className="inline-flex h-10 cursor-pointer items-center rounded-full px-4 text-[14px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
               >
-                尝试其他方式
+                试试其他方式
               </button>
 
               <Button
@@ -637,7 +649,7 @@ function TwoFactorForm() {
                 disabled={loading}
                 className="h-10 min-w-[88px] px-6"
               >
-                验证
+                下一步
               </Button>
             </div>
           </form>

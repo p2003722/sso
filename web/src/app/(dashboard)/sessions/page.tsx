@@ -15,6 +15,7 @@ import Input from '@/components/ui/Input';
 import Pagination from '@/components/ui/Pagination';
 import EmptyState from '@/components/ui/EmptyState';
 import AppLogo from '@/components/ui/AppLogo';
+import { peekPrefetched } from '@/lib/prefetch-pool';
 import {
   parseUA,
   formatTime,
@@ -116,10 +117,34 @@ function formatQuotaLabel(active: number, maxLimit: number): string {
 
 export default function SessionsPage() {
   const router = useRouter();
-  const [portalSessions, setPortalSessions] = useState<Session[]>([]);
-  const [portalLimit, setPortalLimit] = useState<number>(10);
-  const [appGroups, setAppGroups] = useState<AppSessionGroup[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [initialSessionsResp] = useState<{
+    sessions?: Session[];
+    portal_limit?: number;
+    portal_sessions?: Session[];
+    app_groups?: AppSessionGroup[];
+  } | null>(() => peekPrefetched('/api/user/sessions'));
+  const [initialPasskeysResp] = useState<Passkey[] | null>(() =>
+    peekPrefetched<Passkey[]>('/api/user/passkeys'),
+  );
+  const [portalSessions, setPortalSessions] = useState<Session[]>(() => {
+    if (!initialSessionsResp) return [];
+    if (Array.isArray(initialSessionsResp.portal_sessions)) {
+      return initialSessionsResp.portal_sessions;
+    }
+    const all = Array.isArray(initialSessionsResp.sessions) ? initialSessionsResp.sessions : [];
+    return all.filter((s) => s.session_type !== 'app');
+  });
+  const [portalLimit, setPortalLimit] = useState<number>(() =>
+    initialSessionsResp && typeof initialSessionsResp.portal_limit === 'number' && initialSessionsResp.portal_limit > 0
+      ? initialSessionsResp.portal_limit
+      : 10,
+  );
+  const [appGroups, setAppGroups] = useState<AppSessionGroup[]>(() =>
+    initialSessionsResp && Array.isArray(initialSessionsResp.app_groups)
+      ? initialSessionsResp.app_groups
+      : [],
+  );
+  const [loading, setLoading] = useState(() => !initialSessionsResp);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [confirmModal, setConfirmModal] = useState<{
     open: boolean;
@@ -137,7 +162,9 @@ export default function SessionsPage() {
   const [password, setPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [passwordSubmitting, setPasswordSubmitting] = useState(false);
-  const [passkeys, setPasskeys] = useState<Passkey[]>([]);
+  const [passkeys, setPasskeys] = useState<Passkey[]>(() =>
+    Array.isArray(initialPasskeysResp) ? initialPasskeysResp : [],
+  );
   const [sudoAction, setSudoAction] = useState<{
     type: 'single' | 'all' | 'app';
     sessionId?: string;

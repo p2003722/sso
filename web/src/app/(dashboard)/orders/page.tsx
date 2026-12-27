@@ -16,6 +16,7 @@ import Toast from '@/components/ui/Toast';
 import { OrderDetailSkeleton, OrdersListSkeleton } from '@/components/skeleton/CardListSkeleton';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import { InfoModule, LinksModule } from '@/components/layout/modules';
+import { peekPrefetched } from '@/lib/prefetch-pool';
 
 type OrderStatusFilter = '' | 'pending' | 'paid' | 'partially_refunded' | 'refunded' | 'closed';
 
@@ -126,19 +127,29 @@ export default function OrdersPage() {
   const router = useRouter();
   const { isAdmin } = useAuth();
 
-  const [statusInfo, setStatusInfo] = useState<OrderStatusResp | null>(null);
-  const [statusLoading, setStatusLoading] = useState(true);
+  const [initialStatus] = useState<OrderStatusResp | null>(() =>
+    peekPrefetched<OrderStatusResp>('/api/user/orders/status'),
+  );
+  const [initialList] = useState<UserOrderListResp | null>(() =>
+    peekPrefetched<UserOrderListResp>('/api/user/orders?page=1&page_size=10'),
+  );
+  const [statusInfo, setStatusInfo] = useState<OrderStatusResp | null>(() => initialStatus);
+  const [statusLoading, setStatusLoading] = useState(() => !initialStatus);
 
   const [filter, setFilter] = useState<OrderStatusFilter>('');
   const [page, setPage] = useState(1);
   const pageSize = 10;
 
-  const [listResp, setListResp] = useState<UserOrderListResp>({
-    items: [],
-    total: 0,
-    page: 1,
-    page_size: pageSize,
-  });
+  const [listResp, setListResp] = useState<UserOrderListResp>(() =>
+    initialList
+      ? {
+          items: Array.isArray(initialList.items) ? initialList.items : [],
+          total: typeof initialList.total === 'number' ? initialList.total : 0,
+          page: typeof initialList.page === 'number' ? initialList.page : 1,
+          page_size: typeof initialList.page_size === 'number' ? initialList.page_size : pageSize,
+        }
+      : { items: [], total: 0, page: 1, page_size: pageSize },
+  );
   const [loadingList, setLoadingList] = useState(false);
   const [listError, setListError] = useState('');
 

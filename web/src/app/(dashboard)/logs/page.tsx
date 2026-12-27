@@ -13,6 +13,7 @@ import EmptyState from '@/components/ui/EmptyState';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import { InfoModule, LinksModule } from '@/components/layout/modules';
 import AuditLogDetailModal from '@/components/audit/AuditLogDetailModal';
+import { peekPrefetched } from '@/lib/prefetch-pool';
 
 interface LogEntry {
   id: string;
@@ -218,11 +219,14 @@ function formatActionLabel(log: LogEntry): string {
 
 export default function LogsPage() {
   const router = useRouter();
-  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [initialLogsResp] = useState<{ logs?: LogEntry[]; total?: number } | null>(() =>
+    peekPrefetched<{ logs?: LogEntry[]; total?: number }>('/api/user/logs?page=1&page_size=10'),
+  );
+  const [logs, setLogs] = useState<LogEntry[]>(() => initialLogsResp?.logs || []);
   const [logsPage, setLogsPage] = useState(1);
-  const [logsTotal, setLogsTotal] = useState(0);
+  const [logsTotal, setLogsTotal] = useState(() => initialLogsResp?.total || 0);
   const [pageSize, setPageSize] = useState(10);
-  const [loadingLogs, setLoadingLogs] = useState(true);
+  const [loadingLogs, setLoadingLogs] = useState(() => !initialLogsResp);
   const [selectedLog, setSelectedLog] = useState<LogEntry | null>(null);
 
   const fetchLogs = async (page: number, size: number = pageSize) => {

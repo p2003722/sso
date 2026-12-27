@@ -3,6 +3,7 @@
  * 兼容客户端直接调用的原生 fetch 与 api.ts 统一封装
  */
 import { generateRequestSignature } from './signer';
+import { clearPrefetchPool, consumePrefetched } from './prefetch-pool';
 
 // 白名单前缀（开放标准与无需验签的接口）
 const WHITELIST_PREFIXES = [
@@ -81,8 +82,23 @@ export function setupFetchInterceptor() {
         }
       }
 
-      // 仅对以 /api/ 开头且不在白名单中的请求注入加签
+      // 仅对以 /api/ 开头且不在白名单中的请求处理预取复用与注入加签
       if (pathname.startsWith('/api/') && !isWhitelisted(pathname)) {
+        const reqMethod = (init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+        if (reqMethod === 'GET' || reqMethod === 'HEAD') {
+          if (reqMethod === 'GET') {
+            const hit = consumePrefetched(`${pathname}${queryStr}`);
+            if (hit) {
+              return new Response(JSON.stringify(hit.data), {
+                status: hit.status,
+                headers: { 'Content-Type': 'application/json' },
+              });
+            }
+          }
+        } else {
+          clearPrefetchPool();
+        }
+
         const rawBodyData: unknown = init?.body || (input instanceof Request ? input.body : null);
         // 若为 FormData 格式的大文件上传，直接放行，避免摘要不匹配与流式破坏
         if (rawBodyData instanceof FormData) {

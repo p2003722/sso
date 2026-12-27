@@ -17,6 +17,7 @@ import SegmentedControl from '@/components/ui/SegmentedControl';
 import Markdown from '@/components/ui/Markdown';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import { InfoModule, LinksModule } from '@/components/layout/modules';
+import { peekPrefetched } from '@/lib/prefetch-pool';
 
 interface Finding {
   rule: string;
@@ -114,8 +115,14 @@ export default function AdminAIPage() {
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
   // ---- 巡检报告 ----
-  const [report, setReport] = useState<OpsReport | null>(null);
-  const [markdown, setMarkdown] = useState('');
+  const [initialReport] = useState<{ report?: OpsReport; markdown?: string } | null>(() =>
+    peekPrefetched<{ report?: OpsReport; markdown?: string }>('/api/admin/ai/report?window=24'),
+  );
+  const [initialSysCfg] = useState<Record<string, string> | null>(() =>
+    peekPrefetched<Record<string, string>>('/api/admin/system-settings'),
+  );
+  const [report, setReport] = useState<OpsReport | null>(() => initialReport?.report ?? null);
+  const [markdown, setMarkdown] = useState(() => initialReport?.markdown || '');
   const [reportLoading, setReportLoading] = useState(false);
   const [windowHours, setWindowHours] = useState(24);
 
@@ -139,7 +146,9 @@ export default function AdminAIPage() {
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState('');
   const [chatting, setChatting] = useState(false);
-  const [llmReady, setLlmReady] = useState<boolean | null>(null);
+  const [llmReady, setLlmReady] = useState<boolean | null>(() =>
+    initialSysCfg ? initialSysCfg.llm_enabled === 'true' && Boolean(initialSysCfg.llm_model) : null,
+  );
   const [pendingAction, setPendingAction] = useState<SuggestedAction | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
@@ -148,7 +157,12 @@ export default function AdminAIPage() {
   }, [messages, chatting]);
 
   // ---- LLM 配置 ----
-  const [cfg, setCfg] = useState({ llm_enabled: false, llm_base_url: '', llm_model: '', llm_api_key: '' });
+  const [cfg, setCfg] = useState(() => ({
+    llm_enabled: initialSysCfg?.llm_enabled === 'true',
+    llm_base_url: initialSysCfg?.llm_base_url || '',
+    llm_model: initialSysCfg?.llm_model || '',
+    llm_api_key: initialSysCfg?.llm_api_key || '',
+  }));
   const [savingCfg, setSavingCfg] = useState(false);
 
   const fetchConfig = useCallback(async () => {

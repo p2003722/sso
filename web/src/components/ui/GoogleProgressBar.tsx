@@ -6,14 +6,20 @@ import { cn } from '@/lib/utils';
 export interface GoogleProgressBarProps {
   active: boolean;
   label?: string;
+  fixed?: boolean;
 }
 
 /**
  * 1:1 Google 顶部 4px 双层线性不确定进度条：
  * - active=false 时滑块继续前进并在 250ms 内平滑渐隐，避免半空截断闪断；
- * - 渐隐结束后自动卸载（静止态零后台动画）。
+ * - 渐隐结束后自动卸载（静止态零后台动画）；
+ * - fixed=true 时固定贴合视口最顶端，供控制台整页遮罩导航使用。
  */
-export function GoogleProgressBar({ active, label = '正在处理' }: GoogleProgressBarProps) {
+export function GoogleProgressBar({
+  active,
+  label = '正在处理',
+  fixed = false,
+}: GoogleProgressBarProps) {
   const [keepMounted, setKeepMounted] = useState(active);
 
   useEffect(() => {
@@ -31,7 +37,11 @@ export function GoogleProgressBar({ active, label = '正在处理' }: GoogleProg
 
   return (
     <div
-      className={cn('g-progress-track', active ? 'opacity-100' : 'opacity-0')}
+      className={cn(
+        'g-progress-track',
+        fixed && '!fixed top-0 right-0 left-0 !z-[120] !bg-[#d3e3fd] dark:!bg-[#004a77]/65',
+        active ? 'opacity-100' : 'opacity-0',
+      )}
       role="progressbar"
       aria-label={label}
       aria-hidden={!active}

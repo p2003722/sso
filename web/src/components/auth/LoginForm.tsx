@@ -13,7 +13,7 @@ import { Icon } from '@iconify/react';
 import M3TextField from '@/components/ui/M3TextField';
 import Button from '@/components/ui/Button';
 import SocialLoginButtons from './SocialLoginButtons';
-import RelayLoginModal from './RelayLoginModal';
+import RelayLoginStep, { createRelaySession, type RelayState } from './RelayLoginStep';
 import WeChatSeamlessGuide from './WeChatSeamlessGuide';
 import { useAuthCard, waitMinTransition, delayMs, AuthTransitionLink } from '@/contexts/AuthCardContext';
 import { cn } from '@/lib/utils';
@@ -30,7 +30,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useWebOTP } from '@/hooks/useWebOTP';
 import { buildPasskeyPromptUrl, shouldPromptPasskeyEnroll } from '@/lib/passkey-prompt';
 
-type LoginStep = 'identifier' | 'passkey' | 'password' | 'methods' | 'email_code' | 'sms_code';
+type LoginStep = 'identifier' | 'passkey' | 'password' | 'methods' | 'email_code' | 'sms_code' | 'relay';
 type StepDirection = 'forward' | 'backward';
 
 interface IdentifiedAccount {
@@ -76,18 +76,20 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user, refreshUser } = useAuth();
-  const { setBusy, setHeaderOverride } = useAuthCard();
+  const { setBusy, setHeaderOverride, navigateWithTransition } = useAuthCard();
 
   const [step, setStep] = useState<LoginStep>('identifier');
   const [direction, setDirection] = useState<StepDirection>('forward');
   const [exiting, setExiting] = useState(false);
   const [prevVerifyStep, setPrevVerifyStep] = useState<'passkey' | 'password' | 'email_code' | 'sms_code'>('password');
+  const [relayReturnStep, setRelayReturnStep] = useState<'identifier' | 'methods'>('identifier');
   const [identified, setIdentified] = useState<IdentifiedAccount | null>(null);
 
   const [identifierInput, setIdentifierInput] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [code, setCode] = useState('');
   const [countdown, setCountdown] = useState(0);
 
@@ -114,7 +116,8 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     modeParam === 'wechat_seamless';
 
   const [activeProviders, setActiveProviders] = useState<string[]>([]);
-  const [relayModalOpen, setRelayModalOpen] = useState(false);
+  const [initialRelayData, setInitialRelayData] = useState<RelayState | null>(null);
+  const [initialRelayProvider, setInitialRelayProvider] = useState('any');
   const [smsOtpTrigger, setSmsOtpTrigger] = useState(0);
   const passkeyAbortRef = useRef<AbortController | null>(null);
   const webAuthnSupported = useSyncExternalStore(
@@ -172,8 +175,10 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     setError('');
     setCodeFieldErrors({});
     setPassword('');
+    setShowPassword(false);
     setCode('');
     setPasskeyStatus('idle');
+    setInitialRelayData(null);
     setBusy(true);
     await delayMs(1600);
     // 保持 busy=true，在白幕下顺滑退场，切屏同一帧再触发进度条 250ms 淡出
@@ -190,6 +195,24 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     if (embedded) return;
     if (isSeamlessMode && !forceShowPasswordLogin) {
       setHeaderOverride(null);
+      return;
+    }
+
+    if (step === 'relay') {
+      const chip =
+        relayReturnStep === 'methods' && identified
+          ? {
+              label: identified.display_label || identified.identifier,
+              avatarUrl: identified.avatar_url,
+              name: identified.display_name || identified.display_label || identified.identifier,
+              onClick: () => void handleSwitchAccount(),
+            }
+          : null;
+      setHeaderOverride({
+        title: '跨端接力登录',
+        subtitle: '使用手机或另一台已登录设备扫码、打开链接并确认，当前页面将自动登录',
+        accountChip: chip,
+      });
       return;
     }
 
@@ -214,7 +237,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
     if (step === 'passkey') {
       setHeaderOverride({
-        title: '验证身份',
+        title: identified.display_name || '验证身份',
         subtitle: '为了确保您的账号安全，系统希望确认是您本人在操作',
         accountChip: chip,
       });
@@ -226,7 +249,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       });
     } else {
       setHeaderOverride({
-        title: '欢迎',
+        title: identified.display_name || '欢迎',
         subtitle: undefined,
         accountChip: chip,
       });
@@ -238,6 +261,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     identified,
     isAddAccount,
     isSeamlessMode,
+    relayReturnStep,
     setHeaderOverride,
     step,
   ]);
@@ -433,6 +457,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     async (nextStep: LoginStep, nextDirection: StepDirection, ms = 1600) => {
       setError('');
       setCodeFieldErrors({});
+      setShowPassword(false);
       setBusy(true);
       await delayMs(ms);
       setDirection(nextDirection);
@@ -446,6 +471,38 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       }
     },
     [handlePasskeyLogin, setBusy],
+  );
+
+  // 点击跨端接力：先触发卡片顶部流光进度条并并发预创建会话，再水平飞入内嵌卡片步骤
+  const openRelayStep = useCallback(
+    async (fromStep: 'identifier' | 'methods') => {
+      passkeyAbortRef.current?.abort();
+      passkeyAbortRef.current = null;
+      setRelayReturnStep(fromStep);
+      setError('');
+      setCodeFieldErrors({});
+      setShowPassword(false);
+      setBusy(true);
+
+      const hasWechat =
+        activeProviders.includes('wechat_mp') || activeProviders.includes('wechat');
+      const defProvider = hasWechat ? 'wechat' : 'any';
+
+      const created = await waitMinTransition(
+        createRelaySession(defProvider).catch(() => null),
+        1400,
+      );
+
+      setInitialRelayProvider(defProvider);
+      setInitialRelayData(created);
+      setDirection('forward');
+      setExiting(true);
+      await delayMs(180);
+      setStep('relay');
+      setExiting(false);
+      setBusy(false);
+    },
+    [activeProviders, setBusy],
   );
 
   // Step 1 提交：探测账号存在性与验证方式
@@ -721,10 +778,10 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
   const openMethodsPicker = () => {
     passkeyAbortRef.current?.abort();
     passkeyAbortRef.current = null;
-    if (step !== 'identifier' && step !== 'methods') {
+    if (step !== 'identifier' && step !== 'methods' && step !== 'relay') {
       setPrevVerifyStep(step);
     }
-    void transitionToStep('methods', 'forward', 1800);
+    void transitionToStep('methods', 'forward', 1400);
   };
 
   const stepAnimClass = exiting
@@ -760,7 +817,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       )}
 
       <div key={step} className={cn('flex flex-1 flex-col', stepAnimClass)}>
-        {error && step !== 'identifier' && step !== 'password' && (
+        {error && step !== 'identifier' && step !== 'password' && step !== 'relay' && (
           <div
             role="alert"
             className="mb-4 flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[13px] text-[var(--err)]"
@@ -817,7 +874,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                     {' 或 '}
                     <button
                       type="button"
-                      onClick={() => setRelayModalOpen(true)}
+                      onClick={() => void openRelayStep('identifier')}
                       className="cursor-pointer font-medium text-[var(--accent)] underline-offset-2 hover:underline"
                     >
                       跨端接力
@@ -829,7 +886,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                     如非个人设备，请使用无痕模式。也可通过{' '}
                     <button
                       type="button"
-                      onClick={() => setRelayModalOpen(true)}
+                      onClick={() => void openRelayStep('identifier')}
                       className="cursor-pointer font-medium text-[var(--accent)] underline-offset-2 hover:underline"
                     >
                       跨端接力
@@ -911,27 +968,56 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
               )}
             </div>
 
-            <div className="mt-auto flex justify-end pt-8">
+            <div className="mt-auto flex flex-wrap items-center justify-end gap-3 pt-8">
               <button
                 type="button"
                 onClick={openMethodsPicker}
-                className="cursor-pointer rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+                className="inline-flex h-10 cursor-pointer items-center rounded-full px-4 text-[14px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
               >
-                更多验证方法
+                试试其他方式
               </button>
+              {passkeyStatus === 'failed' && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="md"
+                  disabled={loading}
+                  onClick={() => void handlePasskeyLogin()}
+                  className="h-10 min-w-[88px] px-6"
+                >
+                  重试
+                </Button>
+              )}
             </div>
           </div>
         )}
 
-        {/* Step 2B：密码验证屏 */}
+        {/* Step 2B：密码验证屏（1:1 复刻 Google 2026：通行密钥提示条 + 引导句 + 显示密码复选框 + 右下角并排按钮） */}
         {step === 'password' && (
           <form onSubmit={handleAuthSubmit} noValidate className="flex flex-1 flex-col justify-between">
             <div>
+              {webAuthnSupported && identified?.has_passkey && (
+                <div className="mb-5 flex items-start gap-3 rounded-[12px] bg-[#d3e3fd] px-4 py-3.5 text-[14px] leading-[1.45] text-[#041e49] dark:bg-[#004a77]/75 dark:text-[#d3e3fd]">
+                  <span
+                    aria-hidden="true"
+                    className="mt-0.5 inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-[#0b57d0] font-sans text-[11.5px] font-bold leading-none text-white dark:bg-[#a8c7fa] dark:text-[#062e6f]"
+                  >
+                    i
+                  </span>
+                  <span>不妨选择“试试其他方式”，改用通行密钥更轻松更安全地登录</span>
+                </div>
+              )}
+
+              <p className="mb-5 text-[14px] leading-[1.5] text-[var(--ink-1)]">
+                如需继续操作，请先验证您的身份
+              </p>
+
               <M3TextField
                 ref={passwordRef}
                 label="输入您的密码"
                 name="password"
-                type="password"
+                type={showPassword ? 'text' : 'password'}
+                disablePasswordToggle
                 autoComplete="current-password"
                 enterKeyHint="done"
                 value={password}
@@ -943,28 +1029,31 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 autoFocus
               />
 
-              <div className="mt-2.5 flex items-center">
-                <AuthTransitionLink
-                  href={buildForgotPasswordHref(
-                    identified?.display_label || identified?.identifier || identifierInput,
-                    rawRedirectParam,
-                    isAddAccount,
-                  )}
-                  direction="forward"
-                  className="g-inline-link text-[14px]"
-                >
-                  忘记密码？
-                </AuthTransitionLink>
-              </div>
+              <label className="mt-3 inline-flex cursor-pointer select-none items-center gap-3 text-[14px] text-[var(--ink-1)]">
+                <span className="relative inline-flex h-[18px] w-[18px] items-center justify-center">
+                  <input
+                    type="checkbox"
+                    checked={showPassword}
+                    onChange={(e) => setShowPassword(e.target.checked)}
+                    className="peer sr-only"
+                  />
+                  <span className="inline-flex h-[18px] w-[18px] items-center justify-center rounded-[2px] border-2 border-[var(--ink-2)] bg-transparent transition-colors peer-checked:border-[var(--accent)] peer-checked:bg-[var(--accent)] peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--accent)]/35">
+                    {showPassword && (
+                      <Icon icon="lucide:check" width={13} height={13} className="text-[var(--on-ink-btn)]" />
+                    )}
+                  </span>
+                </span>
+                <span>显示密码</span>
+              </label>
             </div>
 
-            <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-8">
+            <div className="mt-auto flex flex-wrap items-center justify-end gap-3 pt-8">
               <button
                 type="button"
                 onClick={openMethodsPicker}
-                className="-ml-3.5 cursor-pointer rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+                className="inline-flex h-10 cursor-pointer items-center rounded-full px-4 text-[14px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
               >
-                尝试其他方式
+                试试其他方式
               </button>
 
               <Button
@@ -974,7 +1063,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 disabled={loading}
                 className="h-10 min-w-[88px] px-6"
               >
-                登录
+                下一步
               </Button>
             </div>
           </form>
@@ -1065,23 +1154,46 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
                 <button
                   type="button"
-                  onClick={() => setRelayModalOpen(true)}
+                  onClick={() => void openRelayStep('methods')}
                   className="flex w-full cursor-pointer items-start gap-4 rounded-[4px] px-2 py-4 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75"
                 >
                   <Icon icon="lucide:qr-code" width={20} height={20} className="mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
                   <div className="min-w-0">
-                    <div className="text-[15px] font-medium leading-[1.4] text-[var(--ink-1)]">跨端链接接力</div>
-                    <div className="mt-1 text-[13px] leading-[1.45] text-[var(--ink-2)]">在已登录设备上扫码或打开链接批准</div>
+                    <div className="text-[15px] font-medium leading-[1.4] text-[var(--ink-1)]">使用另一台已登录设备确认</div>
+                    <div className="mt-1 text-[13px] leading-[1.45] text-[var(--ink-2)]">通过跨端链接或二维码在其他设备上批准登录</div>
                   </div>
                 </button>
+
+                {identified?.has_password !== false && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void navigateWithTransition(
+                        buildForgotPasswordHref(
+                          identified?.display_label || identified?.identifier || identifierInput,
+                          rawRedirectParam,
+                          isAddAccount,
+                        ),
+                        'forward',
+                      )
+                    }
+                    className="flex w-full cursor-pointer items-start gap-4 rounded-[4px] px-2 py-4 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75"
+                  >
+                    <Icon icon="lucide:circle-help" width={20} height={20} className="mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <div className="text-[15px] font-medium leading-[1.4] text-[var(--ink-1)]">忘记密码？</div>
+                      <div className="mt-1 text-[13px] leading-[1.45] text-[var(--ink-2)]">通过验证找回或重新设置登录密码</div>
+                    </div>
+                  </button>
+                )}
               </div>
             </div>
 
-            <div className="mt-auto flex items-center pt-8">
+            <div className="mt-auto flex items-center justify-end pt-8">
               <button
                 type="button"
-                onClick={() => void transitionToStep(prevVerifyStep, 'backward', 1600)}
-                className="-ml-3.5 cursor-pointer rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+                onClick={() => void transitionToStep(prevVerifyStep, 'backward', 1200)}
+                className="inline-flex h-10 cursor-pointer items-center rounded-full px-4 text-[14px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
               >
                 返回
               </button>
@@ -1093,6 +1205,18 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         {(step === 'email_code' || step === 'sms_code') && (
           <form onSubmit={handleAuthSubmit} noValidate className="flex flex-1 flex-col justify-between">
             <div className="flex flex-col gap-5">
+              {webAuthnSupported && identified?.has_passkey && (
+                <div className="flex items-start gap-3 rounded-[12px] bg-[#d3e3fd] px-4 py-3.5 text-[14px] leading-[1.45] text-[#041e49] dark:bg-[#004a77]/75 dark:text-[#d3e3fd]">
+                  <span
+                    aria-hidden="true"
+                    className="mt-0.5 inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-[#0b57d0] font-sans text-[11.5px] font-bold leading-none text-white dark:bg-[#a8c7fa] dark:text-[#062e6f]"
+                  >
+                    i
+                  </span>
+                  <span>不妨选择“试试其他方式”，改用通行密钥更轻松更安全地登录</span>
+                </div>
+              )}
+
               {step === 'email_code' ? (
                 <M3TextField
                   ref={emailRef}
@@ -1170,13 +1294,13 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
               </div>
             </div>
 
-            <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-8">
+            <div className="mt-auto flex flex-wrap items-center justify-end gap-3 pt-8">
               <button
                 type="button"
                 onClick={openMethodsPicker}
-                className="-ml-3.5 cursor-pointer rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
+                className="inline-flex h-10 cursor-pointer items-center rounded-full px-4 text-[14px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
               >
-                尝试其他方式
+                试试其他方式
               </button>
 
               <Button
@@ -1186,10 +1310,28 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 disabled={loading}
                 className="h-10 min-w-[88px] px-6"
               >
-                登录
+                下一步
               </Button>
             </div>
           </form>
+        )}
+
+        {/* Step 2E：内嵌跨端接力登录（无弹窗遮罩，直接在大白卡右栏展示） */}
+        {step === 'relay' && (
+          <RelayLoginStep
+            activeProviders={activeProviders}
+            redirectUrl={getRedirectUrl()}
+            addAccount={isAddAccount}
+            initialRelay={initialRelayData}
+            initialProvider={initialRelayProvider}
+            backLabel={relayReturnStep === 'methods' ? '试试其他方式' : '返回账号登录'}
+            onBack={() => {
+              const target = relayReturnStep;
+              setInitialRelayData(null);
+              void transitionToStep(target, 'backward', 1000);
+            }}
+            onBusyChange={setBusy}
+          />
         )}
 
         {/* 第一屏底部保留第三方快捷登录渠道（若后台有配置） */}
@@ -1204,14 +1346,6 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
           </>
         )}
       </div>
-
-      <RelayLoginModal
-        open={relayModalOpen}
-        onClose={() => setRelayModalOpen(false)}
-        activeProviders={activeProviders}
-        redirectUrl={getRedirectUrl()}
-        addAccount={isAddAccount}
-      />
     </div>
   );
 }

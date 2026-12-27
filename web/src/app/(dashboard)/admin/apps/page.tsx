@@ -25,6 +25,7 @@ import { formatTime, formatProviderName } from '@/lib/utils';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
 import SegmentedControl from '@/components/ui/SegmentedControl';
+import { peekPrefetched } from '@/lib/prefetch-pool';
 
 interface App {
   id: string;
@@ -514,8 +515,11 @@ export default function AdminAppsPage() {
   const router = useRouter();
   const { user: currentUser } = useAuth();
   const isSuperAdmin = isSuperAdminAccount(currentUser);
-  const [apps, setApps] = useState<App[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [initialAppsResp] = useState<{ applications?: App[] } | null>(() =>
+    peekPrefetched<{ applications?: App[] }>('/api/admin/apps'),
+  );
+  const [apps, setApps] = useState<App[]>(() => initialAppsResp?.applications || []);
+  const [loading, setLoading] = useState(() => !initialAppsResp);
   const [showModal, setShowModal] = useState(false);
   const [newApp, setNewApp] = useState({
     name: '',

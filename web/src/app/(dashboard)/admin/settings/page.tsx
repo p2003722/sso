@@ -20,6 +20,7 @@ import SegmentedControl from '@/components/ui/SegmentedControl';
 import EmptyState from '@/components/ui/EmptyState';
 import { Icon } from '@iconify/react';
 import { GoogleMark, MicrosoftMark, XMark } from '@/components/icons/BrandMarks';
+import { peekPrefetched } from '@/lib/prefetch-pool';
 
 interface SocialConfig {
   provider: string;
@@ -315,9 +316,19 @@ type SettingTab = 'oauth' | 'ip2region' | 'security' | 'smtp' | 'sms' | 'miniapp
 
 export default function AdminSettingsPage() {
   const router = useRouter();
+  const [initialSocial] = useState<SocialConfig[] | null>(() =>
+    peekPrefetched<SocialConfig[]>('/api/admin/social-configs'),
+  );
+  const [initialSys] = useState<Record<string, string> | null>(() =>
+    peekPrefetched<Record<string, string>>('/api/admin/system-settings'),
+  );
+  const [initialDB] = useState<{
+    v4: { exists: boolean; size: string; updated_at: string };
+    v6: { exists: boolean; size: string; updated_at: string };
+  } | null>(() => peekPrefetched('/api/admin/ip2region/status'));
   const [activeTab, setActiveTab] = useState<SettingTab>('oauth');
-  const [configs, setConfigs] = useState<SocialConfig[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [configs, setConfigs] = useState<SocialConfig[]>(() => (Array.isArray(initialSocial) ? initialSocial : []));
+  const [loading, setLoading] = useState(() => !initialSocial);
   const [saving, setSaving] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [wechatTab, setWechatTab] = useState<'wechat' | 'wechat_mp'>('wechat');
@@ -560,7 +571,9 @@ export default function AdminSettingsPage() {
   };
 
   // System Settings state
-  const [systemSettings, setSystemSettings] = useState<Record<string, string>>({ session_expiry: '168h' });
+  const [systemSettings, setSystemSettings] = useState<Record<string, string>>(
+    () => initialSys || { session_expiry: '168h' },
+  );
   // 全局小程序 AppSecret 的输入框内容：后端只回传掩码，因此输入值必须由前端独立持有，
   // 提交时留空即表示「不修改」，避免把掩码写回数据库。
   const [miniappSecretInput, setMiniappSecretInput] = useState('');
@@ -663,7 +676,7 @@ export default function AdminSettingsPage() {
     v6: IPDBInfo;
   }
 
-  const [dbStatus, setDbStatus] = useState<IPDBStatus | null>(null);
+  const [dbStatus, setDbStatus] = useState<IPDBStatus | null>(() => initialDB);
   const [loadingDBStatus, setLoadingDBStatus] = useState(false);
 
   const fetchDBStatus = useCallback(async () => {

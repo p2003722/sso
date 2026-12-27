@@ -35,7 +35,9 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
   const inputRef = useRef<HTMLInputElement>(null);
 
   const cmds = useMemo<Cmd[]>(() => {
-    const go = (path: string) => () => router.push(path);
+    const go = (path: string) => () => {
+      window.dispatchEvent(new CustomEvent('sso:console-navigate', { detail: { href: path } }));
+    };
     const list: Cmd[] = [
       {
         id: 'home',

@@ -15,6 +15,7 @@ import EmptyState from '@/components/ui/EmptyState';
 import AuditLogDetailModal from '@/components/audit/AuditLogDetailModal';
 import { Icon } from '@iconify/react';
 import { formatProviderName } from '@/lib/utils';
+import { peekPrefetched } from '@/lib/prefetch-pool';
 
 type ActionType = 
   | 'login' 
@@ -477,11 +478,14 @@ function getActionDescription(log: LogEntry) {
 
 export default function AdminLogsPage() {
   const router = useRouter();
+  const [initialLogsResp] = useState<{ logs?: LogEntry[]; total?: number } | null>(() =>
+    peekPrefetched<{ logs?: LogEntry[]; total?: number }>('/api/admin/logs?page=1&page_size=20'),
+  );
   const [actionFilter, setActionFilter] = useState<string>('all');
-  const [logs, setLogs] = useState<LogEntry[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [logs, setLogs] = useState<LogEntry[]>(() => initialLogsResp?.logs || []);
+  const [loading, setLoading] = useState(() => !initialLogsResp);
   const [logsPage, setLogsPage] = useState(1);
-  const [logsTotal, setLogsTotal] = useState(0);
+  const [logsTotal, setLogsTotal] = useState(() => initialLogsResp?.total || 0);
   const [pageSize, setPageSize] = useState(20);
   
   const [selectedLog, setSelectedLog] = useState<LogEntry | null>(null);

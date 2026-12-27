@@ -15,6 +15,7 @@ import { AppCardsSkeleton } from '@/components/skeleton/CardListSkeleton';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import { InfoModule, LinksModule, ActivityModule } from '@/components/layout/modules';
 import { paginate } from '@/lib/pagination';
+import { peekPrefetched } from '@/lib/prefetch-pool';
 
 interface AgentDelegation {
   id: string;
@@ -45,8 +46,13 @@ function formatTime(iso: string) {
 
 export default function AgentDelegationsPage() {
   const router = useRouter();
-  const [items, setItems] = useState<AgentDelegation[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [initialItems] = useState<AgentDelegation[] | null>(() =>
+    peekPrefetched<AgentDelegation[]>('/api/user/agent-delegations'),
+  );
+  const [items, setItems] = useState<AgentDelegation[]>(() =>
+    Array.isArray(initialItems) ? initialItems : [],
+  );
+  const [loading, setLoading] = useState(() => !initialItems);
   const [page, setPage] = useState(1);
   const pageSize = 5;
 
