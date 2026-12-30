@@ -4,8 +4,12 @@ const KEY = 'sso_theme';
 
 export function getThemeMode(): ThemeMode {
   if (typeof window === 'undefined') return 'system';
-  const s = localStorage.getItem(KEY) as ThemeMode | null;
-  return s === 'light' || s === 'dark' || s === 'system' ? s : 'system';
+  try {
+    const s = localStorage.getItem(KEY) as ThemeMode | null;
+    return s === 'light' || s === 'dark' || s === 'system' ? s : 'system';
+  } catch {
+    return 'system';
+  }
 }
 
 export function applyThemeMode(mode: ThemeMode) {
@@ -18,8 +22,15 @@ export function applyThemeMode(mode: ThemeMode) {
 }
 
 export function setThemeMode(mode: ThemeMode) {
-  localStorage.setItem(KEY, mode);
+  try {
+    localStorage.setItem(KEY, mode);
+  } catch {
+    // 忽略受限存储环境
+  }
   applyThemeMode(mode);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<ThemeMode>('sso:theme-change', { detail: mode }));
+  }
 }
 
 export function effectiveTheme(): 'light' | 'dark' {

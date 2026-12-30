@@ -841,6 +841,12 @@ func (h *SocialHandler) redirectToFrontend(w http.ResponseWriter, r *http.Reques
 		MaxAge:   -1,
 		HttpOnly: true,
 	})
+	// 读取并清除多账号追加标记，确保整页回跳前端时保留 add_account=1 上下文
+	addAccountParam := ""
+	if addCookie, err := r.Cookie("social_add_account"); err == nil && addCookie.Value == "1" {
+		addAccountParam = "1"
+	}
+
 	http.SetCookie(w, &http.Cookie{
 		Name:     "social_add_account",
 		Value:    "",
@@ -849,6 +855,9 @@ func (h *SocialHandler) redirectToFrontend(w http.ResponseWriter, r *http.Reques
 		HttpOnly: true,
 	})
 
+	if addAccountParam == "1" {
+		params.Set("add_account", "1")
+	}
 	if redirectParam != "" {
 		params.Set("redirect", redirectParam)
 	}

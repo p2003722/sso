@@ -4,6 +4,7 @@ export type AuditBadgeVariant = 'default' | 'success' | 'warning' | 'error' | 'p
 
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
   login: '用户登录',
+  login_failed: '登录失败',
   login_code: '验证码登录',
   logout: '用户登出',
   register: '用户注册',
@@ -17,6 +18,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   user_disable: '禁用用户',
   upload_ip2region_db: '上传 IP 数据库',
   update_social_config: '更新三方配置',
+  admin_test_sms: '测试短信发送',
+  admin_test_smtp: '测试邮件发送',
   bind_email: '绑定邮箱',
   unbind_email: '解绑邮箱',
   bind_phone: '绑定手机',
@@ -34,6 +37,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   admin_revoke_session: '管理员强退会话',
   admin_revoke_app_sessions: '管理员强退应用会话',
   login_2fa: '两步验证登录',
+  login_2fa_failed: '两步验证失败',
   enable_2fa: '开启两步验证',
   disable_2fa: '关闭两步验证',
   update_2fa_mode: '更新两步验证模式',
@@ -139,10 +143,16 @@ const METADATA_FIELD_LABELS: Record<string, string> = {
   action: '子操作',
   filename: '文件名',
   file_size: '文件大小',
+  db_type: 'IP 库类型',
+  type: 'IP 库类型',
   setting_key: '配置项',
   updated_keys: '更新配置项',
   role: '角色',
   status: '状态',
+  host: '服务器地址',
+  port: '端口',
+  to: '收件人',
+  success: '是否成功',
   code_id: '重置码 ID',
   created_by: '操作管理员',
   error: '错误信息',
@@ -231,8 +241,11 @@ export function formatAuditMetadataEntries(metadataStr?: string): AuditMetadataE
   if (!meta) return [];
 
   const entries: AuditMetadataEntry[] = [];
+  const hasDbType = meta.db_type !== undefined && meta.db_type !== null && meta.db_type !== '';
   for (const [key, raw] of Object.entries(meta)) {
     if (raw === undefined || raw === null || raw === '') continue;
+    // 同时存在 db_type 与旧键 type 时去重
+    if (key === 'type' && hasDbType) continue;
 
     const label = METADATA_FIELD_LABELS[key] || key;
     let value = '';

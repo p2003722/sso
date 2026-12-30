@@ -15,7 +15,7 @@ export function AuthSplitCardSkeleton({ withHeaderBar = false }: { withHeaderBar
       <span className="sr-only" role="status">
         正在加载页面…
       </span>
-      <div className="flex w-full max-w-[1040px] flex-col overflow-hidden rounded-[28px] bg-[var(--bg-surface)] lg:min-h-[416px] dark:ring-1 dark:ring-white/[0.06]">
+      <div className="flex w-full max-w-[1040px] flex-col overflow-hidden rounded-[28px] bg-[var(--bg-surface)] shadow-[var(--shadow-ambient)] lg:min-h-[416px] dark:ring-1 dark:ring-white/[0.06]">
         {withHeaderBar && (
           <div className="flex h-12 items-center gap-3 border-b border-[var(--border-hairline)] px-7 sm:px-9">
             <Skeleton variant="circular" width="22px" height="22px" />

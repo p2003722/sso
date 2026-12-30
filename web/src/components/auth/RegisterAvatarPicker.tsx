@@ -141,7 +141,9 @@ export default function RegisterAvatarPicker({
             <span className="truncate text-[12.5px] text-[var(--ink-2)]">
               {mode === 'custom' && customDataUrl
                 ? '已选择自定义头像'
-                : '默认自动生成头像（选填）'}
+                : mode === 'social' && socialAvatarUrl
+                  ? `使用${socialProviderName || '第三方'}头像`
+                  : '默认自动生成头像（选填）'}
             </span>
           </div>
 
@@ -154,6 +156,16 @@ export default function RegisterAvatarPicker({
             >
               {mode === 'custom' && customDataUrl ? '更换' : '上传头像'}
             </button>
+            {socialAvatarUrl && mode !== 'social' && (
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => onChange({ mode: 'social', customDataUrl: '' })}
+                className="cursor-pointer text-[var(--ink-2)] transition-colors hover:text-[var(--ink-1)] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                用原头像
+              </button>
+            )}
             {mode !== 'default' && (
               <button
                 type="button"

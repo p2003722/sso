@@ -12,7 +12,7 @@ export function OrdersListSkeleton({ rows = 5 }: { rows?: number }) {
       <span className="sr-only" role="status">
         正在加载订单数据…
       </span>
-      <div className="flex items-center gap-1 rounded-full bg-[var(--bg-sunken)] p-[3px] sm:w-fit">
+      <div className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-full bg-[var(--bg-sunken)] p-[3px] sm:w-fit">
         {[52, 64, 64, 72, 64, 64].map((w, i) => (
           <Skeleton
             key={i}

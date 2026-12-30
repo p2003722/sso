@@ -195,10 +195,19 @@ export function computeHmacSha256Hex(key: string, message: string): string {
 }
 
 /**
- * 生成 16 位随机 Nonce
+ * 生成 16 位加密安全随机 Nonce（优先使用 crypto.getRandomValues）
  */
 export function generateNonce(): string {
   const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+  if (typeof globalThis !== "undefined" && globalThis.crypto?.getRandomValues) {
+    const buf = new Uint8Array(16);
+    globalThis.crypto.getRandomValues(buf);
+    let nonce = "";
+    for (let i = 0; i < 16; i++) {
+      nonce += chars.charAt(buf[i] % chars.length);
+    }
+    return nonce;
+  }
   let nonce = "";
   for (let i = 0; i < 16; i++) {
     nonce += chars.charAt(Math.floor(Math.random() * chars.length));

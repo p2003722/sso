@@ -137,7 +137,7 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 
 		// Redirect user browser to login page instead of returning 401 JSON
 		authorizeURL := r.URL.String()
-		frontendURL := database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL)
+		frontendURL := strings.TrimRight(database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL), "/")
 		loginURL := fmt.Sprintf("%s/login?redirect=%s", frontendURL, url.QueryEscape(authorizeURL))
 
 		// Check if client requested seamless mode or application has allow_auto_register
@@ -313,7 +313,7 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 		if enc := cleanQ.Encode(); enc != "" {
 			nextAuthorize += "?" + enc
 		}
-		frontendURL := database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL)
+		frontendURL := strings.TrimRight(database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL), "/")
 		loginURL := fmt.Sprintf("%s/login?add_account=1&redirect=%s", frontendURL, url.QueryEscape(nextAuthorize))
 		http.Redirect(w, r, loginURL, http.StatusFound)
 		return
@@ -428,7 +428,7 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 	})
 
 	// Redirect to frontend consent screen
-	frontendURL := database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL)
+	frontendURL := strings.TrimRight(database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL), "/")
 	consentQuery := r.URL.Query()
 	if needAccountPicker {
 		consentQuery.Set("step", "select_account")

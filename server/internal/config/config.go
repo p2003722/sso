@@ -88,6 +88,21 @@ type Config struct {
 
 	// PayGate 支付网关用户订单查询回落配置（系统设置 DB 优先）
 	PayGate PayGateConfig
+
+	// Turnstile 人机安全验证回落配置（系统设置 DB 优先）
+	Turnstile TurnstileConfig
+
+	// AppEnv 运行环境标识（production / development）
+	AppEnv string
+}
+
+// TurnstileConfig holds fallback settings for Cloudflare Turnstile verification.
+type TurnstileConfig struct {
+	Mode       string // off | smart | always（环境变量 TURNSTILE_MODE，默认 off）
+	SiteKey    string // 环境变量 TURNSTILE_SITE_KEY
+	SecretKey  string // 环境变量 TURNSTILE_SECRET_KEY
+	Appearance string // interaction-only | always（环境变量 TURNSTILE_APPEARANCE，默认 interaction-only）
+	Hostnames  string // 逗号分隔允许的前端域名（环境变量 TURNSTILE_HOSTNAMES）
 }
 
 // PayGateConfig holds fallback settings for querying PayGate user orders.
@@ -271,7 +286,7 @@ func Load() (*Config, error) {
 	cfg := &Config{
 		ServerHost:    serverHost,
 		ServerPort:    serverPort,
-		FrontendURL:   getEnv("FRONTEND_URL", "http://localhost:5173"),
+		FrontendURL:   getEnv("FRONTEND_URL", "http://localhost:3000"),
 		DatabasePath:  getEnv("DATABASE_PATH", "./data/sso.db"),
 		JWTPrivateKey: privateKey,
 		JWTPublicKey:  publicKey,
@@ -400,6 +415,14 @@ func Load() (*Config, error) {
 			ExpireMinutes:  parseSMSExpireMinutes(getEnvInt("SMS_CODE_EXPIRE_MINUTES", 5)),
 			PNVSSchemeName: strings.TrimSpace(getEnv("SMS_PNVS_SCHEME_NAME", "")),
 		},
+		Turnstile: TurnstileConfig{
+			Mode:       strings.TrimSpace(getEnv("TURNSTILE_MODE", "off")),
+			SiteKey:    strings.TrimSpace(getEnv("TURNSTILE_SITE_KEY", "")),
+			SecretKey:  strings.TrimSpace(getEnv("TURNSTILE_SECRET_KEY", "")),
+			Appearance: strings.TrimSpace(getEnv("TURNSTILE_APPEARANCE", "interaction-only")),
+			Hostnames:  strings.TrimSpace(getEnv("TURNSTILE_HOSTNAMES", "")),
+		},
+		AppEnv: strings.ToLower(strings.TrimSpace(getEnv("APP_ENV", "production"))),
 	}
 
 	return cfg, nil

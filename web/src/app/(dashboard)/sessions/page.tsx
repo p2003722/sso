@@ -11,17 +11,17 @@ import Toast from '@/components/ui/Toast';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Modal from '@/components/ui/Modal';
 import Collapsible from '@/components/ui/Collapsible';
-import Input from '@/components/ui/Input';
 import Pagination from '@/components/ui/Pagination';
 import EmptyState from '@/components/ui/EmptyState';
 import AppLogo from '@/components/ui/AppLogo';
 import { peekPrefetched } from '@/lib/prefetch-pool';
+import { invalidatePageCache } from '@/lib/page-cache';
+import { useAuth } from '@/hooks/useAuth';
+import SecurityStepUpForm, { needsSecurityStepUp } from '../profile/components/SecurityStepUpForm';
 import {
   parseUA,
+  formatUA,
   formatTime,
-  formatWebAuthnError,
-  base64UrlToBuffer,
-  bufferToBase64Url,
   devError,
   cn,
 } from '@/lib/utils';
@@ -118,6 +118,7 @@ function formatQuotaLabel(active: number, maxLimit: number): string {
 
 export default function SessionsPage() {
   const router = useRouter();
+  const { user } = useAuth();
   const [initialSessionsResp] = useState<{
     sessions?: Session[];
     portal_limit?: number;
@@ -160,9 +161,23 @@ export default function SessionsPage() {
   const pageSize = 5;
 
   const [showPasswordModal, setShowPasswordModal] = useState(false);
-  const [password, setPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [passwordSubmitting, setPasswordSubmitting] = useState(false);
+  const [securityProfile, setSecurityProfile] = useState<{
+    hasPassword: boolean;
+    hasTOTPSecret: boolean;
+    emailVerified: boolean;
+    phoneVerified: boolean;
+    email: string;
+    phone: string;
+  }>({
+    hasPassword: true,
+    hasTOTPSecret: false,
+    emailVerified: false,
+    phoneVerified: false,
+    email: '',
+    phone: '',
+  });
   const [passkeys, setPasskeys] = useState<Passkey[]>(() =>
     Array.isArray(initialPasskeysResp) ? initialPasskeysResp : [],
   );
@@ -205,13 +220,40 @@ export default function SessionsPage() {
       if (res.ok) {
         const data = await res.json();
         applySessionsPayload(data);
+        const pCount = Array.isArray(data.portal_sessions)
+          ? data.portal_sessions.length
+          : Array.isArray(data.sessions)
+            ? data.sessions.filter((s: Session) => s.session_type !== 'app').length
+            : 0;
+        const aCount = Array.isArray(data.app_groups)
+          ? data.app_groups.reduce((acc: number, g: AppSessionGroup) => acc + g.active_count, 0)
+          : 0;
+        window.dispatchEvent(new CustomEvent('sso:sessions-changed', { detail: { count: pCount + aCount } }));
       } else if (res.status === 401) {
-        router.replace('/login');
+        router.replace('/login?redirect=%2Fsessions');
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      devError('获取会话列表失败:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchSecurityProfile = async () => {
+    try {
+      const res = await fetch('/api/user/profile', { credentials: 'include' });
+      if (!res.ok) return;
+      const p = await res.json();
+      setSecurityProfile({
+        hasPassword: Boolean(p.has_password),
+        hasTOTPSecret: Boolean(p.has_totp_secret),
+        emailVerified: Boolean(p.email_verified),
+        phoneVerified: Boolean(p.phone_verified),
+        email: String(p.email || ''),
+        phone: String(p.phone || ''),
+      });
+    } catch {
+      // ignore
     }
   };
 
@@ -231,10 +273,20 @@ export default function SessionsPage() {
     const timer = setTimeout(() => {
       void fetchSessions();
       void fetchPasskeys();
+      void fetchSecurityProfile();
     }, 0);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router]);
+
+  const notifySessionsMutated = (nextTotal?: number) => {
+    invalidatePageCache(user?.id, 'security');
+    window.dispatchEvent(
+      new CustomEvent('sso:sessions-changed', {
+        detail: typeof nextTotal === 'number' ? { count: nextTotal } : undefined,
+      }),
+    );
+  };
 
   const removeSessionLocally = (sessionId: string) => {
     const nextPortal = portalSessions.filter((s) => s.id !== sessionId);
@@ -250,8 +302,8 @@ export default function SessionsPage() {
     );
   };
 
-  const performRevoke = async (sessionId: string, passwordVal: string, verifyTokenVal?: string) => {
-    if (passwordVal || verifyTokenVal) setPasswordSubmitting(true);
+  const performRevoke = async (sessionId: string, verifyTokenVal?: string) => {
+    if (verifyTokenVal) setPasswordSubmitting(true);
     setPasswordError('');
     try {
       const res = await fetch(`/api/user/sessions/${sessionId}`, {
@@ -259,29 +311,30 @@ export default function SessionsPage() {
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
-          password: passwordVal,
           verify_token: verifyTokenVal || '',
         }),
       });
       const data = await res.json();
       if (res.ok) {
         removeSessionLocally(sessionId);
+        notifySessionsMutated();
         setToast({ message: '会话已注销', type: 'success' });
         setShowPasswordModal(false);
-        setPassword('');
         setSudoAction(null);
       } else if (res.status === 403 && data.error === 'password_required') {
         setSudoAction({ type: 'single', sessionId });
         setShowPasswordModal(true);
+      } else if (res.status === 401) {
+        router.replace('/login?redirect=%2Fsessions');
       } else {
-        if (passwordVal || verifyTokenVal) {
+        if (verifyTokenVal) {
           setPasswordError(data.error || '安全验证失败，请重试');
         } else {
           setToast({ message: data.error || '操作失败', type: 'error' });
         }
       }
     } catch {
-      if (passwordVal || verifyTokenVal) {
+      if (verifyTokenVal) {
         setPasswordError('操作失败，请重试');
       } else {
         setToast({ message: '操作失败', type: 'error' });
@@ -300,7 +353,7 @@ export default function SessionsPage() {
         : '确定要注销此门户会话吗？该设备将需要重新登录。',
       onConfirm: () => {
         setConfirmModal((prev) => ({ ...prev, open: false }));
-        void performRevoke(sessionId, '');
+        void performRevoke(sessionId);
       },
     });
   };
@@ -308,10 +361,9 @@ export default function SessionsPage() {
   const performRevokeAppSessions = async (
     clientId: string,
     appName: string,
-    passwordVal: string,
     verifyTokenVal?: string,
   ) => {
-    if (passwordVal || verifyTokenVal) setPasswordSubmitting(true);
+    if (verifyTokenVal) setPasswordSubmitting(true);
     else setRevokingAppId(clientId);
     setPasswordError('');
     try {
@@ -320,29 +372,30 @@ export default function SessionsPage() {
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
-          password: passwordVal,
           verify_token: verifyTokenVal || '',
         }),
       });
       const data = await res.json();
       if (res.ok) {
         setAppGroups((prev) => prev.filter((grp) => grp.client_id !== clientId));
+        notifySessionsMutated();
         setToast({ message: `已下线「${appName}」的全部独立设备`, type: 'success' });
         setShowPasswordModal(false);
-        setPassword('');
         setSudoAction(null);
       } else if (res.status === 403 && data.error === 'password_required') {
         setSudoAction({ type: 'app', clientId, appName });
         setShowPasswordModal(true);
+      } else if (res.status === 401) {
+        router.replace('/login?redirect=%2Fsessions');
       } else {
-        if (passwordVal || verifyTokenVal) {
+        if (verifyTokenVal) {
           setPasswordError(data.error || '安全验证失败，请重试');
         } else {
           setToast({ message: data.error || '操作失败', type: 'error' });
         }
       }
     } catch {
-      if (passwordVal || verifyTokenVal) {
+      if (verifyTokenVal) {
         setPasswordError('操作失败，请重试');
       } else {
         setToast({ message: '操作失败', type: 'error' });
@@ -360,88 +413,23 @@ export default function SessionsPage() {
       message: `确定要下线「${group.app_name}」当前的 ${group.active_count} 个独立设备会话吗？网页门户及其他应用会话不受影响。`,
       onConfirm: () => {
         setConfirmModal((prev) => ({ ...prev, open: false }));
-        void performRevokeAppSessions(group.client_id, group.app_name, '');
+        void performRevokeAppSessions(group.client_id, group.app_name);
       },
     });
   };
 
-  const handlePasskeySecurityVerify = async (): Promise<string> => {
-    try {
-      const initRes = await fetch('/api/user/passkey/verify/init', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-      });
-      if (!initRes.ok) {
-        const errData = await initRes.json();
-        throw new Error(errData.error || '获取验证参数失败');
-      }
-      const options = await initRes.json();
-
-      options.publicKey.challenge = base64UrlToBuffer(options.publicKey.challenge);
-      if (options.publicKey.allowCredentials) {
-        for (const cred of options.publicKey.allowCredentials) {
-          cred.id = base64UrlToBuffer(cred.id);
-        }
-      }
-
-      const assertion = (await navigator.credentials.get({
-        publicKey: options.publicKey,
-      })) as PublicKeyCredential;
-
-      if (!assertion) throw new Error('未获取到验证签名');
-
-      const response = assertion.response as AuthenticatorAssertionResponse;
-      const assertionResponse = {
-        id: assertion.id,
-        rawId: bufferToBase64Url(assertion.rawId),
-        type: assertion.type,
-        response: {
-          clientDataJSON: bufferToBase64Url(response.clientDataJSON),
-          authenticatorData: bufferToBase64Url(response.authenticatorData),
-          signature: bufferToBase64Url(response.signature),
-          userHandle: response.userHandle ? bufferToBase64Url(response.userHandle) : '',
-        },
-      };
-
-      const confirmRes = await fetch('/api/user/passkey/verify/confirm', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(assertionResponse),
-        credentials: 'include',
-      });
-
-      if (!confirmRes.ok) {
-        const errData = await confirmRes.json();
-        throw new Error(errData.error || '通行密钥签名验证失败');
-      }
-
-      const confirmData = await confirmRes.json();
-      return confirmData.verify_token;
-    } catch (err: unknown) {
-      devError('通行密钥安全验证失败:', err);
-      throw new Error(formatWebAuthnError(err));
+  const handleStepUpVerified = (verifyToken: string) => {
+    if (sudoAction?.type === 'single' && sudoAction.sessionId) {
+      void performRevoke(sudoAction.sessionId, verifyToken);
+    } else if (sudoAction?.type === 'app' && sudoAction.clientId) {
+      void performRevokeAppSessions(sudoAction.clientId, sudoAction.appName || sudoAction.clientId, verifyToken);
+    } else {
+      void performRevokeAll(verifyToken);
     }
   };
 
-  const handlePasskeyVerifyForRevoke = async () => {
-    setPasswordError('');
-    try {
-      const token = await handlePasskeySecurityVerify();
-      if (sudoAction?.type === 'single' && sudoAction.sessionId) {
-        await performRevoke(sudoAction.sessionId, '', token);
-      } else if (sudoAction?.type === 'app' && sudoAction.clientId) {
-        await performRevokeAppSessions(sudoAction.clientId, sudoAction.appName || sudoAction.clientId, '', token);
-      } else {
-        await performRevokeAll('', token);
-      }
-    } catch (err: unknown) {
-      setPasswordError(formatWebAuthnError(err));
-    }
-  };
-
-  const performRevokeAll = async (passwordVal: string, verifyTokenVal?: string) => {
-    if (passwordVal || verifyTokenVal) setPasswordSubmitting(true);
+  const performRevokeAll = async (verifyTokenVal?: string) => {
+    if (verifyTokenVal) setPasswordSubmitting(true);
     else setRevoking(true);
     setPasswordError('');
     try {
@@ -450,7 +438,6 @@ export default function SessionsPage() {
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
-          password: passwordVal,
           verify_token: verifyTokenVal || '',
           scope: 'portal',
         }),
@@ -458,23 +445,25 @@ export default function SessionsPage() {
       const data = await res.json();
       if (res.ok) {
         setPortalSessions((prev) => prev.filter((s) => s.is_current));
+        notifySessionsMutated();
         setToast({ message: '已下线其他网页门户会话', type: 'success' });
         setShowPasswordModal(false);
-        setPassword('');
         setSudoAction(null);
         setPage(1);
       } else if (res.status === 403 && data.error === 'password_required') {
         setSudoAction({ type: 'all' });
         setShowPasswordModal(true);
+      } else if (res.status === 401) {
+        router.replace('/login?redirect=%2Fsessions');
       } else {
-        if (passwordVal || verifyTokenVal) {
+        if (verifyTokenVal) {
           setPasswordError(data.error || '安全验证失败，请重试');
         } else {
           setToast({ message: data.error || '操作失败', type: 'error' });
         }
       }
     } catch {
-      if (passwordVal || verifyTokenVal) {
+      if (verifyTokenVal) {
         setPasswordError('操作失败，请重试');
       } else {
         setToast({ message: '操作失败', type: 'error' });
@@ -498,7 +487,7 @@ export default function SessionsPage() {
       message: `确定要下线除当前浏览器外的 ${otherPortalCount} 个网页门户会话吗？各应用的独立设备会话不受影响。`,
       onConfirm: () => {
         setConfirmModal((prev) => ({ ...prev, open: false }));
-        void performRevokeAll('');
+        void performRevokeAll();
       },
     });
   };
@@ -513,7 +502,8 @@ export default function SessionsPage() {
   const paginatedPortalSessions = paginate(portalSessions, page, pageSize);
 
   const renderSessionCard = (session: Session, isAppSession: boolean) => {
-    const { browser, os } = parseUA(session.user_agent);
+    const { os } = parseUA(session.user_agent);
+    const deviceLabel = formatUA(session.user_agent);
     const isExpanded = Boolean(expandedSessions[session.id]);
     const isExpired = session.expires_at ? new Date(session.expires_at) < new Date() : false;
 
@@ -540,7 +530,7 @@ export default function SessionsPage() {
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[15px] font-semibold text-[var(--ink-1)]">
-                {browser} on {os}
+                {deviceLabel}
               </span>
               {isAppSession && (
                 <Badge variant="primary" dot={false}>
@@ -807,89 +797,76 @@ export default function SessionsPage() {
         onClose={() => {
           if (!passwordSubmitting) {
             setShowPasswordModal(false);
-            setPassword('');
             setPasswordError('');
             setSudoAction(null);
           }
         }}
-        title="安全验证"
+        title="验证您的身份"
         preventCloseOnOverlayClick
       >
-        <div className="flex flex-col gap-4">
-          <p className="text-[13.5px] leading-relaxed text-[var(--ink-2)]">
-            {sudoAction?.type === 'single'
-              ? '为保障账号安全，注销该设备会话前需要验证当前账户密码或通行密钥以确认身份。'
-              : sudoAction?.type === 'app'
-                ? `为保障账号安全，下线「${sudoAction.appName || sudoAction.clientId}」全部独立设备前需要验证当前账户密码或通行密钥。`
-                : '为保障账号安全，下线其他网页门户会话前需要验证当前账户密码或通行密钥以确认身份。'}
-          </p>
-
-          {passwordError && (
-            <div className="rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2 text-[13px] text-[var(--err)]">
-              {passwordError}
-            </div>
-          )}
-
-          {passkeys.length > 0 && (
-            <Button
-              type="button"
-              variant="primary-outline"
-              fullWidth
-              onClick={handlePasskeyVerifyForRevoke}
-              disabled={passwordSubmitting}
-            >
-              <Icon icon="lucide:key-round" width={15} height={15} />
-              <span>使用通行密钥快速验证</span>
-            </Button>
-          )}
-
-          <Input
-            name="current-password"
-            type="password"
-            autoComplete="current-password"
-            label="当前账户密码"
-            placeholder="请输入当前账户密码"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            disabled={passwordSubmitting}
-            autoFocus
-          />
-
-          <div className="mt-2 flex justify-end gap-2.5">
-            <Button
-              variant="secondary"
-              onClick={() => {
+        {needsSecurityStepUp({
+          ...securityProfile,
+          passkeysCount: passkeys.length,
+        }) ? (
+          <SecurityStepUpForm
+            description={
+              sudoAction?.type === 'single'
+                ? '为保障账号安全，注销该设备会话前需要验证身份。'
+                : sudoAction?.type === 'app'
+                  ? `为保障账号安全，下线「${sudoAction.appName || sudoAction.clientId}」全部独立设备前需要验证身份。`
+                  : '为保障账号安全，下线其他网页门户会话前需要验证身份。'
+            }
+            hasPassword={securityProfile.hasPassword}
+            hasTOTPSecret={securityProfile.hasTOTPSecret}
+            emailVerified={securityProfile.emailVerified}
+            phoneVerified={securityProfile.phoneVerified}
+            email={securityProfile.email}
+            phone={securityProfile.phone}
+            passkeysCount={passkeys.length}
+            initialError={passwordError}
+            confirmLabel={passwordSubmitting ? '处理中…' : '验证并注销'}
+            onVerified={handleStepUpVerified}
+            onCancel={() => {
+              if (!passwordSubmitting) {
                 setShowPasswordModal(false);
-                setPassword('');
                 setPasswordError('');
                 setSudoAction(null);
-              }}
-              disabled={passwordSubmitting}
-            >
-              取消
-            </Button>
-            <Button
-              variant="danger"
-              onClick={() => {
-                if (sudoAction?.type === 'single' && sudoAction.sessionId) {
-                  void performRevoke(sudoAction.sessionId, password);
-                } else if (sudoAction?.type === 'app' && sudoAction.clientId) {
-                  void performRevokeAppSessions(
-                    sudoAction.clientId,
-                    sudoAction.appName || sudoAction.clientId,
-                    password,
-                  );
-                } else {
-                  void performRevokeAll(password);
-                }
-              }}
-              loading={passwordSubmitting}
-              disabled={!password}
-            >
-              验证并注销
-            </Button>
+              }
+            }}
+            showToast={(msg, type) => setToast({ message: msg, type })}
+          />
+        ) : (
+          <div className="flex flex-col gap-4">
+            <p className="text-[13.5px] leading-relaxed text-[var(--ink-2)]">
+              当前账号尚未绑定密码、两步验证或通行密钥，可直接继续注销会话。
+            </p>
+            {passwordError && (
+              <div className="rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2 text-[13px] text-[var(--err)]">
+                {passwordError}
+              </div>
+            )}
+            <div className="mt-2 flex justify-end gap-2.5">
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setShowPasswordModal(false);
+                  setPasswordError('');
+                  setSudoAction(null);
+                }}
+                disabled={passwordSubmitting}
+              >
+                取消
+              </Button>
+              <Button
+                variant="danger"
+                loading={passwordSubmitting}
+                onClick={() => handleStepUpVerified('')}
+              >
+                确认注销
+              </Button>
+            </div>
           </div>
-        </div>
+        )}
       </Modal>
     </div>
   );

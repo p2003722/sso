@@ -18,7 +18,7 @@ import MobileBackButton from '@/components/layout/MobileBackButton';
 import SocialAuthFlowPanel from '@/components/auth/SocialAuthFlowPanel';
 import { GoogleMark, MicrosoftMark, XMark } from '@/components/icons/BrandMarks';
 import { useAuth } from '@/hooks/useAuth';
-import { readPageCache, writePageCache } from '@/lib/page-cache';
+import { invalidatePageCache, readPageCache, writePageCache } from '@/lib/page-cache';
 import {
   canEmbedSocialProvider,
   openCenteredSocialPopup,
@@ -165,11 +165,20 @@ export default function ProfilePage() {
     setToast({ message, type });
   }, []);
 
+  const isSuperAdmin =
+    originalUsername === 'admin' ||
+    email === 'admin@sso.local' ||
+    Boolean(user?.is_super_admin);
+
   const fetchData = useCallback(async () => {
     try {
       const profileRes = await fetch('/api/user/profile', { credentials: 'include' });
-      if (!profileRes.ok) {
+      if (profileRes.status === 401) {
         router.replace('/login?redirect=%2Fprofile');
+        return;
+      }
+      if (!profileRes.ok) {
+        showToast('加载个人信息失败，请稍后重试', 'error');
         return;
       }
       const p = await profileRes.json();
@@ -228,7 +237,7 @@ export default function ProfilePage() {
     } finally {
       setLoading(false);
     }
-  }, [router, userId]);
+  }, [router, userId, showToast]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -270,8 +279,8 @@ export default function ProfilePage() {
   const handleAvatarFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      showToast('文件大小不能超过 5MB', 'error');
+    if (file.size > 2 * 1024 * 1024) {
+      showToast('图片大小不能超过 2MB', 'error');
       return;
     }
     const reader = new FileReader();
@@ -285,6 +294,10 @@ export default function ProfilePage() {
 
   const handleCropComplete = async (croppedBlob: Blob) => {
     setShowCropModal(false);
+    if (croppedBlob.size > 2 * 1024 * 1024) {
+      showToast('裁剪后的图片超过 2MB 上限，请更换更小的图片', 'error');
+      return;
+    }
     setUploadingAvatar(true);
     const formData = new FormData();
     formData.append('avatar', croppedBlob, 'avatar.jpg');
@@ -297,6 +310,8 @@ export default function ProfilePage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '头像上传失败');
       setAvatarUrl(data.avatar_url);
+      invalidatePageCache(userId, 'home');
+      invalidatePageCache(userId, 'profile');
       await refreshUser();
       showToast('头像更新成功', 'success');
     } catch (err) {
@@ -604,7 +619,7 @@ export default function ProfilePage() {
               {displayName || '未设置'}
             </div>
           </div>
-          <Icon icon="lucide:chevron-right" width={18} height={18} className="hidden shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5 sm:block" />
+          <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5" />
         </button>
 
         {/* 唯一用户名 */}
@@ -622,13 +637,13 @@ export default function ProfilePage() {
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[15.5px] font-medium text-[var(--ink-1)]">唯一用户名</span>
-              {originalUsername === 'admin' && <Badge variant="default">系统保留</Badge>}
+              {isSuperAdmin && <Badge variant="default">系统保留</Badge>}
             </div>
             <div className="tnum mt-0.5 truncate text-[13.5px] text-[var(--ink-2)]">
               @{username}
             </div>
           </div>
-          <Icon icon="lucide:chevron-right" width={18} height={18} className="hidden shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5 sm:block" />
+          <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5" />
         </button>
 
         {/* 电子邮箱 */}
@@ -653,7 +668,7 @@ export default function ProfilePage() {
               {email || '用于接收安全通知及邮箱验证码登录'}
             </div>
           </div>
-          <Icon icon="lucide:chevron-right" width={18} height={18} className="hidden shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5 sm:block" />
+          <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5" />
         </button>
 
         {/* 手机号码 */}
@@ -678,7 +693,7 @@ export default function ProfilePage() {
               {phone || '用于短信快捷登录及敏感操作确认'}
             </div>
           </div>
-          <Icon icon="lucide:chevron-right" width={18} height={18} className="hidden shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5 sm:block" />
+          <Icon icon="lucide:chevron-right" width={18} height={18} className="shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5" />
         </button>
 
         {/* 注册时间（只读） */}
@@ -702,20 +717,99 @@ export default function ProfilePage() {
 
         {visibleProviders.length > 0 ? (
           <div className="m3-seg-list">
-            {visibleProviders.map((provider) => {
-              const link =
-                provider.key === 'wechat'
-                  ? linkedIdentities.find(
-                      (id) =>
-                        id.provider === 'wechat' ||
-                        id.provider === 'wechat_mp' ||
-                        id.provider === 'wechat_miniapp',
-                    )
-                  : linkedIdentities.find((id) => id.provider === provider.key);
+            {visibleProviders.flatMap((provider) => {
               const meta = socialMetadata[provider.key];
+              if (provider.key === 'wechat') {
+                const wechatLinks = linkedIdentities.filter(
+                  (id) =>
+                    id.provider === 'wechat' ||
+                    id.provider === 'wechat_mp' ||
+                    id.provider === 'wechat_miniapp',
+                );
+                const wechatSubLabels: Record<string, string> = {
+                  wechat: '微信开放平台',
+                  wechat_mp: '微信公众号',
+                  wechat_miniapp: '微信小程序',
+                };
+                const rows = wechatLinks.map((link) => {
+                  const subLabel = wechatSubLabels[link.provider] || '微信';
+                  const linkUser = link.provider_name || link.provider_email || '已授权';
+                  return (
+                    <div
+                      key={`${provider.key}-${link.id}`}
+                      className="m3-seg-item flex flex-wrap items-center justify-between gap-3 px-5 py-4"
+                    >
+                      <div className="flex min-w-0 items-center gap-4">
+                        <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center">
+                          {meta?.icon}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[14.5px] font-medium text-[var(--ink-1)]">
+                              {subLabel}
+                            </span>
+                            <Badge variant="success">已绑定</Badge>
+                          </div>
+                          <div className="mt-0.5 truncate text-[13px] text-[var(--ink-3)]">
+                            {linkUser}
+                          </div>
+                        </div>
+                      </div>
+                      <Button
+                        variant="danger-outline"
+                        size="sm"
+                        onClick={() => handleUnlinkSocial(link.id, subLabel)}
+                      >
+                        解绑
+                      </Button>
+                    </div>
+                  );
+                });
+
+                const hasWebWechatEnabled =
+                  activeProviders.includes('wechat') || activeProviders.includes('wechat_mp');
+                const targetWebWechat = resolveTargetSocialProvider('wechat', activeProviders);
+                const targetAlreadyBound = wechatLinks.some((l) => l.provider === targetWebWechat);
+                if (hasWebWechatEnabled && (wechatLinks.length === 0 || !targetAlreadyBound)) {
+                  const bindLabel = targetWebWechat === 'wechat_mp' ? '微信公众号' : '微信';
+                  rows.push(
+                    <div
+                      key="wechat-bind-new"
+                      className="m3-seg-item flex flex-wrap items-center justify-between gap-3 px-5 py-4"
+                    >
+                      <div className="flex min-w-0 items-center gap-4">
+                        <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center">
+                          {meta?.icon}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[14.5px] font-medium text-[var(--ink-1)]">
+                              {wechatLinks.length > 0 ? bindLabel : provider.name}
+                            </span>
+                            <Badge variant="default" dot={false}>未绑定</Badge>
+                          </div>
+                          <div className="mt-0.5 truncate text-[13px] text-[var(--ink-3)]">
+                            {`点击绑定你的${bindLabel}账号`}
+                          </div>
+                        </div>
+                      </div>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => handleLinkSocial('wechat')}
+                      >
+                        绑定
+                      </Button>
+                    </div>,
+                  );
+                }
+                return rows;
+              }
+
+              const link = linkedIdentities.find((id) => id.provider === provider.key);
               const linkUser = link ? link.provider_name || link.provider_email || '已授权' : '';
 
-              return (
+              return [
                 <div
                   key={provider.key}
                   className="m3-seg-item flex flex-wrap items-center justify-between gap-3 px-5 py-4"
@@ -758,8 +852,8 @@ export default function ProfilePage() {
                       绑定
                     </Button>
                   )}
-                </div>
-              );
+                </div>,
+              ];
             })}
           </div>
         ) : (
@@ -835,11 +929,11 @@ export default function ProfilePage() {
             }}
             onBlur={() => void checkUsernameAvailability(usernameDraft)}
             placeholder="3-30 位字母、数字或下划线"
-            disabled={originalUsername === 'admin'}
+            disabled={isSuperAdmin}
             required
             autoFocus
           />
-          {originalUsername === 'admin' ? (
+          {isSuperAdmin ? (
             <p className="text-[12.5px] text-[var(--ink-3)]">系统内置管理员用户名不支持修改。</p>
           ) : checkingUsername ? (
             <p className="text-[12.5px] text-[var(--ink-3)]">正在检查可用性…</p>
@@ -857,7 +951,7 @@ export default function ProfilePage() {
               type="submit"
               loading={savingUsername}
               disabled={
-                originalUsername === 'admin' ||
+                isSuperAdmin ||
                 usernameDraft === originalUsername ||
                 checkingUsername ||
                 usernameAvailable === false ||
@@ -882,7 +976,7 @@ export default function ProfilePage() {
               <div className="text-[12px] text-[var(--ink-3)]">当前邮箱</div>
               <div className="tnum mt-0.5 font-medium text-[var(--ink-1)]">{email || '未绑定'}</div>
             </div>
-            {originalUsername === 'admin' && (
+            {isSuperAdmin && (
               <p className="text-[12.5px] text-[var(--ink-3)]">系统默认管理员账号暂不支持修改或解绑邮箱。</p>
             )}
             <div className="flex flex-wrap justify-end gap-2">
@@ -892,7 +986,7 @@ export default function ProfilePage() {
                     <Button
                       variant="primary"
                       size="sm"
-                      disabled={originalUsername === 'admin'}
+                      disabled={isSuperAdmin}
                       onClick={() => openBindModal('email', 'bind')}
                     >
                       立即验证
@@ -901,7 +995,7 @@ export default function ProfilePage() {
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={originalUsername === 'admin'}
+                    disabled={isSuperAdmin}
                     onClick={() => openUnbindModal('email', 'change')}
                   >
                     更换邮箱
@@ -909,7 +1003,7 @@ export default function ProfilePage() {
                   <Button
                     variant="danger-outline"
                     size="sm"
-                    disabled={originalUsername === 'admin'}
+                    disabled={isSuperAdmin}
                     onClick={() => openUnbindModal('email', 'unbind')}
                   >
                     解绑邮箱
@@ -919,7 +1013,7 @@ export default function ProfilePage() {
                 <Button
                   variant="primary"
                   size="sm"
-                  disabled={originalUsername === 'admin'}
+                  disabled={isSuperAdmin}
                   onClick={() => openBindModal('email', 'bind')}
                 >
                   绑定邮箱
@@ -935,7 +1029,7 @@ export default function ProfilePage() {
               <div className="text-[12px] text-[var(--ink-3)]">当前手机号</div>
               <div className="tnum mt-0.5 font-medium text-[var(--ink-1)]">{phone || '未绑定'}</div>
             </div>
-            {originalUsername === 'admin' && (
+            {isSuperAdmin && (
               <p className="text-[12.5px] text-[var(--ink-3)]">系统默认管理员账号暂不支持修改或解绑手机号。</p>
             )}
             <div className="flex flex-wrap justify-end gap-2">
@@ -945,7 +1039,7 @@ export default function ProfilePage() {
                     <Button
                       variant="primary"
                       size="sm"
-                      disabled={originalUsername === 'admin'}
+                      disabled={isSuperAdmin}
                       onClick={() => openBindModal('phone', 'bind')}
                     >
                       立即验证
@@ -954,7 +1048,7 @@ export default function ProfilePage() {
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={originalUsername === 'admin'}
+                    disabled={isSuperAdmin}
                     onClick={() => openUnbindModal('phone', 'change')}
                   >
                     更换手机号
@@ -962,7 +1056,7 @@ export default function ProfilePage() {
                   <Button
                     variant="danger-outline"
                     size="sm"
-                    disabled={originalUsername === 'admin'}
+                    disabled={isSuperAdmin}
                     onClick={() => openUnbindModal('phone', 'unbind')}
                   >
                     解绑手机号
@@ -972,7 +1066,7 @@ export default function ProfilePage() {
                 <Button
                   variant="primary"
                   size="sm"
-                  disabled={originalUsername === 'admin'}
+                  disabled={isSuperAdmin}
                   onClick={() => openBindModal('phone', 'bind')}
                 >
                   绑定手机号

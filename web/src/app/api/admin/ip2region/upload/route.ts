@@ -1,18 +1,47 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+const HOP_BY_HOP_HEADERS = new Set([
+  'host',
+  'connection',
+  'keep-alive',
+  'transfer-encoding',
+  'te',
+  'trailer',
+  'upgrade',
+  'proxy-authorization',
+  'proxy-authenticate',
+  'content-length',
+]);
+
 export async function POST(request: NextRequest) {
-  // Target Go backend URL
-  const url = 'http://localhost:8080/api/admin/ip2region/upload';
+  const backendOrigin = (process.env.SSO_BACKEND_ORIGIN || 'http://127.0.0.1:8080').replace(/\/+$/, '');
+  const url = `${backendOrigin}/api/admin/ip2region/upload`;
 
   const headers = new Headers();
-  
-  // Forward all request headers (including Content-Type, Cookie, etc.)
   request.headers.forEach((value, key) => {
-    headers.set(key, value);
+    if (!HOP_BY_HOP_HEADERS.has(key.toLowerCase())) {
+      headers.set(key, value);
+    }
   });
 
+  // 透传客户端来源信息供后端审计与限流使用
+  const forwardedHost = request.headers.get('x-forwarded-host') || request.headers.get('host');
+  if (forwardedHost && !headers.has('x-forwarded-host')) {
+    headers.set('x-forwarded-host', forwardedHost);
+  }
+  const forwardedProto = request.nextUrl.protocol.replace(':', '');
+  if (forwardedProto && !headers.has('x-forwarded-proto')) {
+    headers.set('x-forwarded-proto', forwardedProto);
+  }
+  const clientIp =
+    request.headers.get('x-forwarded-for') ||
+    request.headers.get('x-real-ip') ||
+    '';
+  if (clientIp && !headers.has('x-forwarded-for')) {
+    headers.set('x-forwarded-for', clientIp);
+  }
+
   try {
-    // Forward the request body stream directly
     const res = await fetch(url, {
       method: 'POST',
       headers,
@@ -21,19 +50,29 @@ export async function POST(request: NextRequest) {
       duplex: 'half',
     });
 
-    if (!res.ok) {
-      let errorText = '后端请求失败';
+    const rawText = await res.text();
+    let parsed: Record<string, unknown> | null = null;
+    if (rawText) {
       try {
-        const errorJson = await res.json();
-        errorText = errorJson.error || errorJson.message || errorText;
+        parsed = JSON.parse(rawText) as Record<string, unknown>;
       } catch {
-        // Not JSON
+        parsed = null;
       }
+    }
+
+    if (!res.ok) {
+      const errorText =
+        (parsed && typeof parsed.error === 'string' && parsed.error) ||
+        (parsed && typeof parsed.message === 'string' && parsed.message) ||
+        rawText.slice(0, 200) ||
+        '后端请求失败';
       return NextResponse.json({ error: errorText }, { status: res.status });
     }
 
-    const data = await res.json();
-    return NextResponse.json(data);
+    if (parsed !== null) {
+      return NextResponse.json(parsed, { status: res.status });
+    }
+    return NextResponse.json({ message: rawText || '上传成功' }, { status: res.status });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     console.error('Next.js upload proxy handler failed:', err);

@@ -170,6 +170,10 @@ export default function SegmentedControl<T extends string = string>({
           </TabsPrimitive.Trigger>
         ))}
       </TabsPrimitive.List>
+      {/* 提供无占位的空 Content 节点，避免 Radix Tabs Trigger 产生悬空 aria-controls */}
+      {options.map((opt) => (
+        <TabsPrimitive.Content key={`panel-${opt.key}`} value={opt.key} hidden forceMount className="hidden" />
+      ))}
     </TabsPrimitive.Root>
   );
 }

@@ -90,7 +90,7 @@ export default function TableSkeleton({
                       </div>
                     ) : colIndex === columns - 1 ? (
                       <div className="flex items-center gap-2">
-                        <Skeleton variant="rectangular" width="52px" height="28px" borderRadius="var(--rad-sm)" />
+                        <Skeleton variant="rectangular" width="56px" height="28px" borderRadius="var(--rad-pill)" />
                         <Skeleton variant="rectangular" width="44px" height="24px" borderRadius="var(--rad-pill)" />
                       </div>
                     ) : (

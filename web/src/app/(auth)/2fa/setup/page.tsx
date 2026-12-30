@@ -15,6 +15,13 @@ import {
 import { buildLoginBackHref, validateRedirect, navigateAfterAuth, cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
 import { useWebOTP } from '@/hooks/useWebOTP';
+import {
+  AUTH_FLOW_KEYS,
+  clearAuthTempFlow,
+  loadAuthTempFlow,
+  saveAuthTempFlow,
+  stripSensitiveQueryParams,
+} from '@/lib/auth-flow-storage';
 
 interface AccountSummary {
   label: string;
@@ -28,24 +35,49 @@ function Forced2FASetupForm() {
   const { refreshUser } = useAuth();
   const { setBusy, claimNavigationBusy, setHeaderOverride, navigateWithTransition } = useAuthCard();
 
-  const [userId] = useState(() => searchParams.get('user_id') || '');
-  const [tempToken] = useState(() => searchParams.get('temp_token') || '');
-  const [rawRedirect] = useState(() => searchParams.get('redirect') || '');
-  const [isAddAccount] = useState(
-    () => searchParams.get('add_account') === '1' || searchParams.get('add_account') === 'true',
-  );
-  const [redirectUrl] = useState(() => validateRedirect(searchParams.get('redirect')));
+  const [flowState] = useState(() => {
+    const urlToken = searchParams.get('temp_token') || '';
+    const urlUserId = searchParams.get('user_id') || '';
+    const urlRedirect = searchParams.get('redirect') || '';
+    const urlAddAccount =
+      searchParams.get('add_account') === '1' || searchParams.get('add_account') === 'true';
+
+    if (urlToken) {
+      saveAuthTempFlow(AUTH_FLOW_KEYS.TWO_FACTOR_SETUP, {
+        user_id: urlUserId,
+        temp_token: urlToken,
+        redirect: urlRedirect,
+        add_account: urlAddAccount ? '1' : undefined,
+      });
+      return {
+        userId: urlUserId,
+        tempToken: urlToken,
+        rawRedirect: urlRedirect,
+        isAddAccount: urlAddAccount,
+      };
+    }
+
+    const stored = loadAuthTempFlow(AUTH_FLOW_KEYS.TWO_FACTOR_SETUP);
+    return {
+      userId: urlUserId || stored?.user_id || '',
+      tempToken: stored?.temp_token || '',
+      rawRedirect: urlRedirect || stored?.redirect || '',
+      isAddAccount: urlAddAccount || stored?.add_account === '1',
+    };
+  });
+
+  const { userId, tempToken, rawRedirect, isAddAccount } = flowState;
+  const redirectUrl = validateRedirect(rawRedirect);
   const loginBackHref = buildLoginBackHref({ redirect: rawRedirect, addAccount: isAddAccount });
+  const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const url = new URL(window.location.href);
-      if (url.searchParams.has('temp_token') || url.searchParams.has('user_id')) {
-        url.searchParams.delete('temp_token');
-        url.searchParams.delete('user_id');
-        window.history.replaceState({}, '', url.pathname + url.search);
+    stripSensitiveQueryParams(['temp_token', 'user_id']);
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
       }
-    }
+    };
   }, []);
 
   const [step, setStep] = useState<0 | 1 | 2>(0);
@@ -235,10 +267,40 @@ function Forced2FASetupForm() {
     }
   };
 
-  const handleCopySecret = () => {
-    void navigator.clipboard.writeText(secret);
+  const handleCopySecret = async () => {
+    let ok = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(secret);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = secret;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+    if (!ok) {
+      setError('当前环境不支持自动复制，请长按手动复制密钥');
+      return;
+    }
     setCopied(true);
-    window.setTimeout(() => setCopied(false), 2000);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => setCopied(false), 2000);
   };
 
   const handleDownloadBackupCodes = () => {
@@ -263,13 +325,20 @@ function Forced2FASetupForm() {
         fetch('/api/auth/2fa/enable', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user_id: userId, temp_token: tempToken }),
+          body: JSON.stringify({
+            user_id: userId,
+            temp_token: tempToken,
+            ...(rawRedirect ? { redirect: rawRedirect } : {}),
+          }),
         }),
         2000,
       );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '启用失败');
-      await refreshUser();
+      clearAuthTempFlow(AUTH_FLOW_KEYS.TWO_FACTOR_SETUP);
+      if (!data.app_auth_flow) {
+        await refreshUser();
+      }
       navigateAfterAuth(router, redirectUrl, { fromLogin: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : '验证失败，请重试');
@@ -296,7 +365,12 @@ function Forced2FASetupForm() {
         fetch('/api/auth/2fa/setup-confirm', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user_id: userId, temp_token: tempToken, code: cleaned }),
+          body: JSON.stringify({
+            user_id: userId,
+            temp_token: tempToken,
+            code: cleaned,
+            ...(rawRedirect ? { redirect: rawRedirect } : {}),
+          }),
         }),
         2000,
       );
@@ -304,7 +378,10 @@ function Forced2FASetupForm() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '验证失败，两步验证验证码不正确');
 
-      await refreshUser();
+      clearAuthTempFlow(AUTH_FLOW_KEYS.TWO_FACTOR_SETUP);
+      if (!data.app_auth_flow) {
+        await refreshUser();
+      }
       navigateAfterAuth(router, redirectUrl, { fromLogin: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : '验证失败，请重试');
@@ -328,7 +405,12 @@ function Forced2FASetupForm() {
       const res = await fetch('/api/auth/send-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target: inputTarget.trim(), type }),
+        body: JSON.stringify({
+          target: inputTarget.trim(),
+          type,
+          user_id: userId,
+          temp_token: tempToken,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '验证码发送失败');
@@ -368,8 +450,20 @@ function Forced2FASetupForm() {
       const path = bindMode === 'phone' ? 'phone' : 'email';
       const bodyPayload =
         bindMode === 'phone'
-          ? { user_id: userId, temp_token: tempToken, phone: inputTarget.trim(), code: code.trim() }
-          : { user_id: userId, temp_token: tempToken, email: inputTarget.trim(), code: code.trim() };
+          ? {
+              user_id: userId,
+              temp_token: tempToken,
+              phone: inputTarget.trim(),
+              code: code.trim(),
+              ...(rawRedirect ? { redirect: rawRedirect } : {}),
+            }
+          : {
+              user_id: userId,
+              temp_token: tempToken,
+              email: inputTarget.trim(),
+              code: code.trim(),
+              ...(rawRedirect ? { redirect: rawRedirect } : {}),
+            };
 
       const res = await waitMinTransition(
         fetch(`/api/auth/2fa/setup-confirm/${path}`, {
@@ -381,7 +475,10 @@ function Forced2FASetupForm() {
       );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '绑定并验证失败');
-      await refreshUser();
+      clearAuthTempFlow(AUTH_FLOW_KEYS.TWO_FACTOR_SETUP);
+      if (!data.app_auth_flow) {
+        await refreshUser();
+      }
       navigateAfterAuth(router, redirectUrl, { fromLogin: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : '验证失败，请重试');
@@ -506,6 +603,7 @@ function Forced2FASetupForm() {
               <AuthTransitionLink
                 href={loginBackHref}
                 direction="backward"
+                onClick={() => clearAuthTempFlow(AUTH_FLOW_KEYS.TWO_FACTOR_SETUP)}
                 className="rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
               >
                 取消并返回登录
@@ -517,16 +615,16 @@ function Forced2FASetupForm() {
         {step === 1 && bindMode === 'totp' && (
           <div className="flex flex-1 flex-col justify-between gap-4">
             <div className="flex flex-col gap-4">
-              <div className="flex items-center gap-4 rounded-[var(--rad-lg)] bg-[var(--bg-sunken)]/60 p-4">
-                <div className="shrink-0 rounded-[12px] bg-white p-2.5 shadow-sm">
+              <div className="flex flex-col items-start gap-4 rounded-[var(--rad-lg)] bg-[var(--bg-sunken)]/60 p-4 sm:flex-row sm:items-center">
+                <div className="shrink-0 self-center rounded-[12px] bg-white p-2.5 shadow-sm sm:self-auto">
                   <QRCodeSVG value={keyUri} size={116} level="M" />
                 </div>
-                <div className="min-w-0 flex-1 space-y-2">
+                <div className="w-full min-w-0 flex-1 space-y-2">
                   <div className="text-[13px] font-medium text-[var(--ink-1)]">手动输入密钥</div>
-                  <code className="block truncate rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--ink-1)]">
+                  <code className="block break-all rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--ink-1)] sm:truncate">
                     {secret}
                   </code>
-                  <Button type="button" variant="secondary" size="sm" onClick={handleCopySecret}>
+                  <Button type="button" variant="secondary" size="sm" onClick={() => void handleCopySecret()}>
                     {copied ? '已复制' : '复制密钥'}
                   </Button>
                 </div>

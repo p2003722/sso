@@ -38,6 +38,16 @@ const scopeDescriptions: Record<string, string> = {
   offline_access: '离线访问权限',
 };
 
+function isSafeHttpUrl(raw?: string): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 export default function AuthorizedAppsPage() {
   const router = useRouter();
   const { user } = useAuth();
@@ -65,7 +75,7 @@ export default function AuthorizedAppsPage() {
         setApps(list);
         writePageCache(userId, 'authorized-apps', list);
       } else if (res.status === 401) {
-        router.replace('/login');
+        router.replace('/login?redirect=%2Fauthorized-apps');
       }
     } catch {
       // ignore
@@ -99,13 +109,11 @@ export default function AuthorizedAppsPage() {
         credentials: 'include',
       });
       if (res.ok) {
-        setApps((prev) => {
-          const next = prev.filter((item) => item.consent_id !== app.consent_id);
-          writePageCache(userId, 'authorized-apps', next);
-          return next;
-        });
+        const nextApps = apps.filter((item) => item.consent_id !== app.consent_id);
+        setApps(nextApps);
+        writePageCache(userId, 'authorized-apps', nextApps);
         setToast({ message: `已撤销对应用 [${app.app_name}] 的授权`, type: 'success' });
-        setPage((prev) => pageAfterDelete(apps.length - 1, prev, pageSize));
+        setPage((prev) => pageAfterDelete(nextApps.length, prev, pageSize));
       } else {
         const errData = await res.json();
         setToast({ message: errData.error || '撤销授权失败', type: 'error' });
@@ -186,7 +194,7 @@ export default function AuthorizedAppsPage() {
                         </h3>
                         <Badge variant="success">已授权</Badge>
                       </div>
-                      {app.homepage_url ? (
+                      {app.homepage_url && isSafeHttpUrl(app.homepage_url) ? (
                         <div className="mt-1 text-[12px]">
                           <a
                             href={app.homepage_url}

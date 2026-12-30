@@ -1,10 +1,9 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import { formatUA } from '@/lib/utils';
-import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
 import Badge, { type BadgeVariant } from '@/components/ui/Badge';
 import TableSkeleton from '@/components/skeleton/TableSkeleton';
@@ -14,6 +13,7 @@ import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContex
 import MobileBackButton from '@/components/layout/MobileBackButton';
 import { InfoModule, LinksModule } from '@/components/layout/modules';
 import AuditLogDetailModal from '@/components/audit/AuditLogDetailModal';
+import { formatAuditActionLabel } from '@/lib/audit-labels';
 import { peekPrefetched } from '@/lib/prefetch-pool';
 
 interface LogEntry {
@@ -26,80 +26,9 @@ interface LogEntry {
   created_at: string;
 }
 
-const actionTypeLabels: Record<string, string> = {
-  login: '密码登录',
-  login_code: '验证码登录',
-  logout: '退出登录',
-  register: '注册账号',
-  social_login: '第三方登录',
-  social_link: '绑定第三方',
-  social_unlink: '解绑第三方',
-  app_create: '创建应用',
-  app_update: '更新应用',
-  app_delete: '删除应用',
-  user_enable: '启用用户',
-  user_disable: '禁用用户',
-  upload_ip2region_db: '上传IP数据库',
-  bind_email: '绑定邮箱',
-  unbind_email: '解绑邮箱',
-  bind_phone: '绑定手机',
-  unbind_phone: '解绑手机',
-  update_password: '修改密码',
-  cancel_account: '申请注销',
-  recover_account: '恢复账号',
-  update_system_settings: '更新系统设置',
-  update_social_config: '更新三方配置',
-  admin_unbind_social: '后台解绑社交',
-  admin_unbind_email: '后台解绑邮箱',
-  admin_unbind_phone: '后台解绑手机',
-  admin_delete_user: '后台删除账户',
-  admin_reset_2fa: '后台重置2FA',
-  login_2fa: '两步验证登录',
-  enable_2fa: '开启两步验证',
-  disable_2fa: '关闭两步验证',
-  update_2fa_mode: '更新两步验证模式',
-  revoke_other_sessions: '下线其他设备',
-  unbind_totp: '解绑验证器',
-  bind_passkey: '绑定通行密钥',
-  login_passkey: '通行密钥登录',
-  unbind_passkey: '解绑通行密钥',
-  security_verify_passkey: '通行密钥安全核验',
-  login_2fa_passkey: '通行密钥两步验证登录',
-  social_bind_passkey: '通行密钥绑定三方',
-  social_bind_exist: '关联绑定已有账号',
-  social_bind_new: '创建并关联新账号',
-  app_authorize: '授权应用',
-  app_login: '应用登录',
-  miniapp_auto_register: '小程序自动建号',
-  bind_phone_miniapp: '小程序绑定手机',
-  update_app_miniapp_credentials: '更新小程序凭据',
-  miniapp_login: '小程序登录',
-  miniapp_authorize: '小程序授权',
-  app_unauthorize: '撤销应用授权',
-  admin_unbind_passkey: '后台解绑通行密钥',
-  admin_generate_password_reset_code: '生成密码重置码',
-  reset_password_by_admin_code: '重置码重设密码',
-  relay_login: '跨端链接登录',
-  relay_login_approve: '确认跨端登录',
-  relay_login_deny: '拒绝跨端登录',
-  session_auto_revoke: '自动清理超限会话',
-  session_browser_changed: '会话浏览器变更',
-  device_flow_approve: '设备登录授权',
-  device_flow_deny: '拒绝设备登录',
-  device_flow_token: '设备令牌发放',
-  agent_delegation_request: 'Agent 委托请求',
-  agent_delegation_approve: '批准 Agent 委托',
-  agent_delegation_deny: '拒绝 Agent 委托',
-  agent_delegation_consume: 'Agent 领取委托令牌',
-  ai_assistant_chat: 'AI 助手对话',
-  ai_assistant_disable_user: 'AI 助手禁用用户',
-  ai_assistant_enable_user: 'AI 助手启用用户',
-  ai_assistant_revoke_sessions: 'AI 助手强退会话',
-  dynamic_client_register: '动态注册客户端',
-};
-
 const actionTypeBadge: Record<string, BadgeVariant> = {
   login: 'success',
+  login_failed: 'error',
   login_code: 'success',
   logout: 'default',
   register: 'primary',
@@ -120,6 +49,8 @@ const actionTypeBadge: Record<string, BadgeVariant> = {
   user_enable: 'success',
   user_disable: 'error',
   upload_ip2region_db: 'warning',
+  admin_test_sms: 'default',
+  admin_test_smtp: 'default',
   bind_email: 'primary',
   unbind_email: 'error',
   bind_phone: 'primary',
@@ -135,6 +66,7 @@ const actionTypeBadge: Record<string, BadgeVariant> = {
   admin_delete_user: 'error',
   admin_reset_2fa: 'error',
   login_2fa: 'success',
+  login_2fa_failed: 'error',
   enable_2fa: 'success',
   disable_2fa: 'error',
   revoke_other_sessions: 'warning',
@@ -170,30 +102,13 @@ const actionTypeBadge: Record<string, BadgeVariant> = {
 };
 
 function formatActionLabel(log: LogEntry): string {
-  let actionLabel = actionTypeLabels[log.action] || log.action;
+  let actionLabel = formatAuditActionLabel(log.action, log.metadata);
   if (log.metadata) {
     try {
       const meta = JSON.parse(log.metadata);
-      if (meta) {
-        const providerLabels: Record<string, string> = {
-          github: 'GitHub',
-          wechat: '微信',
-          wechat_mp: '微信',
-          feishu: '飞书',
-          dingtalk: '钉钉',
-          alipay: '支付宝',
-          qq: 'QQ',
-        };
-        const getProviderName = (p: string) => providerLabels[p] || (p ? p.toUpperCase() : '未知渠道');
-
+      if (meta && typeof meta === 'object') {
         if (meta.requires_2fa) actionLabel += ' (需两步验证)';
-        if (log.action === 'social_login' && meta.provider) {
-          actionLabel = `通过 ${getProviderName(meta.provider)} 登录`;
-        } else if (log.action === 'social_link' && meta.provider) {
-          actionLabel = `绑定 ${getProviderName(meta.provider)}`;
-        } else if (log.action === 'social_unlink' && meta.provider) {
-          actionLabel = `解绑 ${getProviderName(meta.provider)}`;
-        } else if ((log.action === 'app_login' || log.action === 'miniapp_login') && meta.app_name) {
+        if ((log.action === 'app_login' || log.action === 'miniapp_login') && meta.app_name) {
           actionLabel = `登录应用: ${meta.app_name}`;
         } else if ((log.action === 'app_authorize' || log.action === 'miniapp_authorize') && meta.app_name) {
           actionLabel = `授权应用: ${meta.app_name}`;
@@ -205,14 +120,10 @@ function formatActionLabel(log: LogEntry): string {
           actionLabel = `撤销授权: ${meta.app_name}`;
         } else if (log.action === 'logout' && meta.client_name) {
           actionLabel = `退出登录 (${meta.client_name})`;
-        } else if (log.action === 'update_2fa_mode') {
-          const modeLabels: Record<string, string> = { smart: '智能模式', strict: '严格模式' };
-          const modeText = modeLabels[meta.mode] || meta.mode || '';
-          actionLabel = `更新两步验证模式${modeText ? `: ${modeText}` : ''}`;
         }
       }
     } catch {
-      // ignore
+      // 忽略异常 metadata JSON
     }
   }
   return actionLabel;
@@ -229,23 +140,35 @@ export default function LogsPage() {
   const [pageSize, setPageSize] = useState(10);
   const [loadingLogs, setLoadingLogs] = useState(() => !initialLogsResp);
   const [selectedLog, setSelectedLog] = useState<LogEntry | null>(null);
+  const [logsError, setLogsError] = useState('');
+  const reqIdRef = useRef(0);
 
   const fetchLogs = async (page: number, size: number = pageSize) => {
+    const reqId = ++reqIdRef.current;
     setLoadingLogs(true);
+    setLogsError('');
     try {
       const res = await fetch(`/api/user/logs?page=${page}&page_size=${size}`, { credentials: 'include' });
+      if (reqId !== reqIdRef.current) return;
       if (res.ok) {
         const data = await res.json();
+        if (reqId !== reqIdRef.current) return;
         setLogs(data.logs || []);
         setLogsTotal(data.total || 0);
         setLogsPage(page);
       } else if (res.status === 401) {
-        router.replace('/login');
+        router.replace('/login?redirect=%2Flogs');
+      } else {
+        setLogsError('加载安全日志失败，请稍后重试');
       }
     } catch {
-      // ignore
+      if (reqId === reqIdRef.current) {
+        setLogsError('网络异常，无法加载安全日志');
+      }
     } finally {
-      setLoadingLogs(false);
+      if (reqId === reqIdRef.current) {
+        setLoadingLogs(false);
+      }
     }
   };
 
@@ -315,8 +238,18 @@ export default function LogsPage() {
         </div>
       </PageHeadPortal>
 
+      {logsError && (
+        <div
+          role="alert"
+          className="mb-4 flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-4 py-3 text-[13px] text-[var(--err)]"
+        >
+          <Icon icon="lucide:alert-circle" width={16} height={16} className="shrink-0" />
+          <span>{logsError}</span>
+        </div>
+      )}
+
       {/* 桌面端表格 */}
-      <Card padding="none" className="hidden overflow-hidden md:block">
+      <div className="m3-seg-card hidden overflow-hidden md:block">
         <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-4">
           <h2 className="text-[15px] font-semibold text-[var(--ink-1)]">登录与安全历史</h2>
           <Button variant="secondary" size="sm" onClick={() => fetchLogs(logsPage, pageSize)} loading={loadingLogs}>
@@ -331,21 +264,28 @@ export default function LogsPage() {
           <div className="overflow-x-auto">
             <table className="tnum w-full min-w-[600px] border-collapse text-left text-[13px]">
               <thead>
-                <tr className="border-b border-[var(--border-default)] bg-[var(--bg-sunken)]">
-                  <th className="px-4 py-3 text-[12px] font-medium text-[var(--ink-3)]">操作类型</th>
-                  <th className="px-4 py-3 text-[12px] font-medium text-[var(--ink-3)]">IP 地址</th>
-                  <th className="px-4 py-3 text-[12px] font-medium text-[var(--ink-3)]">登录设备 / 浏览器</th>
-                  <th className="px-4 py-3 text-[12px] font-medium text-[var(--ink-3)]">时间</th>
+                <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-rail)]/65 text-[12px] font-medium text-[var(--ink-3)]">
+                  <th scope="col" className="px-5 py-3">操作类型</th>
+                  <th scope="col" className="px-4 py-3">IP 地址</th>
+                  <th scope="col" className="px-4 py-3">登录设备 / 浏览器</th>
+                  <th scope="col" className="px-5 py-3">时间</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]">
                 {logs.map((log) => (
                   <tr
                     key={log.id}
+                    tabIndex={0}
                     onClick={() => setSelectedLog(log)}
-                    className="cursor-pointer transition-colors hover:bg-[var(--bg-hover)]"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedLog(log);
+                      }
+                    }}
+                    className="cursor-pointer transition-colors hover:bg-[var(--bg-hover)]/50 focus-visible:bg-[var(--bg-hover)]/60 focus-visible:outline-none"
                   >
-                    <td className="px-4 py-3.5 align-middle">
+                    <td className="px-5 py-3.5 align-middle">
                       <Badge variant={actionTypeBadge[log.action] || 'default'}>
                         {formatActionLabel(log)}
                       </Badge>
@@ -361,7 +301,7 @@ export default function LogsPage() {
                     <td className="px-4 py-3.5 align-middle text-[var(--ink-2)]" title={log.user_agent}>
                       {formatUA(log.user_agent)}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3.5 align-middle font-mono text-[12px] text-[var(--ink-3)]">
+                    <td className="whitespace-nowrap px-5 py-3.5 align-middle font-mono text-[12px] text-[var(--ink-3)]">
                       {new Date(log.created_at).toLocaleString('zh-CN')}
                     </td>
                   </tr>
@@ -370,7 +310,7 @@ export default function LogsPage() {
             </table>
           </div>
         )}
-      </Card>
+      </div>
 
       {/* 手机端微缝分段卡片 */}
       <div className="md:hidden">

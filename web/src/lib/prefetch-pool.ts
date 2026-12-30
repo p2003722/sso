@@ -9,9 +9,23 @@ interface PrefetchEntry {
   data: unknown;
   expiresAt: number;
   consumed: boolean;
+  userId: string | null;
 }
 
 const pool = new Map<string, PrefetchEntry>();
+const prefetchInFlight = new Map<string, number>();
+let activeUserId: string | null = null;
+
+/**
+ * 同步当前活跃账号 ID；若账号发生变化立即清空预取池，防止多账号切换串数据。
+ */
+export function setPrefetchUserId(userId: string | null): void {
+  const next = userId || null;
+  if (activeUserId !== next) {
+    activeUserId = next;
+    pool.clear();
+  }
+}
 
 function normalizeKey(url: string): string {
   if (url.startsWith('http://') || url.startsWith('https://')) {
@@ -34,7 +48,12 @@ function cloneValue<T>(value: T): T {
   }
 }
 
-export function storePrefetched(url: string, status: number, data: unknown): void {
+export function storePrefetched(
+  url: string,
+  status: number,
+  data: unknown,
+  userId?: string | null,
+): void {
   if (typeof window === 'undefined') return;
   const key = normalizeKey(url);
   pool.set(key, {
@@ -42,19 +61,23 @@ export function storePrefetched(url: string, status: number, data: unknown): voi
     data,
     expiresAt: Date.now() + PREFETCH_TTL_MS,
     consumed: false,
+    userId: userId !== undefined ? userId : activeUserId,
   });
 }
 
 /**
  * 纯读取未过期的预取响应（供目标页面首帧 useState 同步水合，不销毁供 fetch 复用）
  */
-export function peekPrefetched<T>(url: string): T | null {
+export function peekPrefetched<T>(url: string, userId?: string | null): T | null {
   if (typeof window === 'undefined') return null;
   const key = normalizeKey(url);
   const entry = pool.get(key);
   if (!entry) return null;
-  if (Date.now() > entry.expiresAt) {
-    pool.delete(key);
+  const expectedUser = userId !== undefined ? userId : activeUserId;
+  if (entry.userId !== expectedUser || Date.now() > entry.expiresAt) {
+    if (Date.now() > entry.expiresAt) {
+      pool.delete(key);
+    }
     return null;
   }
   return cloneValue(entry.data as T);
@@ -66,8 +89,16 @@ export function peekPrefetched<T>(url: string): T | null {
 export function consumePrefetched(url: string): { status: number; data: unknown } | null {
   if (typeof window === 'undefined') return null;
   const key = normalizeKey(url);
+  // 预取自身发出的请求不消费旧缓存，杜绝自消费续期死循环
+  if ((prefetchInFlight.get(key) || 0) > 0) {
+    return null;
+  }
   const entry = pool.get(key);
   if (!entry) return null;
+  if (entry.userId !== activeUserId) {
+    pool.delete(key);
+    return null;
+  }
   if (Date.now() > entry.expiresAt || entry.consumed) {
     if (Date.now() > entry.expiresAt) {
       pool.delete(key);
@@ -83,16 +114,28 @@ export function clearPrefetchPool(): void {
   pool.clear();
 }
 
-export async function prefetchJson<T>(url: string): Promise<T | null> {
+export async function prefetchJson<T>(url: string, userId?: string | null): Promise<T | null> {
   if (typeof window === 'undefined') return null;
+  const key = normalizeKey(url);
+  const startUserId = userId !== undefined ? userId : activeUserId;
+  prefetchInFlight.set(key, (prefetchInFlight.get(key) || 0) + 1);
   try {
     const res = await window.fetch(url, { credentials: 'include' });
     if (!res.ok) return null;
     const data = (await res.json()) as T;
-    storePrefetched(url, res.status, data);
+    // 若预取在途期间活跃账号已切换，丢弃旧账号响应
+    if (activeUserId !== startUserId) return null;
+    storePrefetched(url, res.status, data, startUserId);
     return data;
   } catch {
     return null;
+  } finally {
+    const count = (prefetchInFlight.get(key) || 1) - 1;
+    if (count <= 0) {
+      prefetchInFlight.delete(key);
+    } else {
+      prefetchInFlight.set(key, count);
+    }
   }
 }
 
@@ -116,8 +159,8 @@ export async function prefetchConsoleRoute(
 
   if (pathname === '/home') {
     const [p, k] = await Promise.all([
-      prefetchJson<Record<string, unknown>>('/api/user/profile'),
-      prefetchJson<unknown[]>('/api/user/passkeys'),
+      prefetchJson<Record<string, unknown>>('/api/user/profile', userId),
+      prefetchJson<unknown[]>('/api/user/passkeys', userId),
     ]);
     if (p && userId) {
       writePageCache(userId, 'home', {
@@ -130,10 +173,10 @@ export async function prefetchConsoleRoute(
 
   if (pathname === '/profile') {
     const [p, idn, prov, k] = await Promise.all([
-      prefetchJson<Record<string, unknown>>('/api/user/profile'),
-      prefetchJson<{ identities?: unknown[] }>('/api/user/identities'),
-      prefetchJson<{ providers?: string[] }>('/api/social/providers'),
-      prefetchJson<unknown[]>('/api/user/passkeys'),
+      prefetchJson<Record<string, unknown>>('/api/user/profile', userId),
+      prefetchJson<{ identities?: unknown[] }>('/api/user/identities', userId),
+      prefetchJson<{ providers?: string[] }>('/api/social/providers', userId),
+      prefetchJson<unknown[]>('/api/user/passkeys', userId),
     ]);
     if (p && userId) {
       writePageCache(userId, 'profile', {
@@ -157,10 +200,10 @@ export async function prefetchConsoleRoute(
 
   if (pathname === '/security') {
     const [p, k, s, l] = await Promise.all([
-      prefetchJson<Record<string, unknown>>('/api/user/profile'),
-      prefetchJson<unknown[]>('/api/user/passkeys'),
-      prefetchJson<{ sessions?: unknown[] }>('/api/user/sessions'),
-      prefetchJson<{ logs?: unknown[]; total?: number }>('/api/user/logs?page=1&page_size=3'),
+      prefetchJson<Record<string, unknown>>('/api/user/profile', userId),
+      prefetchJson<unknown[]>('/api/user/passkeys', userId),
+      prefetchJson<{ sessions?: unknown[] }>('/api/user/sessions', userId),
+      prefetchJson<{ logs?: unknown[]; total?: number }>('/api/user/logs?page=1&page_size=3', userId),
     ]);
     if (p && userId) {
       writePageCache(userId, 'security', {
@@ -189,17 +232,18 @@ export async function prefetchConsoleRoute(
   if (pathname === '/orders') {
     const status = await prefetchJson<{ enabled?: boolean; configured?: boolean }>(
       '/api/user/orders/status',
+      userId,
     );
     if (status?.enabled && status?.configured) {
-      await prefetchJson('/api/user/orders?page=1&page_size=10');
+      await prefetchJson('/api/user/orders?page=1&page_size=10', userId);
     }
     return;
   }
 
   if (pathname === '/authorized-apps') {
     const [apps] = await Promise.all([
-      prefetchJson<unknown[]>('/api/user/consents'),
-      prefetchJson('/api/user/logs?page=1&page_size=4'),
+      prefetchJson<unknown[]>('/api/user/consents', userId),
+      prefetchJson('/api/user/logs?page=1&page_size=4', userId),
     ]);
     if (Array.isArray(apps) && userId) {
       writePageCache(userId, 'authorized-apps', apps);
@@ -209,22 +253,22 @@ export async function prefetchConsoleRoute(
 
   if (pathname === '/sessions') {
     await Promise.all([
-      prefetchJson('/api/user/sessions'),
-      prefetchJson('/api/user/passkeys'),
-      prefetchJson('/api/user/logs?page=1&page_size=4'),
+      prefetchJson('/api/user/sessions', userId),
+      prefetchJson('/api/user/passkeys', userId),
+      prefetchJson('/api/user/logs?page=1&page_size=4', userId),
     ]);
     return;
   }
 
   if (pathname === '/logs') {
-    await prefetchJson('/api/user/logs?page=1&page_size=10');
+    await prefetchJson('/api/user/logs?page=1&page_size=10', userId);
     return;
   }
 
   if (pathname === '/agent-delegations') {
     await Promise.all([
-      prefetchJson('/api/user/agent-delegations'),
-      prefetchJson('/api/user/logs?page=1&page_size=4'),
+      prefetchJson('/api/user/agent-delegations', userId),
+      prefetchJson('/api/user/logs?page=1&page_size=4', userId),
     ]);
     return;
   }
@@ -233,43 +277,43 @@ export async function prefetchConsoleRoute(
 
   if (pathname === '/admin') {
     await Promise.all([
-      prefetchJson('/api/admin/stats'),
-      prefetchJson('/api/admin/logs?page=1&page_size=5'),
+      prefetchJson('/api/admin/stats', userId),
+      prefetchJson('/api/admin/logs?page=1&page_size=5', userId),
     ]);
     return;
   }
 
   if (pathname === '/admin/users') {
     await Promise.all([
-      prefetchJson('/api/admin/users?page=1&page_size=10'),
-      prefetchJson('/api/admin/logs?page=1&page_size=5'),
+      prefetchJson('/api/admin/users?page=1&page_size=10', userId),
+      prefetchJson('/api/admin/logs?page=1&page_size=5', userId),
     ]);
     return;
   }
 
   if (pathname === '/admin/apps') {
-    await prefetchJson('/api/admin/apps');
+    await prefetchJson('/api/admin/apps', userId);
     return;
   }
 
   if (pathname === '/admin/logs') {
-    await prefetchJson('/api/admin/logs?page=1&page_size=20');
+    await prefetchJson('/api/admin/logs?page=1&page_size=20', userId);
     return;
   }
 
   if (pathname === '/admin/ai') {
     await Promise.all([
-      prefetchJson('/api/admin/ai/report?window=24'),
-      prefetchJson('/api/admin/system-settings'),
+      prefetchJson('/api/admin/ai/report?window=24', userId),
+      prefetchJson('/api/admin/system-settings', userId),
     ]);
     return;
   }
 
   if (pathname === '/admin/settings') {
     await Promise.all([
-      prefetchJson('/api/admin/social-configs'),
-      prefetchJson('/api/admin/system-settings'),
-      prefetchJson('/api/admin/ip2region/status'),
+      prefetchJson('/api/admin/social-configs', userId),
+      prefetchJson('/api/admin/system-settings', userId),
+      prefetchJson('/api/admin/ip2region/status', userId),
     ]);
   }
 }

@@ -30,6 +30,7 @@ type AdminHandler struct {
 	miniappService *service.MiniAppService
 	authService    *service.AuthService
 	smsService     *service.SMSService
+	emailService   *service.EmailService
 	db             *gorm.DB
 	cfg            *config.Config
 	ipService      *service.IPService
@@ -39,6 +40,11 @@ type AdminHandler struct {
 // SetSMSService 注入短信服务实例，用于管理端在线测试短信发送。
 func (h *AdminHandler) SetSMSService(s *service.SMSService) {
 	h.smsService = s
+}
+
+// SetEmailService 注入邮件服务实例，用于管理端在线测试邮件发送。
+func (h *AdminHandler) SetEmailService(s *service.EmailService) {
+	h.emailService = s
 }
 
 // NewAdminHandler creates a new AdminHandler.
@@ -96,11 +102,25 @@ func (h *AdminHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var statsTotal, statsWith2FA, statsActive, statsDisabled int64
+	if h.db != nil {
+		h.db.Model(&database.User{}).Count(&statsTotal)
+		h.db.Model(&database.User{}).Where("two_factor_enabled = ?", true).Count(&statsWith2FA)
+		h.db.Model(&database.User{}).Where("is_active = ?", true).Count(&statsActive)
+		h.db.Model(&database.User{}).Where("is_active = ?", false).Count(&statsDisabled)
+	}
+
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"users":     users,
 		"total":     total,
 		"page":      page,
 		"page_size": pageSize,
+		"stats": map[string]int64{
+			"total":    statsTotal,
+			"with_2fa": statsWith2FA,
+			"active":   statsActive,
+			"disabled": statsDisabled,
+		},
 	})
 }
 
@@ -924,6 +944,44 @@ func (h *AdminHandler) GetSystemSettings(w http.ResponseWriter, r *http.Request)
 	if _, ok := res[service.SettingSMSAccessSecret]; !ok && h.cfg.SMS.AccessSecret != "" {
 		res[service.SettingSMSAccessSecret] = MaskSecret(h.cfg.SMS.AccessSecret)
 	}
+	if v, ok := res[service.SettingTurnstileMode]; ok {
+		if norm := service.NormalizeTurnstileMode(v); norm != "" {
+			res[service.SettingTurnstileMode] = norm
+		} else {
+			res[service.SettingTurnstileMode] = service.TurnstileModeOff
+		}
+	} else {
+		if norm := service.NormalizeTurnstileMode(h.cfg.Turnstile.Mode); norm != "" {
+			res[service.SettingTurnstileMode] = norm
+		} else {
+			res[service.SettingTurnstileMode] = service.TurnstileModeOff
+		}
+	}
+	if v, ok := res[service.SettingTurnstileAppearance]; ok {
+		if norm := service.NormalizeTurnstileAppearance(v); norm != "" {
+			res[service.SettingTurnstileAppearance] = norm
+		} else {
+			res[service.SettingTurnstileAppearance] = service.TurnstileAppearanceInteractionOnly
+		}
+	} else {
+		if norm := service.NormalizeTurnstileAppearance(h.cfg.Turnstile.Appearance); norm != "" {
+			res[service.SettingTurnstileAppearance] = norm
+		} else {
+			res[service.SettingTurnstileAppearance] = service.TurnstileAppearanceInteractionOnly
+		}
+	}
+	if _, ok := res[service.SettingTurnstileSiteKey]; !ok {
+		res[service.SettingTurnstileSiteKey] = h.cfg.Turnstile.SiteKey
+	}
+	if _, ok := res[service.SettingTurnstileHostnames]; !ok {
+		res[service.SettingTurnstileHostnames] = h.cfg.Turnstile.Hostnames
+	}
+	if _, ok := res["smtp_password"]; !ok && h.cfg.SMTP.Password != "" {
+		res["smtp_password"] = MaskSecret(h.cfg.SMTP.Password)
+	}
+	if _, ok := res[service.SettingTurnstileSecretKey]; !ok && h.cfg.Turnstile.SecretKey != "" {
+		res[service.SettingTurnstileSecretKey] = MaskSecret(h.cfg.Turnstile.SecretKey)
+	}
 
 	writeJSON(w, http.StatusOK, res)
 }
@@ -1000,6 +1058,29 @@ func (h *AdminHandler) UpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 				val = strings.TrimSpace(val)
 			}
 
+			// 校验邮件 Logo URL 必须为合法 http/https 地址
+			if key == "smtp_logo_url" && strings.TrimSpace(val) != "" {
+				trimmed := strings.TrimSpace(val)
+				u, perr := url.Parse(trimmed)
+				if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+					return fmt.Errorf("邮件 Logo 地址必须是合法的 http/https URL")
+				}
+				val = trimmed
+			}
+
+			// SMTP 密码 / 授权码：留空或含掩码字符 * 时保持原值不覆盖，输入 clear 清除，非空加密落库。
+			if key == "smtp_password" {
+				trimmed := strings.TrimSpace(val)
+				if trimmed == "" || strings.Contains(trimmed, "*") {
+					continue
+				}
+				if trimmed == "clear" {
+					val = ""
+				} else {
+					val = service.EncryptSecretWithKey(h.cfg.EncryptionKey, trimmed)
+				}
+			}
+
 			if key == service.SettingPKCEMethodPolicy {
 				if val != service.PKCEPolicyS256Only && val != service.PKCEPolicyAllowPlain {
 					return fmt.Errorf("无效的 PKCE 校验策略，仅支持 s256_only 或 allow_plain")
@@ -1070,16 +1151,45 @@ func (h *AdminHandler) UpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 				}
 			}
 
-			// 全局微信小程序 AppSecret / LLM API Key / PayGate 服务间密钥：AES-256-GCM 加密存储；
-			// 前端回填的掩码值（含 *）视为「不修改」，避免覆盖真实密钥。
-			if key == service.SettingMiniAppSecret || key == service.SettingLLMAPIKey || key == service.SettingPayGateSecret {
-				if strings.Contains(val, "*") {
+			if key == service.SettingTurnstileMode {
+				norm := service.NormalizeTurnstileMode(val)
+				if norm == "" {
+					return fmt.Errorf("无效的人机验证模式，仅支持 off、smart 或 always")
+				}
+				val = norm
+			}
+
+			if key == service.SettingTurnstileAppearance {
+				norm := service.NormalizeTurnstileAppearance(val)
+				if norm == "" {
+					return fmt.Errorf("无效的人机验证外观模式，仅支持 interaction-only 或 always")
+				}
+				val = norm
+			}
+
+			if key == service.SettingTurnstileSecretKey {
+				trimmed := strings.TrimSpace(val)
+				if trimmed == "" || strings.Contains(trimmed, "*") {
 					continue
 				}
-				if val == "clear" {
+				if trimmed == "clear" {
 					val = ""
 				} else {
-					val = service.EncryptSecretWithKey(h.cfg.EncryptionKey, val)
+					val = service.EncryptSecretWithKey(h.cfg.EncryptionKey, trimmed)
+				}
+			}
+
+			// 全局微信小程序 AppSecret / LLM API Key / PayGate 服务间密钥：AES-256-GCM 加密存储；
+			// 留空或含掩码字符 * 时视为「不修改」，避免覆盖真实密钥；输入 clear 明确清空。
+			if key == service.SettingMiniAppSecret || key == service.SettingLLMAPIKey || key == service.SettingPayGateSecret {
+				trimmed := strings.TrimSpace(val)
+				if trimmed == "" || strings.Contains(trimmed, "*") {
+					continue
+				}
+				if trimmed == "clear" {
+					val = ""
+				} else {
+					val = service.EncryptSecretWithKey(h.cfg.EncryptionKey, trimmed)
 				}
 			}
 
@@ -1115,7 +1225,7 @@ func (h *AdminHandler) UpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 	if currentUser != nil {
 		meta := make(map[string]interface{})
 		for k, v := range req {
-			if k == "smtp_password" || k == "sms_access_secret" || k == service.SettingMiniAppSecret || k == service.SettingLLMAPIKey || k == service.SettingPayGateSecret {
+			if k == "smtp_password" || k == "sms_access_secret" || k == service.SettingMiniAppSecret || k == service.SettingLLMAPIKey || k == service.SettingPayGateSecret || k == service.SettingTurnstileSecretKey {
 				meta[k] = "****"
 			} else {
 				meta[k] = v
@@ -2019,6 +2129,9 @@ func (h *AdminHandler) maskSensitiveSettings(res map[string]string) {
 	if res == nil {
 		return
 	}
+	if v, ok := res["smtp_password"]; ok && v != "" {
+		res["smtp_password"] = MaskSecret(service.DecryptSecretWithKey(h.cfg.EncryptionKey, v))
+	}
 	if v, ok := res[service.SettingMiniAppSecret]; ok && v != "" {
 		res[service.SettingMiniAppSecret] = MaskSecret(service.DecryptSecretWithKey(h.cfg.EncryptionKey, v))
 	}
@@ -2030,6 +2143,9 @@ func (h *AdminHandler) maskSensitiveSettings(res map[string]string) {
 	}
 	if v, ok := res[service.SettingSMSAccessSecret]; ok && v != "" {
 		res[service.SettingSMSAccessSecret] = MaskSecret(service.DecryptSecretWithKey(h.cfg.EncryptionKey, v))
+	}
+	if v, ok := res[service.SettingTurnstileSecretKey]; ok && v != "" {
+		res[service.SettingTurnstileSecretKey] = MaskSecret(service.DecryptSecretWithKey(h.cfg.EncryptionKey, v))
 	}
 }
 
@@ -2091,5 +2207,60 @@ func (h *AdminHandler) TestSMS(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{
 		"message":       "测试短信已成功提交至阿里云网关，请留意手机查收",
 		"param_preview": preview,
+	})
+}
+
+// TestSMTP 处理 POST /api/admin/smtp/test，使用表单当前 SMTP 配置向目标邮箱真实发送测试邮件。
+func (h *AdminHandler) TestSMTP(w http.ResponseWriter, r *http.Request) {
+	if h.emailService == nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "邮件服务未初始化"})
+		return
+	}
+
+	var req struct {
+		To       string `json:"to"`
+		Host     string `json:"host"`
+		Port     string `json:"port"`
+		Username string `json:"username"`
+		Password string `json:"password"`
+		From     string `json:"from"`
+		FromName string `json:"from_name"`
+		HeloHost string `json:"helo_host"`
+		LogoURL  string `json:"logo_url"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
+		return
+	}
+
+	err := h.emailService.SendTestEmail(service.TestEmailParams{
+		To:       req.To,
+		Host:     req.Host,
+		Port:     req.Port,
+		Username: req.Username,
+		Password: req.Password,
+		From:     req.From,
+		FromName: req.FromName,
+		HeloHost: req.HeloHost,
+		LogoURL:  req.LogoURL,
+	})
+
+	currentUser := middleware.UserFromContext(r.Context())
+	if currentUser != nil && h.userService != nil {
+		h.userService.LogAudit(currentUser.ID, "admin_test_smtp", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"host":    strings.TrimSpace(req.Host),
+			"port":    strings.TrimSpace(req.Port),
+			"to":      MaskEmail(strings.TrimSpace(req.To)),
+			"success": err == nil,
+		})
+	}
+
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{
+		"message": "测试邮件已成功发出，请前往目标邮箱（含垃圾箱）查收",
 	})
 }

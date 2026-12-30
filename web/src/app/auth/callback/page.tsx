@@ -44,7 +44,9 @@ function CallbackHandler() {
       return;
     }
     const redirectQuery = action.redirect ? `&redirect=${encodeURIComponent(action.redirect)}` : '';
-    router.replace(`/login?error=${encodeURIComponent(action.error)}${redirectQuery}`);
+    const addAccount = searchParams.get('add_account');
+    const addQuery = addAccount === '1' || addAccount === 'true' ? '&add_account=1' : '';
+    router.replace(`/login?error=${encodeURIComponent(action.error)}${redirectQuery}${addQuery}`);
   }, [searchParams, router, refreshUser]);
 
   useEffect(() => {
@@ -109,7 +111,7 @@ function CallbackHandler() {
     const isError = action.type === 'error' || action.type === 'bind_error';
     return (
       <div className="flex min-h-dvh w-full items-center justify-center bg-[var(--bg-canvas)] p-6">
-        <div className="w-full max-w-[400px] rounded-[24px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-7 py-8 text-center shadow-[var(--shadow-card)]">
+        <div className="w-full max-w-[400px] rounded-[24px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-7 py-8 text-center shadow-[var(--shadow-card-float)]">
           <div
             className={`mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full ${
               isError ? 'bg-[var(--err-soft)] text-[var(--err)]' : 'bg-[var(--accent-soft)] text-[var(--accent)]'

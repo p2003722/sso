@@ -70,7 +70,7 @@ const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
           aria-describedby={describedBy}
           aria-invalid={ariaInvalid ?? (error ? true : undefined)}
           className={cn(
-            'h-11 w-full rounded-[8px] border bg-[var(--bg-surface)] px-3.5 text-[16px] sm:text-[14px] text-[var(--ink-1)] outline-none transition-[border-color,box-shadow,background-color] duration-150 ease-[var(--ease-out)] placeholder:text-[var(--ink-3)] hover:not(:disabled):border-[var(--border-strong)] focus:outline-none disabled:cursor-not-allowed disabled:bg-[var(--bg-sunken)] disabled:text-[var(--ink-3)]',
+            'h-11 w-full rounded-[8px] border bg-[var(--bg-surface)] px-3.5 text-[16px] sm:text-[14px] text-[var(--ink-1)] outline-none transition-[border-color,box-shadow,background-color] duration-150 ease-[var(--ease-out)] placeholder:text-[var(--ink-3)] hover:not-disabled:border-[var(--border-strong)] focus:outline-none disabled:cursor-not-allowed disabled:bg-[var(--bg-sunken)] disabled:text-[var(--ink-3)]',
             icon && 'pl-9',
             isPasswordField && 'pr-10',
             error
@@ -123,7 +123,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
       <textarea
         ref={ref}
         className={cn(
-          'w-full rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-[14px] sm:text-[13.5px] leading-relaxed text-[var(--ink-1)] placeholder:text-[var(--ink-3)] transition-[border-color,box-shadow] duration-150 hover:not(:disabled):border-[var(--border-strong)] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50',
+          'w-full rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-[16px] sm:text-[13.5px] leading-relaxed text-[var(--ink-1)] placeholder:text-[var(--ink-3)] transition-[border-color,box-shadow] duration-150 hover:not-disabled:border-[var(--border-strong)] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50',
           className,
         )}
         {...props}

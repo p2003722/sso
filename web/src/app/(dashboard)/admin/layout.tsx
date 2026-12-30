@@ -2,7 +2,7 @@
 
 import { useAuth } from '@/hooks/useAuth';
 import AdminDashboardSkeleton from '@/components/skeleton/AdminDashboardSkeleton';
-import { notFound, useRouter } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
 
 export default function AdminLayout({
@@ -15,24 +15,15 @@ export default function AdminLayout({
 
   useEffect(() => {
     if (!loading && !user) {
-      // If loading is finished and user is not logged in, redirect to login page
       const currentPath = typeof window !== 'undefined' ? window.location.pathname + window.location.search : '';
       router.replace(`/login?redirect=${encodeURIComponent(currentPath)}`);
+    } else if (!loading && user && !isAdmin) {
+      router.replace('/home');
     }
-  }, [user, loading, router]);
+  }, [user, loading, isAdmin, router]);
 
-  if (loading) {
+  if (loading || !user || !isAdmin) {
     return <AdminDashboardSkeleton />;
-  }
-
-  // If not logged in, show skeleton while redirecting in useEffect
-  if (!user) {
-    return <AdminDashboardSkeleton />;
-  }
-
-  // If logged in but not an admin, trigger not-found
-  if (!isAdmin) {
-    notFound();
   }
 
   return <>{children}</>;

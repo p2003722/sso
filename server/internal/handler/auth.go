@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -24,12 +23,31 @@ import (
 
 // AuthHandler handles authentication endpoints.
 type AuthHandler struct {
-	authService  *service.AuthService
-	tokenService *service.TokenService
-	emailService *service.EmailService
-	smsService   *service.SMSService
-	db           *gorm.DB
-	cfg          *config.Config
+	authService      *service.AuthService
+	tokenService     *service.TokenService
+	emailService     *service.EmailService
+	smsService       *service.SMSService
+	turnstileService *service.TurnstileService
+	db               *gorm.DB
+	cfg              *config.Config
+}
+
+// SetTurnstileService 注入 Cloudflare Turnstile 人机验证服务。
+func (h *AuthHandler) SetTurnstileService(ts *service.TurnstileService) {
+	h.turnstileService = ts
+}
+
+// GetCaptchaConfig 处理 GET /api/auth/captcha-config，返回前端所需的非敏感人机验证配置。
+func (h *AuthHandler) GetCaptchaConfig(w http.ResponseWriter, r *http.Request) {
+	if h.turnstileService == nil {
+		writeJSON(w, http.StatusOK, service.PublicTurnstileConfig{
+			Enabled:    false,
+			Mode:       service.TurnstileModeOff,
+			Appearance: service.TurnstileAppearanceInteractionOnly,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, h.turnstileService.GetPublicConfig())
 }
 
 // NewAuthHandler creates a new AuthHandler.
@@ -82,16 +100,27 @@ func (h *AuthHandler) getOrSetDeviceID(w http.ResponseWriter, r *http.Request) s
 // Register handles POST /api/auth/register.
 func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Email       string `json:"email"`
-		Password    string `json:"password"`
-		Username    string `json:"username"`
-		DisplayName string `json:"display_name"`
-		AvatarData  string `json:"avatar_data"`
-		Redirect    string `json:"redirect"`
+		Email          string `json:"email"`
+		Password       string `json:"password"`
+		Username       string `json:"username"`
+		DisplayName    string `json:"display_name"`
+		AvatarData     string `json:"avatar_data"`
+		Redirect       string `json:"redirect"`
+		TurnstileToken string `json:"turnstile_token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
 		return
+	}
+
+	if h.turnstileService != nil {
+		if err := h.turnstileService.Verify(r.Context(), req.TurnstileToken, "register", ExtractIP(r)); err != nil {
+			writeJSON(w, http.StatusForbidden, map[string]string{
+				"error": err.Error(),
+				"code":  "CAPTCHA_REQUIRED",
+			})
+			return
+		}
 	}
 
 	if req.Username == "" || req.Password == "" {
@@ -229,9 +258,10 @@ func maskIdentifierHint(raw string) string {
 // Login handles POST /api/auth/login.
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
-		Redirect string `json:"redirect"`
+		Email          string `json:"email"`
+		Password       string `json:"password"`
+		Redirect       string `json:"redirect"`
+		TurnstileToken string `json:"turnstile_token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
@@ -245,6 +275,18 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 
 	startedAt := time.Now()
 	defer h.enforceAuthTiming(r, startedAt)
+
+	clientIP := ExtractIP(r)
+	if h.turnstileService != nil && h.turnstileService.IsRequiredForLogin(req.Email, clientIP) {
+		if err := h.turnstileService.Verify(r.Context(), req.TurnstileToken, "login", clientIP); err != nil {
+			writeJSON(w, http.StatusForbidden, map[string]interface{}{
+				"error":            err.Error(),
+				"code":             "CAPTCHA_REQUIRED",
+				"captcha_required": true,
+			})
+			return
+		}
+	}
 
 	deviceID := h.getOrSetDeviceID(w, r)
 	app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, req.Redirect)
@@ -289,12 +331,16 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 			})
 			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": service.ErrIPTemporarilyBlocked.Error()})
 		case errors.Is(err, service.ErrUserNotFound), errors.Is(err, service.ErrInvalidPassword):
-			h.authService.LogAudit(auditUserID, "login_failed", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			h.authService.LogAudit(auditUserID, "login_failed", clientIP, r.UserAgent(), map[string]interface{}{
 				"reason":          "invalid_credentials",
 				"device_id":       deviceID,
 				"identifier_hint": maskIdentifierHint(req.Email),
 			})
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "用户名或密码错误"})
+			nextCaptchaReq := h.turnstileService != nil && h.turnstileService.IsRequiredForLogin(req.Email, clientIP)
+			writeJSON(w, http.StatusUnauthorized, map[string]interface{}{
+				"error":            "用户名或密码错误",
+				"captcha_required": nextCaptchaReq,
+			})
 		case errors.Is(err, service.ErrUserDisabled):
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "账号已被停用/禁用"})
 		case errors.Is(err, service.ErrAccountLocked):
@@ -563,9 +609,12 @@ func (h *AuthHandler) LoginWithCode(w http.ResponseWriter, r *http.Request) {
 // SendCode handles POST /api/auth/send-code.
 func (h *AuthHandler) SendCode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Target     string `json:"target"`
-		Type       string `json:"type"`
-		Identifier string `json:"identifier"`
+		Target         string `json:"target"`
+		Type           string `json:"type"`
+		Identifier     string `json:"identifier"`
+		TurnstileToken string `json:"turnstile_token"`
+		UserID         string `json:"user_id"`
+		TempToken      string `json:"temp_token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
@@ -575,10 +624,37 @@ func (h *AuthHandler) SendCode(w http.ResponseWriter, r *http.Request) {
 	req.Target = strings.TrimSpace(req.Target)
 	req.Type = strings.TrimSpace(req.Type)
 	req.Identifier = strings.TrimSpace(req.Identifier)
+	req.UserID = strings.TrimSpace(req.UserID)
+	req.TempToken = strings.TrimSpace(req.TempToken)
 
 	if req.Target == "" || req.Type == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "目标和类型参数均不能为空"})
 		return
+	}
+
+	// 允许强制 2FA 初始化流程凭合法未过期的 user_id + temp_token 发送绑定验证码（兼容未登录及多账号追加态）
+	isBind2FAWithTempToken := (req.Type == "sms_bind_2fa" || req.Type == "email_bind_2fa") && req.TempToken != ""
+	if isBind2FAWithTempToken {
+		deviceID := h.getOrSetDeviceID(w, r)
+		if _, status, errMsg := h.verifyTempTokenFor2FA(req.UserID, req.TempToken, deviceID); status != 0 {
+			writeJSON(w, status, map[string]string{"error": errMsg})
+			return
+		}
+	} else if middleware.UserFromContext(r.Context()) == nil {
+		// 未登录态仅允许发送登录验证码并强制校验 Turnstile，封堵借绑定/注销类型盗刷陌生手机号的漏洞
+		if req.Type != "sms_login" && req.Type != "email_login" {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "请先登录后再执行此操作"})
+			return
+		}
+		if h.turnstileService != nil {
+			if err := h.turnstileService.Verify(r.Context(), req.TurnstileToken, "send_code", ExtractIP(r)); err != nil {
+				writeJSON(w, http.StatusForbidden, map[string]string{
+					"error": err.Error(),
+					"code":  "CAPTCHA_REQUIRED",
+				})
+				return
+			}
+		}
 	}
 
 	if status, errMsg := h.validateLoginCodeTarget(req.Target, req.Type, req.Identifier); status != 0 {
@@ -1130,20 +1206,23 @@ func (h *AuthHandler) Identify(w http.ResponseWriter, r *http.Request) {
 		displayLabel = identifier
 	}
 
+	captchaReq := h.turnstileService != nil && h.turnstileService.IsRequiredForLogin(identifier, ExtractIP(r))
+
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"exists":        true,
-		"identifier":    identifier,
-		"display_label": displayLabel,
-		"display_name":  user.DisplayName,
-		"avatar_url":    user.AvatarURL,
-		"has_passkey":   passkeyCount > 0,
-		"has_password":  user.PasswordHash != "",
-		"has_email":     user.Email != "",
-		"has_phone":     user.Phone != "",
-		"masked_email":  MaskEmail(user.Email),
-		"masked_phone":  MaskPhone(user.Phone),
-		"email_mask":    BuildEmailMaskParts(user.Email),
-		"phone_mask":    BuildPhoneMaskParts(user.Phone),
+		"exists":           true,
+		"identifier":       identifier,
+		"display_label":    displayLabel,
+		"display_name":     user.DisplayName,
+		"avatar_url":       user.AvatarURL,
+		"has_passkey":      passkeyCount > 0,
+		"has_password":     user.PasswordHash != "",
+		"has_email":        user.Email != "",
+		"has_phone":        user.Phone != "",
+		"masked_email":     MaskEmail(user.Email),
+		"masked_phone":     MaskPhone(user.Phone),
+		"email_mask":       BuildEmailMaskParts(user.Email),
+		"phone_mask":       BuildPhoneMaskParts(user.Phone),
+		"captcha_required": captchaReq,
 	})
 }
 
@@ -1222,7 +1301,8 @@ func (h *AuthHandler) RecoverAccount(w http.ResponseWriter, r *http.Request) {
 // ForgotPassword handles POST /api/auth/forgot-password.
 func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Email string `json:"email"`
+		Email          string `json:"email"`
+		TurnstileToken string `json:"turnstile_token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
@@ -1232,6 +1312,16 @@ func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	if req.Email == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "邮箱不能为空"})
 		return
+	}
+
+	if h.turnstileService != nil {
+		if err := h.turnstileService.Verify(r.Context(), req.TurnstileToken, "send_code", ExtractIP(r)); err != nil {
+			writeJSON(w, http.StatusForbidden, map[string]string{
+				"error": err.Error(),
+				"code":  "CAPTCHA_REQUIRED",
+			})
+			return
+		}
 	}
 
 	startedAt := time.Now()
@@ -1298,10 +1388,11 @@ func (h *AuthHandler) InitForgotPassword(w http.ResponseWriter, r *http.Request)
 // SendForgotPasswordCode handles POST /api/auth/forgot-password/send-code.
 func (h *AuthHandler) SendForgotPasswordCode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		UserID    string `json:"user_id"`
-		TempToken string `json:"temp_token"`
-		Method    string `json:"method"` // "phone" | "email"
-		Target    string `json:"target"`
+		UserID         string `json:"user_id"`
+		TempToken      string `json:"temp_token"`
+		Method         string `json:"method"` // "phone" | "email"
+		Target         string `json:"target"`
+		TurnstileToken string `json:"turnstile_token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
@@ -1317,6 +1408,16 @@ func (h *AuthHandler) SendForgotPasswordCode(w http.ResponseWriter, r *http.Requ
 	if target == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请先补全已绑定的联系方式"})
 		return
+	}
+
+	if h.turnstileService != nil {
+		if err := h.turnstileService.Verify(r.Context(), req.TurnstileToken, "send_code", ExtractIP(r)); err != nil {
+			writeJSON(w, http.StatusForbidden, map[string]string{
+				"error": err.Error(),
+				"code":  "CAPTCHA_REQUIRED",
+			})
+			return
+		}
 	}
 
 	deviceID := h.getOrSetDeviceID(w, r)
@@ -1536,6 +1637,32 @@ func (h *AuthHandler) Verify2FA(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// verifyTempTokenFor2FA 统一校验两步验证流程中的临时凭证与设备指纹，防止多账号切换串号。
+func (h *AuthHandler) verifyTempTokenFor2FA(userID, tempToken, deviceID string) (*database.User, int, string) {
+	userID = strings.TrimSpace(userID)
+	tempToken = strings.TrimSpace(tempToken)
+	if userID == "" || tempToken == "" {
+		return nil, http.StatusBadRequest, "参数不足"
+	}
+
+	rawTempToken, validToken := h.authService.VerifyTokenWithDeviceID(tempToken, deviceID)
+	if !validToken {
+		return nil, http.StatusUnauthorized, "安全验证环境已变更，请重新登录"
+	}
+
+	h256 := sha256.Sum256([]byte(rawTempToken))
+	tokenHash := hex.EncodeToString(h256[:])
+
+	var user database.User
+	if err := h.db.First(&user, "id = ? AND two_factor_temp_token = ?", userID, tokenHash).Error; err != nil {
+		return nil, http.StatusUnauthorized, "无效的会话令牌"
+	}
+	if user.TwoFactorTempTokenExpiresAt == nil || time.Now().After(*user.TwoFactorTempTokenExpiresAt) {
+		return nil, http.StatusUnauthorized, "会话令牌已过期，请重新登录"
+	}
+	return &user, 0, ""
+}
+
 // Init2FASetup handles POST /api/user/2fa/setup-init.
 func (h *AuthHandler) Init2FASetup(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -1551,12 +1678,18 @@ func (h *AuthHandler) Init2FASetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	req.UserID = strings.TrimSpace(req.UserID)
+	req.TempToken = strings.TrimSpace(req.TempToken)
+
 	var userID string
 	var tempToken string
 	deviceID := h.getOrSetDeviceID(w, r)
 
-	currentUser := middleware.UserFromContext(r.Context())
-	if currentUser != nil {
+	// 显式携带 temp_token 时优先按临时凭证锁定目标账号，避免 add_account 模式下误操作已登录账号
+	if req.TempToken != "" {
+		userID = req.UserID
+		tempToken = req.TempToken
+	} else if currentUser := middleware.UserFromContext(r.Context()); currentUser != nil {
 		userID = currentUser.ID
 		// 已登录用户进行敏感操作必须先验证身份
 		if err := h.authService.VerifySecurityAction(userID, req.Password, req.VerifyMethod, req.VerifyCode, req.VerifyToken, deviceID); err != nil {
@@ -1599,11 +1732,16 @@ func (h *AuthHandler) Confirm2FASetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	req.UserID = strings.TrimSpace(req.UserID)
+	req.TempToken = strings.TrimSpace(req.TempToken)
+
 	var userID string
 	var tempToken string
 
-	currentUser := middleware.UserFromContext(r.Context())
-	if currentUser != nil {
+	if req.TempToken != "" {
+		userID = req.UserID
+		tempToken = req.TempToken
+	} else if currentUser := middleware.UserFromContext(r.Context()); currentUser != nil {
 		userID = currentUser.ID
 	} else {
 		userID = req.UserID
@@ -1666,57 +1804,47 @@ func (h *AuthHandler) ConfirmPhone2FASetup(w http.ResponseWriter, r *http.Reques
 		Code      string `json:"code"`
 		UserID    string `json:"user_id"`
 		TempToken string `json:"temp_token"`
+		Redirect  string `json:"redirect"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
 		return
 	}
 
-	var userID string
-	var tempToken string
+	req.Phone = strings.TrimSpace(req.Phone)
+	req.Code = strings.TrimSpace(req.Code)
+	req.UserID = strings.TrimSpace(req.UserID)
+	req.TempToken = strings.TrimSpace(req.TempToken)
 
-	currentUser := middleware.UserFromContext(r.Context())
-	if currentUser != nil {
-		userID = currentUser.ID
+	useTempToken := req.TempToken != ""
+	var userID string
+	var user database.User
+
+	if useTempToken {
+		deviceID := h.getOrSetDeviceID(w, r)
+		verifiedUser, status, errMsg := h.verifyTempTokenFor2FA(req.UserID, req.TempToken, deviceID)
+		if status != 0 {
+			writeJSON(w, status, map[string]string{"error": errMsg})
+			return
+		}
+		user = *verifiedUser
+		userID = user.ID
 	} else {
-		userID = req.UserID
-		tempToken = req.TempToken
+		currentUser := middleware.UserFromContext(r.Context())
+		if currentUser == nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "缺少临时验证凭证"})
+			return
+		}
+		userID = currentUser.ID
+		if err := h.db.First(&user, "id = ?", userID).Error; err != nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "用户不存在"})
+			return
+		}
 	}
 
 	if userID == "" || req.Phone == "" || req.Code == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "参数不足"})
 		return
-	}
-
-	var user database.User
-	err := h.db.First(&user, "id = ?", userID).Error
-	if err != nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "用户不存在"})
-		return
-	}
-
-	// 1. 验证 temp_token
-	if currentUser == nil {
-		if tempToken == "" {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "缺少临时验证凭证"})
-			return
-		}
-		deviceID := h.getOrSetDeviceID(w, r)
-		rawTempToken, validToken := h.authService.VerifyTokenWithDeviceID(tempToken, deviceID)
-		if !validToken {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "安全验证环境已变更，请重新登录"})
-			return
-		}
-		h256 := sha256.Sum256([]byte(rawTempToken))
-		tokenHash := hex.EncodeToString(h256[:])
-		if user.TwoFactorTempToken == "" || user.TwoFactorTempToken != tokenHash {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "无效的会话令牌"})
-			return
-		}
-		if user.TwoFactorTempTokenExpiresAt == nil || time.Now().After(*user.TwoFactorTempTokenExpiresAt) {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "会话令牌已过期，请重新登录"})
-			return
-		}
 	}
 
 	// 2. 校验验证码
@@ -1728,11 +1856,11 @@ func (h *AuthHandler) ConfirmPhone2FASetup(w http.ResponseWriter, r *http.Reques
 	// 3. 更新用户状态：绑定手机号，并开启两步验证
 	now := time.Now()
 	updates := map[string]interface{}{
-		"phone": req.Phone,
-		"phone_verified": true,
-		"phone_bound_at": &now,
-		"two_factor_enabled": true,
-		"two_factor_temp_token": "",
+		"phone":                            req.Phone,
+		"phone_verified":                   true,
+		"phone_bound_at":                   &now,
+		"two_factor_enabled":               true,
+		"two_factor_temp_token":            "",
 		"two_factor_temp_token_expires_at": nil,
 	}
 	if err := h.db.Model(&user).Updates(updates).Error; err != nil {
@@ -1750,10 +1878,10 @@ func (h *AuthHandler) ConfirmPhone2FASetup(w http.ResponseWriter, r *http.Reques
 	h.authService.LogAudit(userID, "bind_phone", ExtractIP(r), r.UserAgent(), map[string]interface{}{"phone": req.Phone})
 	h.authService.LogAudit(userID, "enable_2fa", ExtractIP(r), r.UserAgent(), nil)
 
-	// 4. 如果是登录过程，生成 Session 并按流态写入 Cookie
-	if currentUser == nil {
+	// 4. 如果是登录或追加多账号过程，生成 Session 并按流态写入 Cookie
+	if useTempToken {
 		deviceID := h.getOrSetDeviceID(w, r)
-		app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, "")
+		app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, req.Redirect)
 		sessOpts := buildSessionCreateOptions(app, platform, isAppFlow)
 		session, err := h.authService.CreateSessionWithOptions(userID, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 		if err != nil {
@@ -1789,57 +1917,47 @@ func (h *AuthHandler) ConfirmEmail2FASetup(w http.ResponseWriter, r *http.Reques
 		Code      string `json:"code"`
 		UserID    string `json:"user_id"`
 		TempToken string `json:"temp_token"`
+		Redirect  string `json:"redirect"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
 		return
 	}
 
-	var userID string
-	var tempToken string
+	req.Email = strings.TrimSpace(req.Email)
+	req.Code = strings.TrimSpace(req.Code)
+	req.UserID = strings.TrimSpace(req.UserID)
+	req.TempToken = strings.TrimSpace(req.TempToken)
 
-	currentUser := middleware.UserFromContext(r.Context())
-	if currentUser != nil {
-		userID = currentUser.ID
+	useTempToken := req.TempToken != ""
+	var userID string
+	var user database.User
+
+	if useTempToken {
+		deviceID := h.getOrSetDeviceID(w, r)
+		verifiedUser, status, errMsg := h.verifyTempTokenFor2FA(req.UserID, req.TempToken, deviceID)
+		if status != 0 {
+			writeJSON(w, status, map[string]string{"error": errMsg})
+			return
+		}
+		user = *verifiedUser
+		userID = user.ID
 	} else {
-		userID = req.UserID
-		tempToken = req.TempToken
+		currentUser := middleware.UserFromContext(r.Context())
+		if currentUser == nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "缺少临时验证凭证"})
+			return
+		}
+		userID = currentUser.ID
+		if err := h.db.First(&user, "id = ?", userID).Error; err != nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "用户不存在"})
+			return
+		}
 	}
 
 	if userID == "" || req.Email == "" || req.Code == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "参数不足"})
 		return
-	}
-
-	var user database.User
-	err := h.db.First(&user, "id = ?", userID).Error
-	if err != nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "用户不存在"})
-		return
-	}
-
-	// 1. 验证 temp_token
-	if currentUser == nil {
-		if tempToken == "" {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "缺少临时验证凭证"})
-			return
-		}
-		deviceID := h.getOrSetDeviceID(w, r)
-		rawTempToken, validToken := h.authService.VerifyTokenWithDeviceID(tempToken, deviceID)
-		if !validToken {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "安全验证环境已变更，请重新登录"})
-			return
-		}
-		h256 := sha256.Sum256([]byte(rawTempToken))
-		tokenHash := hex.EncodeToString(h256[:])
-		if user.TwoFactorTempToken == "" || user.TwoFactorTempToken != tokenHash {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "无效的会话令牌"})
-			return
-		}
-		if user.TwoFactorTempTokenExpiresAt == nil || time.Now().After(*user.TwoFactorTempTokenExpiresAt) {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "会话令牌已过期，请重新登录"})
-			return
-		}
 	}
 
 	// 2. 校验验证码
@@ -1851,11 +1969,11 @@ func (h *AuthHandler) ConfirmEmail2FASetup(w http.ResponseWriter, r *http.Reques
 	// 3. 更新用户状态：绑定邮箱，并开启两步验证
 	now := time.Now()
 	updates := map[string]interface{}{
-		"email": req.Email,
-		"email_verified": true,
-		"email_bound_at": &now,
-		"two_factor_enabled": true,
-		"two_factor_temp_token": "",
+		"email":                            req.Email,
+		"email_verified":                   true,
+		"email_bound_at":                   &now,
+		"two_factor_enabled":               true,
+		"two_factor_temp_token":            "",
 		"two_factor_temp_token_expires_at": nil,
 	}
 	if err := h.db.Model(&user).Updates(updates).Error; err != nil {
@@ -1873,10 +1991,10 @@ func (h *AuthHandler) ConfirmEmail2FASetup(w http.ResponseWriter, r *http.Reques
 	h.authService.LogAudit(userID, "bind_email", ExtractIP(r), r.UserAgent(), map[string]interface{}{"email": req.Email})
 	h.authService.LogAudit(userID, "enable_2fa", ExtractIP(r), r.UserAgent(), nil)
 
-	// 4. 如果是登录过程，生成 Session 并按流态写入 Cookie
-	if currentUser == nil {
+	// 4. 如果是登录或追加多账号过程，生成 Session 并按流态写入 Cookie
+	if useTempToken {
 		deviceID := h.getOrSetDeviceID(w, r)
-		app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, "")
+		app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, req.Redirect)
 		sessOpts := buildSessionCreateOptions(app, platform, isAppFlow)
 		session, err := h.authService.CreateSessionWithOptions(userID, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 		if err != nil {
@@ -1950,44 +2068,27 @@ func (h *AuthHandler) Disable2FA(w http.ResponseWriter, r *http.Request) {
 // Get2FAMethods handles GET /api/auth/2fa/methods.
 func (h *AuthHandler) Get2FAMethods(w http.ResponseWriter, r *http.Request) {
 	var user database.User
+	queryUserID := strings.TrimSpace(r.URL.Query().Get("user_id"))
+	queryTempToken := strings.TrimSpace(r.URL.Query().Get("temp_token"))
 	currentUser := middleware.UserFromContext(r.Context())
 
-	if currentUser != nil {
+	if queryTempToken != "" {
+		deviceID := h.getOrSetDeviceID(w, r)
+		verifiedUser, status, errMsg := h.verifyTempTokenFor2FA(queryUserID, queryTempToken, deviceID)
+		if status != 0 {
+			writeJSON(w, status, map[string]string{"error": errMsg})
+			return
+		}
+		user = *verifiedUser
+	} else if currentUser != nil {
 		err := h.db.First(&user, "id = ?", currentUser.ID).Error
 		if err != nil {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "用户不存在"})
 			return
 		}
 	} else {
-		userID := r.URL.Query().Get("user_id")
-		tempToken := r.URL.Query().Get("temp_token")
-
-		if userID == "" || tempToken == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "参数不足"})
-			return
-		}
-
-		deviceID := h.getOrSetDeviceID(w, r)
-		rawTempToken, validToken := h.authService.VerifyTokenWithDeviceID(tempToken, deviceID)
-		if !validToken {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "安全验证环境已变更，请重新登录"})
-			return
-		}
-
-		h256 := sha256.Sum256([]byte(rawTempToken))
-		tokenHash := hex.EncodeToString(h256[:])
-
-		log.Printf("[DEBUG] Get2FAMethods: userID=%s, tempToken=%s, deviceID=%s, rawTempToken=%s, validToken=%t, tokenHash=%s", userID, tempToken, deviceID, rawTempToken, validToken, tokenHash)
-
-		err := h.db.First(&user, "id = ? AND two_factor_temp_token = ?", userID, tokenHash).Error
-		if err != nil {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "无效的会话令牌"})
-			return
-		}
-		if user.TwoFactorTempTokenExpiresAt == nil || time.Now().After(*user.TwoFactorTempTokenExpiresAt) {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "会话令牌已过期，请重新登录"})
-			return
-		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "参数不足"})
+		return
 	}
 
 	var methods []string
@@ -2050,48 +2151,39 @@ func (h *AuthHandler) Send2FACode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	req.UserID = strings.TrimSpace(req.UserID)
+	req.TempToken = strings.TrimSpace(req.TempToken)
+
 	if req.Method == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证方式不能为空"})
 		return
 	}
 
+	useTempToken := req.TempToken != ""
 	var user database.User
 	currentUser := middleware.UserFromContext(r.Context())
 
-	if currentUser != nil {
+	if useTempToken {
+		deviceID := h.getOrSetDeviceID(w, r)
+		verifiedUser, status, errMsg := h.verifyTempTokenFor2FA(req.UserID, req.TempToken, deviceID)
+		if status != 0 {
+			writeJSON(w, status, map[string]string{"error": errMsg})
+			return
+		}
+		user = *verifiedUser
+	} else if currentUser != nil {
 		err := h.db.First(&user, "id = ?", currentUser.ID).Error
 		if err != nil {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "用户不存在"})
 			return
 		}
 	} else {
-		if req.UserID == "" || req.TempToken == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "参数不足"})
-			return
-		}
-
-		deviceID := h.getOrSetDeviceID(w, r)
-		rawTempToken, validToken := h.authService.VerifyTokenWithDeviceID(req.TempToken, deviceID)
-		if !validToken {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "安全验证环境已变更，请重新登录"})
-			return
-		}
-
-		h256 := sha256.Sum256([]byte(rawTempToken))
-		tokenHash := hex.EncodeToString(h256[:])
-		err := h.db.First(&user, "id = ? AND two_factor_temp_token = ?", req.UserID, tokenHash).Error
-		if err != nil {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "无效的会话令牌"})
-			return
-		}
-		if user.TwoFactorTempTokenExpiresAt == nil || time.Now().After(*user.TwoFactorTempTokenExpiresAt) {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "会话令牌已过期，请重新登录"})
-			return
-		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "参数不足"})
+		return
 	}
 
 	target := strings.TrimSpace(req.Target)
-	if currentUser == nil && target == "" {
+	if useTempToken && target == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请先补全已绑定的联系方式"})
 		return
 	}
@@ -2135,42 +2227,31 @@ func (h *AuthHandler) Enable2FA(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		UserID    string `json:"user_id"`
 		TempToken string `json:"temp_token"`
+		Redirect  string `json:"redirect"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 
-	var userID string
-	var tempToken string
+	req.UserID = strings.TrimSpace(req.UserID)
+	req.TempToken = strings.TrimSpace(req.TempToken)
 
-	currentUser := middleware.UserFromContext(r.Context())
-	if currentUser != nil {
-		userID = currentUser.ID
-	} else {
-		userID = req.UserID
-		tempToken = req.TempToken
-	}
-
-	if userID == "" {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未授权或参数不足"})
-		return
-	}
-
-	// Fetch user
+	useTempToken := req.TempToken != ""
 	var user database.User
-	if tempToken != "" {
+
+	if useTempToken {
 		deviceID := h.getOrSetDeviceID(w, r)
-		rawTempToken, validToken := h.authService.VerifyTokenWithDeviceID(tempToken, deviceID)
-		if !validToken {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "安全验证环境已变更，请重新登录"})
+		verifiedUser, status, errMsg := h.verifyTempTokenFor2FA(req.UserID, req.TempToken, deviceID)
+		if status != 0 {
+			writeJSON(w, status, map[string]string{"error": errMsg})
 			return
 		}
-		h256 := sha256.Sum256([]byte(rawTempToken))
-		tokenHash := hex.EncodeToString(h256[:])
-		if err := h.db.First(&user, "id = ? AND two_factor_temp_token = ?", userID, tokenHash).Error; err != nil {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "无效的会话令牌"})
-			return
-		}
+		user = *verifiedUser
 	} else {
-		if err := h.db.First(&user, "id = ?", userID).Error; err != nil {
+		currentUser := middleware.UserFromContext(r.Context())
+		if currentUser == nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未授权或参数不足"})
+			return
+		}
+		if err := h.db.First(&user, "id = ?", currentUser.ID).Error; err != nil {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "用户不存在"})
 			return
 		}
@@ -2194,9 +2275,9 @@ func (h *AuthHandler) Enable2FA(w http.ResponseWriter, r *http.Request) {
 	h.authService.LogAudit(user.ID, "enable_2fa", ExtractIP(r), r.UserAgent(), nil)
 
 	// If tempToken was used, create session and log in the user
-	if tempToken != "" {
+	if useTempToken {
 		deviceID := h.getOrSetDeviceID(w, r)
-		app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, "")
+		app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, req.Redirect)
 		sessOpts := buildSessionCreateOptions(app, platform, isAppFlow)
 		session, err := h.authService.CreateSessionWithOptions(user.ID, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 		if err != nil {

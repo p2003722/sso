@@ -100,14 +100,18 @@ func main() {
 	aiopsService := service.NewAIOpsService(db, cfg)
 	llmService := service.NewLLMService(db, cfg.EncryptionKey)
 	paygateService := service.NewPayGateService(db, cfg)
+	turnstileService := service.NewTurnstileService(db, cfg.Turnstile, cfg.FrontendURL, cfg.AppEnv == "development")
+	turnstileService.SetEncryptionKey(cfg.EncryptionKey)
 
 	// Initialize handlers
 	authHandler := handler.NewAuthHandler(authService, tokenService, emailService, smsService, db, cfg)
+	authHandler.SetTurnstileService(turnstileService)
 	socialHandler := handler.NewSocialHandler(authService, tokenService, oauthService, db, cfg)
 	userHandler := handler.NewUserHandler(userService, sessionService, emailService, smsService, authService, ipService, tokenService, db, cfg)
 	oauthHandler := handler.NewOAuthHandler(oauthService, tokenService, authService, db, cfg)
 	adminHandler := handler.NewAdminHandler(userService, oauthService, miniappService, db, cfg, ipService, tokenService, authService)
 	adminHandler.SetSMSService(smsService)
+	adminHandler.SetEmailService(emailService)
 	passkeyHandler := handler.NewPasskeyHandler(passkeyService, authService, db, cfg)
 	miniappHandler := handler.NewMiniappHandler(authService, tokenService, oauthService, userService, miniappService, db, cfg)
 	verifyHandler := handler.NewVerifyHandler(db)
@@ -490,4 +494,15 @@ func seedSystemSettings(db *gorm.DB, cfg *config.Config) {
 	seedSystemSetting(db, service.SettingLLMEnabled, "false")
 	seedSystemSetting(db, service.SettingLLMBaseURL, "https://api.openai.com/v1")
 	seedSystemSetting(db, service.SettingLLMModel, "")
+
+	// Cloudflare Turnstile 人机安全验证默认配置（密钥在管理端以 ENC: 密文保存）
+	seedSystemSetting(db, service.SettingTurnstileMode, cfg.Turnstile.Mode)
+	seedSystemSetting(db, service.SettingTurnstileSiteKey, cfg.Turnstile.SiteKey)
+	if cfg.Turnstile.SecretKey != "" && len(cfg.EncryptionKey) > 0 {
+		seedSystemSetting(db, service.SettingTurnstileSecretKey, service.EncryptSecretWithKey(cfg.EncryptionKey, cfg.Turnstile.SecretKey))
+	} else {
+		seedSystemSetting(db, service.SettingTurnstileSecretKey, cfg.Turnstile.SecretKey)
+	}
+	seedSystemSetting(db, service.SettingTurnstileAppearance, cfg.Turnstile.Appearance)
+	seedSystemSetting(db, service.SettingTurnstileHostnames, cfg.Turnstile.Hostnames)
 }

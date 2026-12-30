@@ -64,9 +64,9 @@ export default function AccountPopover({
   const { rendered, state } = useAnimatedOpen(open, 150);
   const themeMode = useSyncExternalStore(subscribeTheme, getThemeMode, getServerThemeMode);
 
-  // 常驻初始化外观主题与跟随系统深浅色变化（即使弹窗未展开也实时生效）
+  // 常驻初始化外观主题与跟随系统深浅色变化（不盲写 localStorage 覆盖其他标签页）
   useEffect(() => {
-    persistThemeMode(getThemeMode());
+    applyThemeMode(getThemeMode());
   }, []);
 
   useEffect(() => {
@@ -79,7 +79,6 @@ export default function AccountPopover({
 
   const displayName = user?.display_name || user?.username || '当前用户';
   const secondaryLine = user?.email || (user?.username ? `@${user.username}` : '');
-  const initials = displayName.slice(0, 1).toUpperCase();
 
   const otherAccounts = accounts.filter((acc) => acc.user_id !== user?.id && !acc.is_active);
   const hasMultipleAccounts = accounts.length >= 2;
@@ -174,13 +173,7 @@ export default function AccountPopover({
         )}
       >
         <span className="inline-flex h-9 w-9 overflow-hidden rounded-full">
-          {user?.avatar_url ? (
-            <img src={user.avatar_url} alt={displayName} className="h-full w-full object-cover" />
-          ) : (
-            <span className="inline-flex h-full w-full items-center justify-center bg-[var(--ink-btn)] text-[13.5px] font-medium text-[var(--on-ink-btn)]">
-              {initials}
-            </span>
-          )}
+          <Avatar src={user?.avatar_url} name={displayName} size="sm" className="!h-9 !w-9 border-0" />
         </span>
       </button>
 
@@ -222,17 +215,7 @@ export default function AccountPopover({
                 >
                   <div className="rounded-full bg-[var(--bg-surface)] p-[2px]">
                     <div className="h-[52px] w-[52px] overflow-hidden rounded-full bg-[var(--bg-sunken)]">
-                      {user?.avatar_url ? (
-                        <img
-                          src={user.avatar_url}
-                          alt={displayName}
-                          className="block h-full w-full object-cover"
-                        />
-                      ) : (
-                        <span className="inline-flex h-full w-full items-center justify-center bg-[var(--ink-btn)] text-[20px] font-medium text-[var(--on-ink-btn)]">
-                          {initials}
-                        </span>
-                      )}
+                      <Avatar src={user?.avatar_url} name={displayName} size="md" className="!h-[52px] !w-[52px] border-0 !text-[20px]" />
                     </div>
                   </div>
                 </div>
@@ -359,6 +342,31 @@ export default function AccountPopover({
                   </span>
                 </button>
 
+                {hasMultipleAccounts && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={async () => {
+                      if (isBusy) return;
+                      setBusyAction('logout-current');
+                      try {
+                        await onLogoutOne(user?.id);
+                        setOpen(false);
+                      } finally {
+                        setBusyAction(null);
+                      }
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-3.5 px-5 py-3 text-left text-[14px] font-medium text-[var(--ink-1)] transition-colors hover:bg-[var(--bg-canvas)]/75 disabled:pointer-events-none disabled:opacity-50"
+                  >
+                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center text-[var(--ink-2)]">
+                      <Icon icon="lucide:user-minus" width={17} height={17} />
+                    </span>
+                    <span>
+                      {busyAction === 'logout-current' ? '正在退出…' : '退出当前账号'}
+                    </span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   disabled={isBusy}
@@ -392,7 +400,6 @@ export default function AccountPopover({
                 value={themeMode}
                 onChange={(next) => {
                   persistThemeMode(next);
-                  window.dispatchEvent(new Event('sso:theme-change'));
                 }}
                 options={[
                   { key: 'light', label: '浅色', icon: <Icon icon="lucide:sun" width={12} height={12} /> },

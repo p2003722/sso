@@ -62,17 +62,19 @@ export function setupFetchInterceptor() {
         urlStr = input.url;
       }
 
-      // 解析 pathname 与 query
+      // 解析 pathname 与 query，并严格校验同源，避免向第三方跨域接口注入签名头
       let pathname = urlStr;
       let queryStr = '';
+      let isSameOrigin = true;
 
       if (urlStr.startsWith('http://') || urlStr.startsWith('https://')) {
         try {
           const parsed = new URL(urlStr);
+          isSameOrigin = parsed.origin === window.location.origin;
           pathname = parsed.pathname;
           queryStr = parsed.search;
         } catch {
-          // ignore
+          isSameOrigin = false;
         }
       } else {
         const qIdx = urlStr.indexOf('?');
@@ -82,8 +84,8 @@ export function setupFetchInterceptor() {
         }
       }
 
-      // 仅对以 /api/ 开头且不在白名单中的请求处理预取复用与注入加签
-      if (pathname.startsWith('/api/') && !isWhitelisted(pathname)) {
+      // 仅对同源 /api/ 且不在白名单中的请求处理预取复用与注入加签
+      if (isSameOrigin && pathname.startsWith('/api/') && !isWhitelisted(pathname)) {
         const reqMethod = (init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
         if (reqMethod === 'GET' || reqMethod === 'HEAD') {
           if (reqMethod === 'GET') {
@@ -99,17 +101,25 @@ export function setupFetchInterceptor() {
           clearPrefetchPool();
         }
 
-        const rawBodyData: unknown = init?.body || (input instanceof Request ? input.body : null);
-        // 若为 FormData 格式的大文件上传，直接放行，避免摘要不匹配与流式破坏
-        if (rawBodyData instanceof FormData) {
+        const headers = new Headers(init?.headers || (input instanceof Request ? input.headers : {}));
+        const contentType = (headers.get('Content-Type') || '').toLowerCase();
+        const rawBodyData: unknown = init?.body ?? null;
+        // FormData 或显式 multipart/form-data 直接放行，避免摘要不匹配与破坏 boundary
+        if (rawBodyData instanceof FormData || contentType.includes('multipart/form-data')) {
           return originalFetch.call(this, input, init);
         }
 
-        const headers = new Headers(init?.headers || (input instanceof Request ? input.headers : {}));
-
         // 如果调用方已经显式提供了 X-Signature，不重复加签
         if (!headers.has('X-Signature')) {
-          let bodyData: unknown = init?.body || (input instanceof Request ? input.body : null);
+          let bodyData: unknown = rawBodyData;
+          if (bodyData === null && input instanceof Request && reqMethod !== 'GET' && reqMethod !== 'HEAD') {
+            try {
+              const clonedText = await input.clone().text();
+              bodyData = clonedText || null;
+            } catch {
+              bodyData = null;
+            }
+          }
           const token = headers.get('Authorization') || '';
 
           // 若 Body 为 FormData 或 ReadableStream，留空让服务端不校验 BodyHash

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"math/big"
 	"net"
 	"regexp"
@@ -1165,9 +1164,14 @@ func (s *AuthService) ForgotPassword(email string) (string, error) {
 
 // ResetPassword validates a reset token and updates the user's password.
 func (s *AuthService) ResetPassword(rawToken, newPassword, deviceID string) error {
-	rawVerifyToken, validToken := s.verifyTokenWithDeviceID(rawToken, deviceID)
-	if !validToken {
-		return errors.New("安全验证环境已变更，请重新发起")
+	rawVerifyToken := strings.TrimSpace(rawToken)
+	// 带点号的签名令牌走设备绑定校验；邮件跨设备重置令牌为裸 UUID 组合，直接按哈希查库校验
+	if strings.Contains(rawVerifyToken, ".") {
+		var validToken bool
+		rawVerifyToken, validToken = s.verifyTokenWithDeviceID(rawVerifyToken, deviceID)
+		if !validToken {
+			return errors.New("安全验证环境已变更，请重新发起")
+		}
 	}
 	tokenHash := hashToken(rawVerifyToken)
 
@@ -1555,8 +1559,6 @@ func (s *AuthService) generateTwoFactorTempToken(user *database.User, deviceID s
 	tempToken := uuid.New().String()
 	tokenHash := hashToken(tempToken)
 	expiresAt := time.Now().Add(5 * time.Minute)
-
-	log.Printf("[DEBUG] generateTwoFactorTempToken: userID=%s, tempToken=%s, tokenHash=%s, deviceID=%s", user.ID, tempToken, tokenHash, deviceID)
 
 	err := s.db.Model(user).Updates(map[string]interface{}{
 		"two_factor_temp_token":            tokenHash,
@@ -2292,7 +2294,7 @@ func (s *AuthService) VerifySecurityAction(userID, password, method, code, verif
 		return ErrUserNotFound
 	}
 
-	// 0. Verify via Passkey verifyToken if provided
+	// 0. 校验安全验证凭证（verifyToken 需与 deviceID 签名绑定，且在 5 分钟窗口内可安全复用）
 	if verifyToken != "" {
 		rawVerifyToken, validToken := s.verifyTokenWithDeviceID(verifyToken, deviceID)
 		if !validToken {
@@ -2302,15 +2304,11 @@ func (s *AuthService) VerifySecurityAction(userID, password, method, code, verif
 		tokenHash := hashToken(rawVerifyToken)
 		if user.SecurityVerifyToken != "" && user.SecurityVerifyToken == tokenHash {
 			if user.SecurityVerifyTokenExpiresAt != nil && time.Now().Before(*user.SecurityVerifyTokenExpiresAt) {
-				// Clear the token immediately to make it single-use
-				s.db.Model(&user).Updates(map[string]interface{}{
-					"security_verify_token":            "",
-					"security_verify_token_expires_at": nil,
-				})
+				// 保留短窗口内令牌，允许重试或连续管理操作（如取消 WebAuthn 后重试、增删通行密钥、重输新验证码）
 				return nil
 			}
 		}
-		return errors.New("安全验证凭证无效或已过期，请重新使用通行密钥验证")
+		return errors.New("安全验证凭证无效或已过期，请重新验证身份")
 	}
 
 	// 1. Verify Password if user has a password set

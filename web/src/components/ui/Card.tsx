@@ -54,6 +54,8 @@ const Card = forwardRef<HTMLDivElement, CardProps>(function Card(
       onKeyDown={
         onClick
           ? (e) => {
+              // 仅响应聚焦在 Card 本身的键盘事件，避免拦截内部输入框或按钮的空格/回车
+              if (e.target !== e.currentTarget) return;
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
                 e.currentTarget.click();

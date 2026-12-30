@@ -81,34 +81,52 @@ export function LinksModule({
   links,
 }: {
   title: string;
-  links: { href: string; icon: string; hue: string; label: ReactNode }[];
+  links: { href: string; icon: string; hue: string; label: ReactNode; external?: boolean }[];
 }) {
   return (
     <ModuleCard title={title}>
       <div className="flex flex-col gap-1">
-        {links.map((l) => (
-          <Link
-            key={l.href}
-            href={l.href}
-            className="group flex items-center gap-2.5 rounded-[var(--rad-sm)] px-2 py-2 text-[13px] text-[var(--ink-2)] transition-[background-color,color,transform] duration-150 hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] active:scale-[0.985]"
-          >
-            <span
-              className={cn(
-                'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--rad-xs)] transition-transform duration-150 group-hover:scale-105',
-                getHueClass((l.hue as HueType) || 'accent'),
-              )}
-            >
-              <Icon icon={l.icon} width={13} height={13} />
-            </span>
-            <span className="min-w-0 flex-1 truncate leading-5">{l.label}</span>
-            <Icon
-              icon="lucide:chevron-right"
-              width={14}
-              height={14}
-              className="shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-[var(--accent)]"
-            />
-          </Link>
-        ))}
+        {links.map((l) => {
+          const itemClassName =
+            'group flex items-center gap-2.5 rounded-[var(--rad-sm)] px-2 py-2 text-[13px] text-[var(--ink-2)] transition-[background-color,color,transform] duration-150 hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] active:scale-[0.985]';
+          const content = (
+            <>
+              <span
+                className={cn(
+                  'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--rad-xs)] transition-transform duration-150 group-hover:scale-105',
+                  getHueClass((l.hue as HueType) || 'accent'),
+                )}
+              >
+                <Icon icon={l.icon} width={13} height={13} />
+              </span>
+              <span className="min-w-0 flex-1 truncate leading-5">{l.label}</span>
+              <Icon
+                icon={l.external ? 'lucide:external-link' : 'lucide:chevron-right'}
+                width={14}
+                height={14}
+                className="shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-[var(--accent)]"
+              />
+            </>
+          );
+          if (l.external) {
+            return (
+              <a
+                key={l.href}
+                href={l.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={itemClassName}
+              >
+                {content}
+              </a>
+            );
+          }
+          return (
+            <Link key={l.href} href={l.href} className={itemClassName}>
+              {content}
+            </Link>
+          );
+        })}
       </div>
     </ModuleCard>
   );

@@ -8,8 +8,8 @@ import Select from '@/components/ui/Select';
 import Spinner from '@/components/ui/Spinner';
 import StepTransition from '@/components/ui/StepTransition';
 import { Icon } from '@iconify/react';
-import { formatWebAuthnError, base64UrlToBuffer, bufferToBase64Url, devError } from '@/lib/utils';
 import { QRCodeSVG } from 'qrcode.react';
+import { runPasskeySecurityVerify } from './SecurityStepUpForm';
 
 interface TwoFactorSectionProps {
   // Setup modal
@@ -208,7 +208,7 @@ export default function TwoFactorSection({
   const handlePasskeyVerifyForSetup = async () => {
     setError('');
     try {
-      const token = await handlePasskeySecurityVerify();
+      const token = await runPasskeySecurityVerify();
       await handleVerifyAndStartSetup(token);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : '通行密钥验证失败');
@@ -291,77 +291,10 @@ export default function TwoFactorSection({
     }
   };
 
-  const handlePasskeySecurityVerify = async (): Promise<string> => {
-    try {
-      const initRes = await fetch('/api/user/passkey/verify/init', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-      });
-      if (!initRes.ok) {
-        const errData = await initRes.json();
-        throw new Error(errData.error || '获取验证参数失败');
-      }
-      const options = await initRes.json();
-
-      options.publicKey.challenge = base64UrlToBuffer(options.publicKey.challenge);
-      if (options.publicKey.allowCredentials) {
-        for (const cred of options.publicKey.allowCredentials) {
-          cred.id = base64UrlToBuffer(cred.id);
-        }
-      }
-
-      const assertion = await navigator.credentials.get({
-        publicKey: options.publicKey,
-      }) as PublicKeyCredential;
-
-      if (!assertion) {
-        throw new Error('未获取到验证签名');
-      }
-
-      const response = assertion.response as AuthenticatorAssertionResponse;
-      const clientDataJSON = bufferToBase64Url(response.clientDataJSON);
-      const authenticatorData = bufferToBase64Url(response.authenticatorData);
-      const signature = bufferToBase64Url(response.signature);
-      const userHandle = response.userHandle ? bufferToBase64Url(response.userHandle) : '';
-      const rawId = bufferToBase64Url(assertion.rawId);
-
-      const assertionResponse = {
-        id: assertion.id,
-        rawId: rawId,
-        type: assertion.type,
-        response: {
-          clientDataJSON: clientDataJSON,
-          authenticatorData: authenticatorData,
-          signature: signature,
-          userHandle: userHandle,
-        },
-      };
-
-      const confirmRes = await fetch('/api/user/passkey/verify/confirm', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(assertionResponse),
-        credentials: 'include',
-      });
-
-      if (!confirmRes.ok) {
-        const errData = await confirmRes.json();
-        throw new Error(errData.error || '通行密钥签名验证失败');
-      }
-
-      const confirmData = await confirmRes.json();
-      return confirmData.verify_token;
-    } catch (err: unknown) {
-      devError('通行密钥验证失败:', err);
-      throw new Error(formatWebAuthnError(err));
-    }
-  };
-
   const handlePasskeyVerifyForDisable2FA = async () => {
     setError('');
     try {
-      const token = await handlePasskeySecurityVerify();
+      const token = await runPasskeySecurityVerify();
       await handleDisable2FA(token);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : '通行密钥验证失败');
@@ -414,7 +347,14 @@ export default function TwoFactorSection({
       <Modal
         open={showSetupModal}
         onClose={onCloseSetupModal}
-        title="绑定身份验证器 (TOTP)"
+        title={twoFactorSetupStep === 0 ? '验证您的身份' : '绑定身份验证器 (TOTP)'}
+        description={
+          twoFactorSetupStep === 0
+            ? '第 1 步 / 共 3 步 · 验证通过后生成验证器绑定二维码'
+            : twoFactorSetupStep === 1
+              ? '第 2 步 / 共 3 步 · 扫描二维码并妥善保存备份恢复码'
+              : '第 3 步 / 共 3 步 · 输入动态验证码完成绑定'
+        }
         preventCloseOnOverlayClick={true}
       >
         <div className="flex flex-col gap-4">
@@ -559,10 +499,37 @@ export default function TwoFactorSection({
                     size="sm"
                     shape="rounded"
                     className="h-9 shrink-0 px-3"
-                    onClick={() => {
-                      navigator.clipboard.writeText(twoFactorSecret);
-                      setCopiedSecret(true);
-                      setTimeout(() => setCopiedSecret(false), 2000);
+                    onClick={async () => {
+                      let ok = false;
+                      try {
+                        if (navigator.clipboard?.writeText) {
+                          await navigator.clipboard.writeText(twoFactorSecret);
+                          ok = true;
+                        }
+                      } catch {
+                        ok = false;
+                      }
+                      if (!ok) {
+                        try {
+                          const ta = document.createElement('textarea');
+                          ta.value = twoFactorSecret;
+                          ta.setAttribute('readonly', '');
+                          ta.style.position = 'fixed';
+                          ta.style.opacity = '0';
+                          document.body.appendChild(ta);
+                          ta.select();
+                          ok = document.execCommand('copy');
+                          document.body.removeChild(ta);
+                        } catch {
+                          ok = false;
+                        }
+                      }
+                      if (ok) {
+                        setCopiedSecret(true);
+                        setTimeout(() => setCopiedSecret(false), 2000);
+                      } else {
+                        showToast('复制失败，请手动选中密钥复制', 'error');
+                      }
                     }}
                   >
                     {copiedSecret ? (
@@ -767,7 +734,7 @@ export default function TwoFactorSection({
                   onChange={(e) => setTwoFactorDisableCode(e.target.value)}
                   maxLength={6}
                   required
-                  autoFocus
+                  autoFocus={!hasPassword}
                 />
               </div>
               {(twoFactorDisableMethod === 'phone' || twoFactorDisableMethod === 'email') && (

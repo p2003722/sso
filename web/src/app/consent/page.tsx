@@ -167,7 +167,10 @@ function ConsentContent() {
       }
       if (data.data) {
         setConsent(data.data);
-        setError(null);
+        // 保留 URL 携带的 queryError，避免被 200 响应静默清空
+        if (!queryError) {
+          setError(null);
+        }
       }
     } catch (err: unknown) {
       devError('获取授权信息失败:', err);
@@ -175,7 +178,7 @@ function ConsentContent() {
     } finally {
       setFetchingInfo(false);
     }
-  }, [hasAuthParams, searchParams]);
+  }, [hasAuthParams, queryError, searchParams]);
 
   useEffect(() => {
     if (!hasAuthParams) {

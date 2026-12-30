@@ -24,7 +24,11 @@ import { Icon } from '@iconify/react';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import MobileBackButton from '@/components/layout/MobileBackButton';
 import { InfoModule, AdminActivityModule } from '@/components/layout/modules';
+import AuditLogDetailModal from '@/components/audit/AuditLogDetailModal';
 import SegmentedControl from '@/components/ui/SegmentedControl';
+import { useAuth } from '@/hooks/useAuth';
+import { AUDIT_ACTION_LABELS, formatAuditActionLabel } from '@/lib/audit-labels';
+import { pageAfterDelete } from '@/lib/pagination';
 import { peekPrefetched } from '@/lib/prefetch-pool';
 
 interface UserRow {
@@ -90,82 +94,9 @@ interface UserSession {
 }
 
 
-const actionTypeLabels: Record<string, string> = {
-  login: '用户登录',
-  login_code: '验证码登录',
-  logout: '用户登出',
-  register: '用户注册',
-  social_login: '第三方登录',
-  social_link: '绑定第三方',
-  social_unlink: '解绑第三方',
-  app_create: '创建应用',
-  app_update: '更新应用',
-  app_delete: '删除应用',
-  user_enable: '启用用户',
-  user_disable: '禁用用户',
-  upload_ip2region_db: '上传IP数据库',
-  update_social_config: '更新三方配置',
-  bind_email: '绑定邮箱',
-  unbind_email: '解绑邮箱',
-  bind_phone: '绑定手机',
-  unbind_phone: '解绑手机',
-  update_password: '修改密码',
-  cancel_account: '申请注销',
-  recover_account: '恢复账号',
-  update_system_settings: '更新系统设置',
-  admin_unbind_social: '解绑用户社交',
-  admin_unbind_email: '解绑用户邮箱',
-  admin_unbind_phone: '解绑用户手机',
-  admin_delete_user: '删除用户账号',
-  admin_reset_2fa: '管理员重置2FA',
-  admin_unbind_totp: '管理员解绑验证器',
-  admin_revoke_session: '管理员强退会话',
-  admin_revoke_app_sessions: '管理员强退应用会话',
-  admin_generate_password_reset_code: '生成密码重置码',
-  reset_password_by_admin_code: '重置码重设密码',
-  relay_login: '跨端链接登录',
-  relay_login_approve: '确认跨端登录',
-  relay_login_deny: '拒绝跨端登录',
-  login_2fa: '两步验证登录',
-  enable_2fa: '开启两步验证',
-  disable_2fa: '关闭两步验证',
-  update_2fa_mode: '更新两步验证模式',
-  revoke_other_sessions: '下线其他设备',
-  revoke_app_sessions: '下线应用全部设备',
-  unbind_totp: '解绑验证器',
-  bind_passkey: '绑定通行密钥',
-  login_passkey: '通行密钥登录',
-  unbind_passkey: '解绑通行密钥',
-  security_verify_passkey: '通行密钥安全核验',
-  login_2fa_passkey: '通行密钥两步验证登录',
-  social_bind_passkey: '通行密钥绑定三方',
-  social_bind_exist: '关联绑定已有账号',
-  social_bind_new: '创建并关联新账号',
-  app_authorize: '授权应用',
-  app_login: '应用登录',
-  miniapp_login: '小程序登录',
-  miniapp_auto_register: '小程序自动建号',
-  bind_phone_miniapp: '小程序绑定手机',
-  update_app_miniapp_credentials: '更新小程序凭据',
-  app_unauthorize: '撤销应用授权',
-  admin_unbind_passkey: '解绑用户通行密钥',
-  session_auto_revoke: '自动清理超限会话',
-  device_flow_approve: '设备登录授权',
-  device_flow_deny: '拒绝设备登录',
-  device_flow_token: '设备令牌发放',
-  agent_delegation_request: 'Agent 委托请求',
-  agent_delegation_approve: '批准 Agent 委托',
-  agent_delegation_deny: '拒绝 Agent 委托',
-  agent_delegation_consume: 'Agent 领取委托令牌',
-  ai_assistant_chat: 'AI 助手对话',
-  ai_assistant_disable_user: 'AI 助手禁用用户',
-  ai_assistant_enable_user: 'AI 助手启用用户',
-  ai_assistant_revoke_sessions: 'AI 助手强退会话',
-  dynamic_client_register: '动态注册客户端',
-};
-
 const actionTypeBadge: Record<string, 'default' | 'success' | 'warning' | 'error' | 'primary'> = {
   login: 'success',
+  login_failed: 'error',
   login_code: 'success',
   logout: 'default',
   register: 'primary',
@@ -179,6 +110,8 @@ const actionTypeBadge: Record<string, 'default' | 'success' | 'warning' | 'error
   user_disable: 'error',
   upload_ip2region_db: 'warning',
   update_social_config: 'warning',
+  admin_test_sms: 'default',
+  admin_test_smtp: 'default',
   bind_email: 'primary',
   unbind_email: 'error',
   bind_phone: 'primary',
@@ -201,6 +134,7 @@ const actionTypeBadge: Record<string, 'default' | 'success' | 'warning' | 'error
   relay_login_approve: 'warning',
   relay_login_deny: 'warning',
   login_2fa: 'success',
+  login_2fa_failed: 'error',
   enable_2fa: 'success',
   disable_2fa: 'error',
   update_2fa_mode: 'warning',
@@ -265,7 +199,7 @@ function getActionDescription(log: LogEntry) {
         if (meta.provider) provider = meta.provider;
         if (meta.email) email = meta.email;
         if (meta.phone) phone = meta.phone;
-        if (meta.type) type = meta.type;
+        if (meta.db_type || meta.type) type = meta.db_type || meta.type;
         if (meta.target_username) targetUsername = meta.target_username;
         if (meta.session_expiry) sessionExpiry = meta.session_expiry;
         if (meta.deleted_username) deletedUsername = meta.deleted_username;
@@ -425,8 +359,16 @@ function getActionDescription(log: LogEntry) {
       return `${name} 强制下线了用户 @${targetUsername} 的活动会话`;
     case 'admin_revoke_app_sessions':
       return `${name} 强退了用户 @${targetUsername} 在应用 [${clientName || clientId || '未知应用'}] 的全部独立会话`;
+    case 'admin_test_smtp':
+      return `${name} 发送了 SMTP 测试邮件`;
+    case 'admin_test_sms':
+      return `${name} 发送了短信通道测试`;
+    case 'login_failed':
+      return `${name} 登录验证失败`;
+    case 'login_2fa_failed':
+      return `${name} 两步验证失败`;
     default:
-      return `${name} 进行了 [${actionTypeLabels[log.action] || log.action}] 操作`;
+      return `${name} 进行了 [${AUDIT_ACTION_LABELS[log.action] || log.action}] 操作`;
   }
 }
 
@@ -457,52 +399,30 @@ function formatFullDateTime(iso: string | undefined) {
   return `${y}-${m}-${d} ${hh}:${mm}:${ss}`;
 }
 
-const providerLabels: Record<string, string> = {
-  github: 'GitHub',
-  wechat: '微信',
-  wechat_mp: '微信',
-  feishu: '飞书',
-  dingtalk: '钉钉',
-  alipay: '支付宝',
-  qq: 'QQ',
-};
+const isSuperAdminAccount = (u?: { username?: string; email?: string; is_super_admin?: boolean } | null) =>
+  Boolean(u && (u.username === 'admin' || u.email === 'admin@sso.local' || u.is_super_admin));
 
-function getActionLabel(action: string, metadataStr: string) {
-  const label = actionTypeLabels[action] || action;
-  if (metadataStr) {
-    try {
-      const meta = JSON.parse(metadataStr);
-      if (meta && meta.provider) {
-        const getProviderName = (p: string) => providerLabels[p] || (p ? p.toUpperCase() : '未知渠道');
-        if (action === 'social_login') {
-          return `通过 ${getProviderName(meta.provider)} 登录`;
-        } else if (action === 'social_link') {
-          return `绑定 ${getProviderName(meta.provider)}`;
-        } else if (action === 'social_unlink') {
-          return `解绑 ${getProviderName(meta.provider)}`;
-        }
-      }
-    } catch {}
-  }
-  return label;
+interface UsersStats {
+  total: number;
+  with_2fa: number;
+  active: number;
+  disabled: number;
 }
-
-const isSuperAdminAccount = (u?: { username?: string; email?: string } | null) =>
-  Boolean(u && (u.username === 'admin' || u.email === 'admin@sso.local'));
 
 export default function AdminUsersPage() {
   const router = useRouter();
-  const [initialUsersResp] = useState<{ users?: UserRow[]; total?: number } | null>(() =>
-    peekPrefetched<{ users?: UserRow[]; total?: number }>('/api/admin/users?page=1&page_size=10'),
+  const { user: currentUser } = useAuth();
+  const [initialUsersResp] = useState<{ users?: UserRow[]; total?: number; stats?: UsersStats } | null>(() =>
+    peekPrefetched<{ users?: UserRow[]; total?: number; stats?: UsersStats }>('/api/admin/users?page=1&page_size=10'),
   );
   const [search, setSearch] = useState('');
   const [users, setUsers] = useState<UserRow[]>(() => initialUsersResp?.users || []);
   const [loading, setLoading] = useState(() => !initialUsersResp);
+  const [hasLoaded, setHasLoaded] = useState(() => Boolean(initialUsersResp));
   const prevSearchRef = useRef(search);
+  const reqIdRef = useRef(0);
   const [total, setTotal] = useState(() => initialUsersResp?.total || 0);
-
-  // Current logged in user info (to check superadmin privilege)
-  const [currentUser, setCurrentUser] = useState<{ id: string; username: string; email: string } | null>(null);
+  const [globalStats, setGlobalStats] = useState<UsersStats | null>(() => initialUsersResp?.stats || null);
 
   // Toast notifications state
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -808,8 +728,12 @@ export default function AdminUsersPage() {
             showToast('电子邮箱已成功解绑', 'success');
             setEditForm((p) => ({ ...p, email: '' }));
             setUsers((prev) =>
-              prev.map((u) => (u.id === editModal.user!.id ? { ...u, email: '' } : u))
+              prev.map((u) => (u.id === editModal.user!.id ? { ...u, email: '', email_verified: false } : u))
             );
+            setEditModal((prev) => ({
+              ...prev,
+              user: prev.user ? { ...prev.user, email: '', email_verified: false } : null,
+            }));
           } else {
             const data = await res.json();
             showToast(data.error || '解绑失败', 'error');
@@ -842,8 +766,12 @@ export default function AdminUsersPage() {
             showToast('手机号码已成功解绑', 'success');
             setEditForm((p) => ({ ...p, phone: '' }));
             setUsers((prev) =>
-              prev.map((u) => (u.id === editModal.user!.id ? { ...u, phone: '' } : u))
+              prev.map((u) => (u.id === editModal.user!.id ? { ...u, phone: '', phone_verified: false } : u))
             );
+            setEditModal((prev) => ({
+              ...prev,
+              user: prev.user ? { ...prev.user, phone: '', phone_verified: false } : null,
+            }));
           } else {
             const data = await res.json();
             showToast(data.error || '解绑失败', 'error');
@@ -874,6 +802,9 @@ export default function AdminUsersPage() {
             setUsers((prev) =>
               prev.map((u) => (u.id === userId ? { ...u, two_factor_enabled: false } : u))
             );
+            setGlobalStats((prev) =>
+              prev ? { ...prev, with_2fa: Math.max(0, prev.with_2fa - 1) } : prev,
+            );
             if (editModal.user && editModal.user.id === userId) {
               setEditModal((prev) => ({
                 ...prev,
@@ -892,16 +823,40 @@ export default function AdminUsersPage() {
   };
 
   const handleCopyResetValue = async (text: string, field: 'code' | 'link') => {
-    try {
-      await navigator.clipboard.writeText(text);
+    const markOk = () => {
       setCopiedField(field);
       showToast(field === 'code' ? '已复制重置码' : '已复制重置链接', 'success');
       setTimeout(() => {
         setCopiedField((prev) => (prev === field ? null : prev));
       }, 2000);
+    };
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        markOk();
+        return;
+      }
     } catch {
-      showToast('复制失败', 'error');
+      // 降级到传统复制方式
     }
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      if (ok) {
+        markOk();
+        return;
+      }
+    } catch {
+      // 忽略异常
+    }
+    showToast('复制失败，请手动复制', 'error');
   };
 
   const handleGeneratePasswordResetCode = (targetUser: UserRow) => {
@@ -994,15 +949,6 @@ export default function AdminUsersPage() {
   };
 
   
-  useEffect(() => {
-    fetch('/api/auth/me', { credentials: 'include' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data) setCurrentUser(data);
-      })
-      .catch(() => {});
-  }, []);
-
   const showConfirm = (title: string, message: string, onConfirm: () => void) => {
     setConfirmModal({
       open: true,
@@ -1016,6 +962,7 @@ export default function AdminUsersPage() {
   };
 
   const fetchUsers = useCallback(async (query: string, page: number, size: number) => {
+    const reqId = ++reqIdRef.current;
     try {
       setLoading(true);
       const params = new URLSearchParams();
@@ -1024,18 +971,33 @@ export default function AdminUsersPage() {
       params.set('page_size', String(size));
       const url = `/api/admin/users?${params.toString()}`;
       const res = await fetch(url, { credentials: 'include' });
+      if (reqId !== reqIdRef.current) return;
       if (res.ok) {
         const data = await res.json();
+        if (reqId !== reqIdRef.current) return;
         setUsers(data.users || []);
         setTotal(data.total || 0);
+        if (data.stats) {
+          setGlobalStats(data.stats);
+        }
         setUsersPage(page);
-      } else if (res.status === 401 || res.status === 403) {
-        router.replace('/login');
+      } else if (res.status === 401) {
+        router.replace('/login?redirect=%2Fadmin%2Fusers');
+      } else if (res.status === 403) {
+        showToast('无权限访问用户管理', 'error');
+        router.replace('/home');
+      } else {
+        showToast('加载用户列表失败，请稍后重试', 'error');
       }
     } catch {
-      // error handled silently
+      if (reqId === reqIdRef.current) {
+        showToast('网络异常，无法加载用户列表', 'error');
+      }
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) {
+        setLoading(false);
+        setHasLoaded(true);
+      }
     }
   }, [router]);
 
@@ -1080,6 +1042,15 @@ export default function AdminUsersPage() {
           if (res.ok) {
             setUsers((prev) =>
               prev.map((u) => (u.id === user.id ? { ...u, is_active: nextActive } : u))
+            );
+            setGlobalStats((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    active: Math.max(0, prev.active + (nextActive ? 1 : -1)),
+                    disabled: Math.max(0, prev.disabled + (nextActive ? -1 : 1)),
+                  }
+                : prev,
             );
             showToast(`用户已成功${actionLabel}`, 'success');
           } else {
@@ -1169,9 +1140,10 @@ export default function AdminUsersPage() {
           });
           if (res.ok) {
             showToast('用户已成功删除', 'success');
-            setUsers((prev) => prev.filter((u) => u.id !== user.id));
-            setTotal((prev) => prev - 1);
+            const nextTotal = Math.max(0, total - 1);
+            const targetPage = pageAfterDelete(nextTotal, usersPage, pageSize);
             setEditModal({ open: false, user: null });
+            void fetchUsers(search, targetPage, pageSize);
           } else {
             const data = await res.json();
             showToast(data.error || '删除用户失败', 'error');
@@ -1183,7 +1155,7 @@ export default function AdminUsersPage() {
     );
   };
 
-  if (loading && users.length === 0) {
+  if (!hasLoaded && loading) {
     return (
       <TableSkeleton
         columns={6}
@@ -1234,7 +1206,7 @@ export default function AdminUsersPage() {
           <div className="min-w-0">
             <div className="truncate text-[12px] font-medium text-[var(--ink-3)]">数字身份总数</div>
             <div className="tnum font-mono text-[22px] font-semibold tracking-[-0.02em] text-[var(--ink-1)]">
-              {total}
+              {globalStats ? globalStats.total : total}
             </div>
           </div>
         </Card>
@@ -1246,7 +1218,7 @@ export default function AdminUsersPage() {
           <div className="min-w-0">
             <div className="truncate text-[12px] font-medium text-[var(--ink-3)]">2FA 强认证用户</div>
             <div className="tnum font-mono text-[22px] font-semibold tracking-[-0.02em] text-[var(--ink-1)]">
-              {users.filter((u) => u.two_factor_enabled).length}
+              {globalStats ? globalStats.with_2fa : users.filter((u) => u.two_factor_enabled).length}
             </div>
           </div>
         </Card>
@@ -1258,7 +1230,7 @@ export default function AdminUsersPage() {
           <div className="min-w-0">
             <div className="truncate text-[12px] font-medium text-[var(--ink-3)]">正常可用身份</div>
             <div className="tnum font-mono text-[22px] font-semibold tracking-[-0.02em] text-[var(--ink-1)]">
-              {users.filter((u) => u.is_active).length}
+              {globalStats ? globalStats.active : users.filter((u) => u.is_active).length}
             </div>
           </div>
         </Card>
@@ -1270,7 +1242,7 @@ export default function AdminUsersPage() {
           <div className="min-w-0">
             <div className="truncate text-[12px] font-medium text-[var(--ink-3)]">安全限制/禁用</div>
             <div className="tnum font-mono text-[22px] font-semibold tracking-[-0.02em] text-[var(--ink-1)]">
-              {users.filter((u) => !u.is_active).length}
+              {globalStats ? globalStats.disabled : users.filter((u) => !u.is_active).length}
             </div>
           </div>
         </Card>
@@ -1289,16 +1261,16 @@ export default function AdminUsersPage() {
       {/* Table (桌面端宽表) */}
       <Card padding="none" className="hidden overflow-hidden md:block">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[820px] border-collapse text-left text-[13px]">
+          <table className="w-full min-w-[780px] border-collapse text-left text-[13px]">
             <thead>
               <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-sunken)] text-[12px] font-medium text-[var(--ink-3)]">
-                <th className="px-4 py-3">用户</th>
-                <th className="px-4 py-3">角色</th>
-                <th className="px-4 py-3">状态</th>
-                <th className="px-4 py-3">2FA</th>
-                <th className="px-4 py-3">注册时间</th>
-                <th className="px-4 py-3">最近活跃时间</th>
-                <th className="w-[188px] px-4 py-3">操作</th>
+                <th scope="col" className="px-4 py-3">用户</th>
+                <th scope="col" className="px-3.5 py-3">角色</th>
+                <th scope="col" className="px-3.5 py-3">状态</th>
+                <th scope="col" className="px-3.5 py-3">2FA</th>
+                <th scope="col" className="px-3.5 py-3">注册时间</th>
+                <th scope="col" className="px-3.5 py-3">最近活跃时间</th>
+                <th scope="col" className="w-[196px] px-4 py-3">操作</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-hairline)]">
@@ -1547,6 +1519,7 @@ export default function AdminUsersPage() {
           {/* Modal Tabs */}
           <div>
             <SegmentedControl
+              wrap
               options={[
                 { key: 'info' as const, label: '基本资料' },
                 { key: 'bindings' as const, label: '安全与绑定' },
@@ -2021,7 +1994,7 @@ export default function AdminUsersPage() {
                               </td>
                               <td className="whitespace-nowrap px-3 py-2.5">
                                 <Badge variant={actionTypeBadge[log.action] || 'default'}>
-                                  {getActionLabel(log.action, log.metadata)}
+                                  {formatAuditActionLabel(log.action, log.metadata)}
                                 </Badge>
                               </td>
                               <td className="px-3 py-2.5">
@@ -2099,7 +2072,7 @@ export default function AdminUsersPage() {
                               </td>
                               <td className="whitespace-nowrap px-3 py-2.5">
                                 <Badge variant={actionTypeBadge[log.action] || 'default'}>
-                                  {getActionLabel(log.action, log.metadata)}
+                                  {formatAuditActionLabel(log.action, log.metadata)}
                                 </Badge>
                               </td>
                               <td className="px-3 py-2.5 text-[var(--ink-2)]">{getActionDescription(log)}</td>
@@ -2479,67 +2452,14 @@ export default function AdminUsersPage() {
         </div>
       </Modal>
 
-      {/* Sub Log Details Modal */}
-      <Modal
-        open={!!selectedSubLog}
+      {/* Sub Log Details Modal（复用统一审计详情弹窗） */}
+      <AuditLogDetailModal
+        open={Boolean(selectedSubLog)}
         onClose={() => setSelectedSubLog(null)}
-        title="日志详情"
-        size="md"
-      >
-        {selectedSubLog && (
-          <div className="flex flex-col gap-4">
-            <div className="grid grid-cols-1 gap-x-4 gap-y-3 text-[13px] sm:grid-cols-[96px_1fr]">
-              <div className="font-medium text-[var(--ink-3)]">时间：</div>
-              <div className="tnum font-mono text-[var(--ink-1)]">
-                {new Date(selectedSubLog.created_at).toLocaleString()}
-              </div>
-
-              <div className="font-medium text-[var(--ink-3)]">操作类型：</div>
-              <div>
-                <Badge variant={actionTypeBadge[selectedSubLog.action] || 'default'}>
-                  {getActionLabel(selectedSubLog.action, selectedSubLog.metadata)}
-                </Badge>
-              </div>
-
-              <div className="font-medium text-[var(--ink-3)]">操作描述：</div>
-              <div className="font-medium text-[var(--ink-1)]">{getActionDescription(selectedSubLog)}</div>
-
-              <div className="font-medium text-[var(--ink-3)]">IP 地址：</div>
-              <div className="tnum font-mono text-[var(--ink-1)]">
-                {selectedSubLog.ip_address || '—'} {selectedSubLog.location ? `(${selectedSubLog.location})` : ''}
-              </div>
-
-              <div className="font-medium text-[var(--ink-3)]">客户端 UA：</div>
-              <div className="break-all font-mono text-[12px] text-[var(--ink-2)]">
-                {selectedSubLog.user_agent || '—'}
-              </div>
-
-              {selectedSubLog.metadata && selectedSubLog.metadata !== '{}' && (
-                <>
-                  <div className="font-medium text-[var(--ink-3)]">详细数据：</div>
-                  <div className="min-w-0">
-                    <pre className="m-0 overflow-x-auto rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-3 font-mono text-[12px] leading-relaxed text-[var(--ink-1)]">
-                      {(() => {
-                        try {
-                          return JSON.stringify(JSON.parse(selectedSubLog.metadata), null, 2);
-                        } catch {
-                          return selectedSubLog.metadata;
-                        }
-                      })()}
-                    </pre>
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="mt-2 flex justify-end">
-              <Button type="button" variant="secondary" onClick={() => setSelectedSubLog(null)}>
-                关闭
-              </Button>
-            </div>
-          </div>
-        )}
-      </Modal>
+        log={selectedSubLog}
+        badgeVariant={selectedSubLog ? actionTypeBadge[selectedSubLog.action] || 'default' : 'default'}
+        description={selectedSubLog ? getActionDescription(selectedSubLog) : undefined}
+      />
 
       {/* 会话详细信息弹窗 */}
       <Modal

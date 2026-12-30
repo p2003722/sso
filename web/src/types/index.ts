@@ -7,7 +7,14 @@ export interface User {
   display_name?: string;
   avatar_url?: string;
   role: 'user' | 'admin';
-  status: 'active' | 'disabled';
+  status?: 'active' | 'disabled';
+  is_active?: boolean;
+  has_password?: boolean;
+  has_totp_secret?: boolean;
+  two_factor_enabled?: boolean;
+  two_factor_mode?: 'loose' | 'smart' | 'strict';
+  is_2fa_forced?: boolean;
+  is_super_admin?: boolean;
   email_verified: boolean;
   phone_verified: boolean;
   has_passkey?: boolean;

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
@@ -47,6 +47,18 @@ function HomeRedirect() {
  */
 export default function IntroHomePage() {
   const { user, loading } = useAuth();
+  const [activeNav, setActiveNav] = useState<'overview' | 'pillars'>('overview');
+
+  useEffect(() => {
+    const onScroll = () => {
+      const el = document.getElementById('pillars');
+      if (!el) return;
+      const top = el.getBoundingClientRect().top;
+      setActiveNav(top <= 160 ? 'pillars' : 'overview');
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   if (loading) {
     return <IntroPortalSkeleton />;
@@ -84,20 +96,36 @@ export default function IntroHomePage() {
               <button
                 type="button"
                 onClick={() => smoothScrollToY(0, 400)}
-                className="relative inline-flex h-full cursor-pointer items-center text-[13.5px] font-medium text-[var(--ink-1)]"
+                className={`relative inline-flex h-full cursor-pointer items-center text-[13.5px] transition-colors ${
+                  activeNav === 'overview'
+                    ? 'font-medium text-[var(--ink-1)]'
+                    : 'text-[var(--ink-2)] hover:text-[var(--ink-1)]'
+                }`}
               >
                 <span>概览</span>
-                <span
-                  aria-hidden="true"
-                  className="absolute bottom-0 left-0 right-0 h-[2.5px] rounded-t-full bg-[var(--accent)]"
-                />
+                {activeNav === 'overview' && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-0 left-0 right-0 h-[2.5px] rounded-t-full bg-[var(--accent)]"
+                  />
+                )}
               </button>
               <button
                 type="button"
                 onClick={scrollToPillars}
-                className="cursor-pointer text-[13.5px] text-[var(--ink-2)] transition-colors hover:text-[var(--ink-1)]"
+                className={`relative inline-flex h-full cursor-pointer items-center text-[13.5px] transition-colors ${
+                  activeNav === 'pillars'
+                    ? 'font-medium text-[var(--ink-1)]'
+                    : 'text-[var(--ink-2)] hover:text-[var(--ink-1)]'
+                }`}
               >
-                安全与隐私
+                <span>安全与隐私</span>
+                {activeNav === 'pillars' && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-0 left-0 right-0 h-[2.5px] rounded-t-full bg-[var(--accent)]"
+                  />
+                )}
               </button>
               <Link
                 href="/login"
@@ -152,39 +180,39 @@ export default function IntroHomePage() {
               </p>
             </div>
 
-            {/* 右侧对称极简图示：中央柔影圆徽 + 左右 4 枚无框轻盈图标 */}
+            {/* 右侧对称极简图示：中央柔影圆徽 + 左右 4 枚无框轻盈图标（375px 自动收紧防溢出） */}
             <div
-              className="flex items-center justify-center gap-6 py-4 sm:gap-10"
+              className="flex flex-wrap items-center justify-center gap-4 py-4 sm:flex-nowrap sm:gap-10"
               aria-hidden="true"
             >
               <Icon
                 icon="lucide:fingerprint"
-                width={38}
-                height={38}
-                className="text-[#1a73e8] opacity-90 dark:text-[#8ab4f8]"
+                width={32}
+                height={32}
+                className="shrink-0 text-[#1a73e8] opacity-90 sm:h-[38px] sm:w-[38px] dark:text-[#8ab4f8]"
               />
               <Icon
                 icon="lucide:shield-check"
-                width={40}
-                height={40}
-                className="text-[#1e8e3e] opacity-90 dark:text-[#81c995]"
+                width={32}
+                height={32}
+                className="shrink-0 text-[#1e8e3e] opacity-90 sm:h-[40px] sm:w-[40px] dark:text-[#81c995]"
               />
 
-              <div className="flex h-[124px] w-[124px] shrink-0 items-center justify-center rounded-full bg-[var(--bg-surface)] shadow-[0_12px_36px_rgb(15_23_42/0.09),0_0_0_1px_rgb(15_23_42/0.05)] dark:bg-[#1e2128] dark:shadow-[0_14px_40px_rgb(0_0_0/0.5),0_0_0_1px_rgb(255_255_255/0.08)]">
-                <BrandMark size={58} />
+              <div className="flex h-[96px] w-[96px] shrink-0 items-center justify-center rounded-full bg-[var(--bg-surface)] shadow-[0_12px_36px_rgb(15_23_42/0.09),0_0_0_1px_rgb(15_23_42/0.05)] sm:h-[124px] sm:w-[124px] dark:bg-[#1e2128] dark:shadow-[0_14px_40px_rgb(0_0_0/0.5),0_0_0_1px_rgb(255_255_255/0.08)]">
+                <BrandMark size={46} className="sm:h-[58px] sm:w-[58px]" />
               </div>
 
               <Icon
                 icon="lucide:layout-grid"
-                width={38}
-                height={38}
-                className="text-[#8430ce] opacity-85 dark:text-[#c58af9]"
+                width={32}
+                height={32}
+                className="shrink-0 text-[#8430ce] opacity-85 sm:h-[38px] sm:w-[38px] dark:text-[#c58af9]"
               />
               <Icon
                 icon="lucide:wallet"
-                width={38}
-                height={38}
-                className="text-[#e37400] opacity-90 dark:text-[#fdd663]"
+                width={32}
+                height={32}
+                className="shrink-0 text-[#e37400] opacity-90 sm:h-[38px] sm:w-[38px] dark:text-[#fdd663]"
               />
             </div>
           </div>

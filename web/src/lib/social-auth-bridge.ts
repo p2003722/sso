@@ -16,11 +16,14 @@ const SOCIAL_CALLBACK_EVENT_TYPE = 'SSO_SOCIAL_AUTH_CALLBACK';
 const MOBILE_UA_RE = /Android|iPhone|iPad|iPod|HarmonyOS|Mobile/i;
 const IN_APP_WEBVIEW_RE = /MicroMessenger|QQ\/|TIM\/|Feishu|Lark|DingTalk|AlipayClient|Weibo|ByteLocale/i;
 
+export type SocialAuthIntent = 'login' | 'link';
+
 export interface SocialAuthCallbackMessage {
   type: typeof SOCIAL_CALLBACK_EVENT_TYPE;
   eventId: string;
   search: string;
   timestamp: number;
+  intent: SocialAuthIntent;
 }
 
 export type SocialCallbackAction =
@@ -249,6 +252,15 @@ function isSocialAuthCallbackMessage(value: unknown): value is SocialAuthCallbac
  * 通过三通道（BroadcastChannel + localStorage storage 事件 + postMessage）
  * 向主窗口投递同源授权回调参数，彻底克服跨站 COOP 清空 window.opener 导致的断联。
  */
+function inferIntentFromSearch(search: string): SocialAuthIntent {
+  const raw = search.startsWith('?') ? search.slice(1) : search;
+  const status = new URLSearchParams(raw).get('status');
+  if (status === 'bind_success' || status === 'bind_error') {
+    return 'link';
+  }
+  return 'login';
+}
+
 export function publishSocialAuthCallback(search: string, mode: 'popup' | 'embed'): void {
   if (typeof window === 'undefined') return;
   const message: SocialAuthCallbackMessage = {
@@ -256,6 +268,7 @@ export function publishSocialAuthCallback(search: string, mode: 'popup' | 'embed
     eventId: createCallbackEventId(),
     search,
     timestamp: Date.now(),
+    intent: inferIntentFromSearch(search),
   };
 
   if (typeof BroadcastChannel !== 'undefined') {
@@ -298,13 +311,16 @@ export function publishSocialAuthCallback(search: string, mode: 'popup' | 'embed
  */
 export function subscribeSocialAuthCallback(
   onReceive: (params: URLSearchParams) => void,
+  options?: { expectedIntent?: SocialAuthIntent },
 ): () => void {
   if (typeof window === 'undefined') return () => {};
   const seenEventIds = new Set<string>();
+  const expectedIntent = options?.expectedIntent;
 
   const deliver = (payload: unknown) => {
     if (!isSocialAuthCallbackMessage(payload)) return;
     if (seenEventIds.has(payload.eventId)) return;
+    if (expectedIntent && payload.intent && payload.intent !== expectedIntent) return;
     seenEventIds.add(payload.eventId);
     const raw = payload.search.startsWith('?') ? payload.search.slice(1) : payload.search;
     onReceive(new URLSearchParams(raw));

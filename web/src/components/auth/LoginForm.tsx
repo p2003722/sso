@@ -15,8 +15,11 @@ import Button from '@/components/ui/Button';
 import RelayLoginStep, { createRelaySession, type RelayState } from './RelayLoginStep';
 import WeChatSeamlessGuide from './WeChatSeamlessGuide';
 import MaskedContactChallenge from './MaskedContactChallenge';
+import TurnstileWidget, { type TurnstileWidgetHandle } from './TurnstileWidget';
+import { useCaptchaConfig } from '@/lib/captcha-config';
 import type { EmailMaskParts, PhoneMaskParts } from '@/lib/masked-contact';
 import { filterActiveSocialProviders } from '@/lib/social-providers';
+import { AUTH_FLOW_KEYS, saveAuthTempFlow } from '@/lib/auth-flow-storage';
 import { useAuthCard, waitMinTransition, delayMs, AuthTransitionLink } from '@/contexts/AuthCardContext';
 import { cn } from '@/lib/utils';
 import {
@@ -89,6 +92,12 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
   const searchParams = useSearchParams();
   const { user, refreshUser } = useAuth();
   const { setBusy, setHeaderOverride, navigateWithTransition } = useAuthCard();
+  const captcha = useCaptchaConfig();
+  const loginTurnstileRef = useRef<TurnstileWidgetHandle>(null);
+  const codeTurnstileRef = useRef<TurnstileWidgetHandle>(null);
+  const [loginCaptchaRequired, setLoginCaptchaRequired] = useState(false);
+  const [loginTurnstileToken, setLoginTurnstileToken] = useState('');
+  const [codeTurnstileToken, setCodeTurnstileToken] = useState('');
 
   const [step, setStep] = useState<LoginStep>('identifier');
   const [direction, setDirection] = useState<StepDirection>('forward');
@@ -104,7 +113,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
   const [countdown, setCountdown] = useState(0);
 
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(() => searchParams.get('error') || '');
   const [codeFieldErrors, setCodeFieldErrors] = useState<{ otp?: string }>({});
   const [contactChallengeStep, setContactChallengeStep] = useState<'complete' | 'otp'>('complete');
   const [challengeTarget, setChallengeTarget] = useState('');
@@ -133,6 +142,23 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
   const [initialRelayProvider, setInitialRelayProvider] = useState('any');
   const [smsOtpTrigger, setSmsOtpTrigger] = useState(0);
   const passkeyAbortRef = useRef<AbortController | null>(null);
+  const countdownTimerRef = useRef<number | null>(null);
+  const sendingCodeRef = useRef(false);
+  const stepTransitionRef = useRef(false);
+
+  const clearCountdownTimer = useCallback(() => {
+    if (countdownTimerRef.current !== null) {
+      window.clearInterval(countdownTimerRef.current);
+      countdownTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearCountdownTimer();
+    };
+  }, [clearCountdownTimer]);
+
   const webAuthnSupported = useSyncExternalStore(
     subscribeNoop,
     getWebAuthnSupported,
@@ -144,7 +170,10 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
   }, [searchParams]);
 
   const { abort: abortWebOtp } = useWebOTP({
-    active: step === 'sms_code' && (!isSeamlessMode || forceShowPasswordLogin),
+    active:
+      step === 'sms_code' &&
+      contactChallengeStep === 'otp' &&
+      (!isSeamlessMode || forceShowPasswordLogin),
     triggerKey: smsOtpTrigger,
     onCode: (otpCode) => setCode(otpCode),
   });
@@ -197,6 +226,9 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     setCode('');
     setPasskeyStatus('idle');
     setInitialRelayData(null);
+    setLoginCaptchaRequired(false);
+    setLoginTurnstileToken('');
+    setCodeTurnstileToken('');
     setBusy(true);
     await delayMs(1600);
     // 保持 busy=true，在白幕下顺滑退场，切屏同一帧再触发进度条 250ms 淡出
@@ -339,13 +371,21 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
             .catch(() => {});
         }
         if (confirmRes.status === 409 && data.error === 'account_pending_deletion') {
+          if (data.temp_token) {
+            saveAuthTempFlow(AUTH_FLOW_KEYS.RECOVER_ACCOUNT, {
+              user_id: data.user_id || '',
+              username: data.username || '',
+              temp_token: data.temp_token,
+              redirect: rawRedirectParam,
+              add_account: isAddAccount ? '1' : undefined,
+            });
+          }
           const query = buildAuthQuerySuffix({
             redirect: rawRedirectParam,
             addAccount: isAddAccount,
             extra: {
               user_id: data.user_id || '',
               username: data.username || '',
-              temp_token: data.temp_token || '',
             },
           });
           router.push(`/recover-account?${query}`);
@@ -453,9 +493,16 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         setBusy(true);
       }
       try {
+        const targetIdentifier = (
+          identified?.identifier ||
+          identifierInput.trim() ||
+          ''
+        ).trim();
         const initRes = await fetch('/api/auth/passkey/login/init', {
           method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
+          body: targetIdentifier ? JSON.stringify({ identifier: targetIdentifier }) : undefined,
         });
         if (!initRes.ok) {
           const errData = await initRes.json();
@@ -489,28 +536,36 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         setLoading(false);
       }
     },
-    [setBusy, submitPasskeyAssertion],
+    [identified, identifierInput, setBusy, submitPasskeyAssertion],
   );
 
-  // 带顶部双层进度条与无闪断双阶段退场/飞入的切步函数
+  // 带顶部双层进度条与无闪断双阶段退场/飞入的切步函数（带并发互斥锁）
   const transitionToStep = useCallback(
     async (nextStep: LoginStep, nextDirection: StepDirection, ms = 1600) => {
-      setError('');
-      setCodeFieldErrors({});
-      setShowPassword(false);
-      setBusy(true);
-      await delayMs(ms);
-      setDirection(nextDirection);
-      setExiting(true);
-      await delayMs(180);
-      setStep(nextStep);
-      setExiting(false);
-      setBusy(false);
-      if (nextStep === 'passkey') {
-        void handlePasskeyLogin({ fromAuto: true });
+      if (stepTransitionRef.current) return;
+      stepTransitionRef.current = true;
+      try {
+        clearCountdownTimer();
+        setCountdown(0);
+        setError('');
+        setCodeFieldErrors({});
+        setShowPassword(false);
+        setBusy(true);
+        await delayMs(ms);
+        setDirection(nextDirection);
+        setExiting(true);
+        await delayMs(180);
+        setStep(nextStep);
+        setExiting(false);
+        setBusy(false);
+        if (nextStep === 'passkey') {
+          void handlePasskeyLogin({ fromAuto: true });
+        }
+      } finally {
+        stepTransitionRef.current = false;
       }
     },
-    [handlePasskeyLogin, setBusy],
+    [clearCountdownTimer, handlePasskeyLogin, setBusy],
   );
 
   // 点击跨端接力：先触发卡片顶部流光进度条并并发预创建会话，再水平飞入内嵌卡片步骤
@@ -579,8 +634,9 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         return;
       }
 
-      const acc = data as IdentifiedAccount;
+      const acc = data as IdentifiedAccount & { captcha_required?: boolean };
       setIdentified(acc);
+      setLoginCaptchaRequired(Boolean(acc.captcha_required));
       setPassword('');
       setCode('');
 
@@ -600,6 +656,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         setExiting(false);
         setBusy(false);
       } else {
+        setPrevVerifyStep('password');
         setStep('methods');
         setExiting(false);
         setBusy(false);
@@ -630,6 +687,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
   }, []);
 
   const sendCode = async (targetOverride?: string, advanceToOtp = false) => {
+    if (sendingCodeRef.current) return;
     setError('');
     setCodeFieldErrors({});
     setContactChallengeError('');
@@ -649,17 +707,37 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     const type = step === 'email_code' ? 'email_login' : 'sms_login';
     const identifier = identified?.identifier || identified?.display_label || identifierInput.trim();
 
-    if (advanceToOtp) {
-      setLoading(true);
-      setBusy(true);
-    }
-
+    sendingCodeRef.current = true;
     try {
+      let resolvedCaptchaToken = codeTurnstileToken;
+      if (captcha.enabled) {
+        resolvedCaptchaToken = (await codeTurnstileRef.current?.ensureToken()) || '';
+        if (!resolvedCaptchaToken) {
+          const msg = '请先完成人机安全验证后再获取验证码';
+          if (advanceToOtp) {
+            setContactChallengeError(msg);
+          } else {
+            setError(msg);
+          }
+          return;
+        }
+      }
+
+      if (advanceToOtp) {
+        setLoading(true);
+        setBusy(true);
+      }
+
       const reqPromise = fetch('/api/auth/send-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ target, type, identifier }),
+        body: JSON.stringify({
+          target,
+          type,
+          identifier,
+          ...(captcha.enabled ? { turnstile_token: resolvedCaptchaToken } : {}),
+        }),
       });
       const res = advanceToOtp ? await waitMinTransition(reqPromise, 900) : await reqPromise;
 
@@ -673,11 +751,12 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       }
 
       setVerifiedContactTarget(target);
+      clearCountdownTimer();
       setCountdown(60);
-      const timer = setInterval(() => {
+      countdownTimerRef.current = window.setInterval(() => {
         setCountdown((prev) => {
           if (prev <= 1) {
-            clearInterval(timer);
+            clearCountdownTimer();
             return 0;
           }
           return prev - 1;
@@ -702,8 +781,12 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
         setError(msg);
       }
     } finally {
+      sendingCodeRef.current = false;
       if (advanceToOtp) {
         setLoading(false);
+      }
+      if (captcha.enabled) {
+        codeTurnstileRef.current?.reset();
       }
     }
   };
@@ -733,6 +816,17 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       }
     }
 
+    const needLoginCaptcha =
+      step === 'password' && captcha.enabled && (captcha.mode === 'always' || loginCaptchaRequired);
+    let resolvedLoginCaptchaToken = loginTurnstileToken;
+    if (needLoginCaptcha) {
+      resolvedLoginCaptchaToken = (await loginTurnstileRef.current?.ensureToken()) || '';
+      if (!resolvedLoginCaptchaToken) {
+        setError('请先完成人机安全验证后再继续登录');
+        return;
+      }
+    }
+
     setLoading(true);
     setBusy(true);
 
@@ -743,6 +837,9 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       if (step === 'password') {
         body.email = identified?.display_label || identifierInput.trim();
         body.password = password;
+        if (needLoginCaptcha) {
+          body.turnstile_token = resolvedLoginCaptchaToken;
+        }
       } else if (step === 'email_code') {
         endpoint = '/api/auth/login/code';
         body.target = verifiedContactTarget;
@@ -774,14 +871,25 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       const data = await res.json();
 
       if (!res.ok) {
+        if (data?.captcha_required) {
+          setLoginCaptchaRequired(true);
+        }
         if (res.status === 409 && data.error === 'account_pending_deletion') {
+          if (data.temp_token) {
+            saveAuthTempFlow(AUTH_FLOW_KEYS.RECOVER_ACCOUNT, {
+              user_id: data.user_id || '',
+              username: body.email || body.target || '',
+              temp_token: data.temp_token,
+              redirect: rawRedirectParam,
+              add_account: isAddAccount ? '1' : undefined,
+            });
+          }
           const query = buildAuthQuerySuffix({
             redirect: rawRedirectParam,
             addAccount: isAddAccount,
             extra: {
               user_id: data.user_id || '',
               username: body.email || body.target || '',
-              temp_token: data.temp_token || '',
             },
           });
           router.push(`/recover-account?${query}`);
@@ -791,12 +899,19 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       }
 
       if (data.requires_2fa) {
+        if (data.temp_token) {
+          saveAuthTempFlow(AUTH_FLOW_KEYS.TWO_FACTOR, {
+            user_id: data.user_id,
+            temp_token: data.temp_token,
+            redirect: getRedirectUrl(),
+            add_account: isAddAccount ? '1' : undefined,
+          });
+        }
         const query = buildAuthQuerySuffix({
           redirect: getRedirectUrl(),
           addAccount: isAddAccount,
           extra: {
             user_id: data.user_id,
-            temp_token: data.temp_token,
           },
         });
         router.push(`/2fa?${query}`);
@@ -804,12 +919,19 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       }
 
       if (data.requires_2fa_setup) {
+        if (data.temp_token) {
+          saveAuthTempFlow(AUTH_FLOW_KEYS.TWO_FACTOR_SETUP, {
+            user_id: data.user_id,
+            temp_token: data.temp_token,
+            redirect: getRedirectUrl(),
+            add_account: isAddAccount ? '1' : undefined,
+          });
+        }
         const query = buildAuthQuerySuffix({
           redirect: getRedirectUrl(),
           addAccount: isAddAccount,
           extra: {
             user_id: data.user_id,
-            temp_token: data.temp_token,
           },
         });
         router.push(`/2fa/setup?${query}`);
@@ -838,6 +960,9 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       }
     } finally {
       setLoading(false);
+      if (needLoginCaptcha) {
+        loginTurnstileRef.current?.reset();
+      }
     }
   };
 
@@ -1042,22 +1167,9 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
               </h2>
               <p className="mt-2 text-[14px] leading-[1.6] text-[var(--ink-2)]">
                 {passkeyStatus === 'failed'
-                  ? '您可以重新唤起设备通行密钥，或点击右下角选择其他验证方式。'
+                  ? '您可以点击下方重试以重新唤起设备通行密钥，或选择其他验证方式。'
                   : '请使用您的通行密钥（指纹、面容或安全密钥）完成登录'}
               </p>
-
-              {passkeyStatus === 'failed' && (
-                <div className="mt-5 flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => void handlePasskeyLogin()}
-                    className="inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] px-5 text-[13.5px] font-medium text-[var(--ink-1)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
-                  >
-                    <Icon icon="lucide:fingerprint" width={16} height={16} />
-                    <span>重新验证通行密钥</span>
-                  </button>
-                </div>
-              )}
             </div>
 
             <div className="mt-auto flex flex-wrap items-center justify-end gap-3 pt-8">
@@ -1089,10 +1201,10 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
           <form onSubmit={handleAuthSubmit} noValidate className="flex flex-1 flex-col justify-between">
             <div>
               {webAuthnSupported && identified?.has_passkey && (
-                <div className="mb-5 flex items-start gap-3 rounded-[12px] bg-[#d3e3fd] px-4 py-3.5 text-[14px] leading-[1.45] text-[#041e49] dark:bg-[#004a77]/75 dark:text-[#d3e3fd]">
+                <div className="mb-5 flex items-start gap-3 rounded-[12px] bg-[var(--accent-soft)] px-4 py-3.5 text-[14px] leading-[1.45] text-[var(--ink-1)]">
                   <span
                     aria-hidden="true"
-                    className="mt-0.5 inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-[#0b57d0] font-sans text-[11.5px] font-bold leading-none text-white dark:bg-[#a8c7fa] dark:text-[#062e6f]"
+                    className="mt-0.5 inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-[var(--accent)] font-sans text-[11.5px] font-bold leading-none text-[var(--on-ink-btn)]"
                   >
                     i
                   </span>
@@ -1137,6 +1249,17 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                 </span>
                 <span>显示密码</span>
               </label>
+
+              {captcha.enabled && (captcha.mode === 'always' || loginCaptchaRequired) && (
+                <TurnstileWidget
+                  ref={loginTurnstileRef}
+                  siteKey={captcha.siteKey}
+                  action="login"
+                  appearance={captcha.appearance}
+                  onTokenChange={setLoginTurnstileToken}
+                  className="mt-4"
+                />
+              )}
             </div>
 
             <div className="mt-auto flex flex-wrap items-center justify-end gap-3 pt-8">
@@ -1309,7 +1432,13 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
             <div className="mt-auto flex items-center justify-end pt-8">
               <button
                 type="button"
-                onClick={() => void transitionToStep(prevVerifyStep, 'backward', 1200)}
+                onClick={() => {
+                  const backTarget: LoginStep =
+                    prevVerifyStep === 'password' && identified?.has_password === false
+                      ? 'identifier'
+                      : prevVerifyStep;
+                  void transitionToStep(backTarget, 'backward', 1200);
+                }}
                 className="inline-flex h-10 cursor-pointer items-center rounded-full px-4 text-[14px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
               >
                 返回
@@ -1323,10 +1452,10 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
           <form onSubmit={handleAuthSubmit} noValidate className="flex flex-1 flex-col justify-between">
             <div className="flex flex-col gap-5">
               {webAuthnSupported && identified?.has_passkey && contactChallengeStep === 'complete' && (
-                <div className="flex items-start gap-3 rounded-[12px] bg-[#d3e3fd] px-4 py-3.5 text-[14px] leading-[1.45] text-[#041e49] dark:bg-[#004a77]/75 dark:text-[#d3e3fd]">
+                <div className="flex items-start gap-3 rounded-[12px] bg-[var(--accent-soft)] px-4 py-3.5 text-[14px] leading-[1.45] text-[var(--ink-1)]">
                   <span
                     aria-hidden="true"
-                    className="mt-0.5 inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-[#0b57d0] font-sans text-[11.5px] font-bold leading-none text-white dark:bg-[#a8c7fa] dark:text-[#062e6f]"
+                    className="mt-0.5 inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-[var(--accent)] font-sans text-[11.5px] font-bold leading-none text-[var(--on-ink-btn)]"
                   >
                     i
                   </span>
@@ -1394,6 +1523,16 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                     </button>
                   </div>
                 </>
+              )}
+
+              {captcha.enabled && (
+                <TurnstileWidget
+                  ref={codeTurnstileRef}
+                  siteKey={captcha.siteKey}
+                  action="send_code"
+                  appearance={captcha.appearance}
+                  onTokenChange={setCodeTurnstileToken}
+                />
               )}
             </div>
 

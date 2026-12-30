@@ -91,6 +91,9 @@ export function validateRedirect(redirect: string | null): string {
   const fallback = '/home';
   if (!redirect) return fallback;
 
+  // 禁止反斜杠与控制字符（防止 /\localhost 或 CRLF 绕过同源校验）
+  if (/[\\\r\n\t\0]/.test(redirect)) return fallback;
+
   // Only allow relative paths starting with /
   if (!redirect.startsWith('/')) return fallback;
 
@@ -121,7 +124,12 @@ export function buildAuthQuerySuffix(params: {
     qs.set('add_account', '1');
   }
   const rawRedirect = (params.redirect || '').trim();
-  if (rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')) {
+  if (
+    rawRedirect &&
+    !/[\\\r\n\t\0]/.test(rawRedirect) &&
+    rawRedirect.startsWith('/') &&
+    !rawRedirect.startsWith('//')
+  ) {
     try {
       const parsed = new URL(rawRedirect, 'http://localhost');
       if (parsed.origin === 'http://localhost') {
@@ -232,6 +240,7 @@ export function navigateAfterAuth(
  */
 export function formatTime(iso: string): string {
   const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
   return d.toLocaleString('zh-CN', {
     month: '2-digit',
     day: '2-digit',
@@ -244,7 +253,9 @@ export function formatTime(iso: string): string {
  * Format an ISO date string into a short date.
  */
 export function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('zh-CN');
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('zh-CN');
 }
 
 /**

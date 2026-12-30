@@ -24,6 +24,13 @@ import {
 } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
 import { useWebOTP } from '@/hooks/useWebOTP';
+import {
+  AUTH_FLOW_KEYS,
+  clearAuthTempFlow,
+  loadAuthTempFlow,
+  saveAuthTempFlow,
+  stripSensitiveQueryParams,
+} from '@/lib/auth-flow-storage';
 import { buildPasskeyPromptUrl, shouldPromptPasskeyEnroll } from '@/lib/passkey-prompt';
 
 type VerifyMethod = 'totp' | 'phone' | 'email';
@@ -40,12 +47,44 @@ function TwoFactorForm() {
   const { refreshUser } = useAuth();
   const { setBusy, claimNavigationBusy, setHeaderOverride, navigateWithTransition } = useAuthCard();
 
-  const userId = searchParams.get('user_id') || '';
-  const tempToken = searchParams.get('temp_token') || '';
-  const rawRedirect = searchParams.get('redirect') || '';
-  const isAddAccount = searchParams.get('add_account') === '1' || searchParams.get('add_account') === 'true';
+  const [flowState] = useState(() => {
+    const urlToken = searchParams.get('temp_token') || '';
+    const urlUserId = searchParams.get('user_id') || '';
+    const urlRedirect = searchParams.get('redirect') || '';
+    const urlAddAccount =
+      searchParams.get('add_account') === '1' || searchParams.get('add_account') === 'true';
+
+    if (urlToken) {
+      saveAuthTempFlow(AUTH_FLOW_KEYS.TWO_FACTOR, {
+        user_id: urlUserId,
+        temp_token: urlToken,
+        redirect: urlRedirect,
+        add_account: urlAddAccount ? '1' : undefined,
+      });
+      return {
+        userId: urlUserId,
+        tempToken: urlToken,
+        rawRedirect: urlRedirect,
+        isAddAccount: urlAddAccount,
+      };
+    }
+
+    const stored = loadAuthTempFlow(AUTH_FLOW_KEYS.TWO_FACTOR);
+    return {
+      userId: urlUserId || stored?.user_id || '',
+      tempToken: stored?.temp_token || '',
+      rawRedirect: urlRedirect || stored?.redirect || '',
+      isAddAccount: urlAddAccount || stored?.add_account === '1',
+    };
+  });
+
+  const { userId, tempToken, rawRedirect, isAddAccount } = flowState;
   const loginBackHref = buildLoginBackHref({ redirect: rawRedirect, addAccount: isAddAccount });
-  const redirectUrl = validateRedirect(searchParams.get('redirect'));
+  const redirectUrl = validateRedirect(rawRedirect);
+
+  useEffect(() => {
+    stripSensitiveQueryParams(['temp_token']);
+  }, []);
 
   const [code, setCode] = useState('');
   const [loading, setLoading] = useState(false);
@@ -152,7 +191,10 @@ function TwoFactorForm() {
           label: accountInfo.label,
           name: accountInfo.displayName || accountInfo.label,
           avatarUrl: accountInfo.avatarUrl,
-          onClick: () => void navigateWithTransition(loginBackHref, 'backward', 900),
+          onClick: () => {
+            clearAuthTempFlow(AUTH_FLOW_KEYS.TWO_FACTOR);
+            void navigateWithTransition(loginBackHref, 'backward', 900);
+          },
         }
       : null;
 
@@ -262,7 +304,7 @@ function TwoFactorForm() {
 
       const confirmRes = await waitMinTransition(
         fetch(
-          `/api/auth/2fa/passkey/confirm?user_id=${encodeURIComponent(userId)}&temp_token=${encodeURIComponent(tempToken)}`,
+          `/api/auth/2fa/passkey/confirm?user_id=${encodeURIComponent(userId)}&temp_token=${encodeURIComponent(tempToken)}${rawRedirect ? `&redirect=${encodeURIComponent(rawRedirect)}` : ''}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -277,7 +319,10 @@ function TwoFactorForm() {
         throw new Error(data.error || '验证通行密钥两步验证凭证失败');
       }
 
-      await refreshUser();
+      clearAuthTempFlow(AUTH_FLOW_KEYS.TWO_FACTOR);
+      if (!data.app_auth_flow) {
+        await refreshUser();
+      }
       navigateAfterAuth(router, redirectUrl, { fromLogin: true });
     } catch (err: unknown) {
       devError('通行密钥两步验证失败:', err);
@@ -378,6 +423,7 @@ function TwoFactorForm() {
             code: cleaned,
             temp_token: tempToken,
             method: isBackupMode ? 'totp' : selectedMethod,
+            ...(rawRedirect ? { redirect: rawRedirect } : {}),
           }),
         }),
         2000,
@@ -386,10 +432,13 @@ function TwoFactorForm() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || data.message || '验证失败');
 
-      const authedUser = await refreshUser();
-      if (shouldPromptPasskeyEnroll(authedUser)) {
-        router.replace(buildPasskeyPromptUrl(redirectUrl));
-        return;
+      clearAuthTempFlow(AUTH_FLOW_KEYS.TWO_FACTOR);
+      if (!data.app_auth_flow) {
+        const authedUser = await refreshUser();
+        if (shouldPromptPasskeyEnroll(authedUser)) {
+          router.replace(buildPasskeyPromptUrl(redirectUrl));
+          return;
+        }
       }
       navigateAfterAuth(router, redirectUrl, { fromLogin: true });
     } catch (err) {
@@ -607,7 +656,10 @@ function TwoFactorForm() {
               <button
                 type="button"
                 disabled={loading}
-                onClick={() => void navigateWithTransition(loginBackHref, 'backward', 900)}
+                onClick={() => {
+                  clearAuthTempFlow(AUTH_FLOW_KEYS.TWO_FACTOR);
+                  void navigateWithTransition(loginBackHref, 'backward', 900);
+                }}
                 className="flex w-full cursor-pointer items-start gap-4 rounded-[4px] px-2 py-4 text-left transition-colors hover:bg-[var(--bg-canvas)]/75 focus-visible:bg-[var(--bg-canvas)]/75 disabled:pointer-events-none disabled:opacity-50"
               >
                 <Icon
@@ -629,10 +681,10 @@ function TwoFactorForm() {
           <form onSubmit={handleSubmit} noValidate className="flex flex-1 flex-col justify-between">
             <div>
               {hasPasskey && (
-                <div className="mb-5 flex items-start gap-3 rounded-[12px] bg-[#d3e3fd] px-4 py-3.5 text-[14px] leading-[1.45] text-[#041e49] dark:bg-[#004a77]/75 dark:text-[#d3e3fd]">
+                <div className="mb-5 flex items-start gap-3 rounded-[12px] bg-[var(--accent-soft)] px-4 py-3.5 text-[14px] leading-[1.45] text-[var(--ink-1)]">
                   <span
                     aria-hidden="true"
-                    className="mt-0.5 inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-[#0b57d0] font-sans text-[11.5px] font-bold leading-none text-white dark:bg-[#a8c7fa] dark:text-[#062e6f]"
+                    className="mt-0.5 inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-[var(--accent)] font-sans text-[11.5px] font-bold leading-none text-[var(--on-ink-btn)]"
                   >
                     i
                   </span>

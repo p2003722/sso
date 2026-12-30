@@ -7,6 +7,8 @@ import M3TextField from '@/components/ui/M3TextField';
 import Button from '@/components/ui/Button';
 import PasswordStrength from '@/components/ui/PasswordStrength';
 import MaskedContactChallenge from '@/components/auth/MaskedContactChallenge';
+import TurnstileWidget, { type TurnstileWidgetHandle } from '@/components/auth/TurnstileWidget';
+import { useCaptchaConfig } from '@/lib/captcha-config';
 import type { EmailMaskParts, PhoneMaskParts } from '@/lib/masked-contact';
 import { validatePasswordPolicy } from '@/lib/password';
 import {
@@ -27,6 +29,9 @@ function ForgotPasswordContent() {
   const isAddAccount = searchParams.get('add_account') === '1' || searchParams.get('add_account') === 'true';
   const loginBackHref = buildLoginBackHref({ redirect: rawRedirect, addAccount: isAddAccount });
   const { setBusy, claimNavigationBusy, setHeaderOverride } = useAuthCard();
+  const captcha = useCaptchaConfig();
+  const turnstileRef = useRef<TurnstileWidgetHandle>(null);
+  const [turnstileToken, setTurnstileToken] = useState('');
 
   const [mode, setMode] = useState<'self' | 'admin_code'>('self');
   const [step, setStep] = useState<0 | 1 | 2 | 3 | 4>(0);
@@ -227,8 +232,8 @@ function ForgotPasswordContent() {
         }
 
         const availableMethods = (data.methods || []) as string[];
-        if (availableMethods.length === 0) {
-          throw new Error('该账号未绑定任何验证方式，请联系管理员');
+        if (!data.temp_token || availableMethods.length === 0) {
+          throw new Error('如果该账号已注册且绑定了安全验证方式，请核对输入后重试，或联系管理员使用重置码');
         }
 
         setUserId(data.user_id);
@@ -300,6 +305,15 @@ function ForgotPasswordContent() {
       return;
     }
 
+    let resolvedCaptchaToken = turnstileToken;
+    if (captcha.enabled) {
+      resolvedCaptchaToken = (await turnstileRef.current?.ensureToken()) || '';
+      if (!resolvedCaptchaToken) {
+        setError('请先完成人机安全验证后再获取验证码');
+        return;
+      }
+    }
+
     setError('');
     setSendingCode(true);
     if (advanceToOtp) {
@@ -315,6 +329,7 @@ function ForgotPasswordContent() {
           temp_token: tempToken,
           method: selectedMethod,
           target,
+          ...(captcha.enabled ? { turnstile_token: resolvedCaptchaToken } : {}),
         }),
       });
       const res = advanceToOtp ? await waitMinTransition(reqPromise, 900) : await reqPromise;
@@ -343,6 +358,9 @@ function ForgotPasswordContent() {
       }
     } finally {
       setSendingCode(false);
+      if (captcha.enabled) {
+        turnstileRef.current?.reset();
+      }
     }
   };
 
@@ -869,6 +887,16 @@ function ForgotPasswordContent() {
                     </div>
                   )}
                 </>
+              )}
+
+              {selectedMethod !== 'totp' && captcha.enabled && (
+                <TurnstileWidget
+                  ref={turnstileRef}
+                  siteKey={captcha.siteKey}
+                  action="send_code"
+                  appearance={captcha.appearance}
+                  onTokenChange={setTurnstileToken}
+                />
               )}
             </div>
 

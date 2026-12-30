@@ -105,7 +105,12 @@ export default function SecurityPage() {
     try {
       const profileRes = await fetch('/api/user/profile', { credentials: 'include' });
       if (!profileRes.ok) {
-        router.replace('/login?redirect=%2Fsecurity');
+        if (profileRes.status === 401) {
+          router.replace('/login?redirect=%2Fsecurity');
+          return;
+        }
+        const errData = await profileRes.json().catch(() => ({}));
+        showToast((errData as { error?: string }).error || '加载安全信息失败，请稍后重试', 'error');
         return;
       }
       const p = await profileRes.json();
@@ -173,7 +178,7 @@ export default function SecurityPage() {
     } finally {
       setLoading(false);
     }
-  }, [router, userId]);
+  }, [router, userId, showToast]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -243,12 +248,17 @@ export default function SecurityPage() {
   };
 
   const openCancelModal = () => {
-    if (twoFactorEnabled) setCancelVerifyType('totp');
+    if (hasTOTPSecret) setCancelVerifyType('totp');
     else if (emailVerified && isBindingTimeValid(emailBoundAt, createdAt)) setCancelVerifyType('email');
     else if (phoneVerified && isBindingTimeValid(phoneBoundAt, createdAt)) setCancelVerifyType('sms');
     else setCancelVerifyType('email');
     setShowCancelModal(true);
   };
+
+  const isSuperAdmin =
+    username === 'admin' ||
+    email === 'admin@sso.local' ||
+    Boolean(user?.is_super_admin);
 
   const completedCount = [
     hasPassword,
@@ -573,7 +583,7 @@ export default function SecurityPage() {
         <Button
           variant="danger-outline"
           size="sm"
-          disabled={username === 'admin'}
+          disabled={isSuperAdmin}
           onClick={openCancelModal}
         >
           申请注销账号
@@ -649,9 +659,10 @@ export default function SecurityPage() {
         onClose={() => setShowCancelModal(false)}
         email={email}
         phone={phone}
+        hasPassword={hasPassword}
         emailVerified={emailVerified}
         phoneVerified={phoneVerified}
-        twoFactorEnabled={twoFactorEnabled}
+        hasTOTPSecret={hasTOTPSecret}
         emailBoundAt={emailBoundAt}
         phoneBoundAt={phoneBoundAt}
         createdAt={createdAt}

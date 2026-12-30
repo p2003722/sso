@@ -256,18 +256,53 @@ func (h *PasskeyHandler) RegisterConfirm(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *PasskeyHandler) LoginInit(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Identifier string `json:"identifier"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+	}
+	identifier := strings.TrimSpace(req.Identifier)
+
 	wAuthn, err := h.passkeyService.GetWebAuthn(r.Context(), r)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "初始化 WebAuthn 失败"})
 		return
 	}
 
-	// 2、通行密钥使用时需要认证
-	options, sessionData, err := wAuthn.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
-	if err != nil {
-		log.Printf("[PASSKEY] failed to begin discoverable login: %v", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "开始免密登录失败"})
-		return
+	// 若已锁定目标账号且该用户存在通行密钥，限定 allowCredentials 避免浏览器误选他人凭证
+	var options *protocol.CredentialAssertion
+	var sessionData *webauthn.SessionData
+	if identifier != "" {
+		var targetUser database.User
+		err := h.db.WithContext(r.Context()).
+			Where("LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?) OR phone = ?", identifier, identifier, identifier).
+			First(&targetUser).Error
+		if err == nil {
+			credentials, credErr := h.passkeyService.GetUserCredentials(r.Context(), targetUser.ID)
+			if credErr == nil && len(credentials) > 0 {
+				userWrapper := &service.WebAuthnUserWrapper{
+					User:        &targetUser,
+					Credentials: credentials,
+				}
+				options, sessionData, err = wAuthn.BeginLogin(userWrapper, webauthn.WithUserVerification(protocol.VerificationRequired))
+				if err != nil {
+					log.Printf("[PASSKEY] failed to begin targeted login: %v", err)
+					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "开始免密登录失败"})
+					return
+				}
+			}
+		}
+	}
+
+	if options == nil {
+		// 未指定账号或目标账号无可见通行密钥时，回落至可发现凭证登录
+		options, sessionData, err = wAuthn.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
+		if err != nil {
+			log.Printf("[PASSKEY] failed to begin discoverable login: %v", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "开始免密登录失败"})
+			return
+		}
 	}
 
 	if err := h.setSessionDataCookie(w, r, "passkey_auth_session", sessionData); err != nil {
@@ -293,56 +328,90 @@ func (h *PasskeyHandler) LoginConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var authenticatedUser *database.User
+	var credential *webauthn.Credential
 
-	userHandler := func(rawID, userHandle []byte) (webauthn.User, error) {
-		var userID string
-		if len(userHandle) > 0 {
-			userID = string(userHandle)
-		} else {
-			idStr := strings.TrimRight(base64.URLEncoding.EncodeToString(rawID), "=")
-			var pk database.UserPasskey
-			if err := h.db.WithContext(r.Context()).First(&pk, "id = ?", idStr).Error; err != nil {
+	if len(sessionData.UserID) > 0 {
+		// 定向登录会话（LoginInit 传入了 identifier 且调用 BeginLogin）必须走 FinishLogin
+		var targetUser database.User
+		targetUserID := string(sessionData.UserID)
+		if err := h.db.WithContext(r.Context()).First(&targetUser, "id = ?", targetUserID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				writeJSON(w, http.StatusNotFound, map[string]string{
+					"error": "未找到对应的通行密钥凭证，该凭证可能已被移除",
+					"code":  "credential_not_found",
+				})
+				return
+			}
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "查询登录用户失败"})
+			return
+		}
+		credentials, err := h.passkeyService.GetUserCredentials(r.Context(), targetUser.ID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "读取凭证失败"})
+			return
+		}
+		userWrapper := &service.WebAuthnUserWrapper{
+			User:        &targetUser,
+			Credentials: credentials,
+		}
+		credential, err = wAuthn.FinishLogin(userWrapper, *sessionData, r)
+		if err != nil {
+			log.Printf("[PASSKEY] failed to finish targeted login: %v", err)
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证签名失败：" + err.Error()})
+			return
+		}
+		authenticatedUser = &targetUser
+	} else {
+		userHandler := func(rawID, userHandle []byte) (webauthn.User, error) {
+			var userID string
+			if len(userHandle) > 0 {
+				userID = string(userHandle)
+			} else {
+				idStr := strings.TrimRight(base64.URLEncoding.EncodeToString(rawID), "=")
+				var pk database.UserPasskey
+				if err := h.db.WithContext(r.Context()).First(&pk, "id = ?", idStr).Error; err != nil {
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						return nil, fmt.Errorf("%w: %v", errPasskeyCredentialNotFound, err)
+					}
+					return nil, fmt.Errorf("未找到对应的通行密钥凭证：%w", err)
+				}
+				userID = pk.UserID
+			}
+
+			var user database.User
+			if err := h.db.WithContext(r.Context()).First(&user, "id = ?", userID).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return nil, fmt.Errorf("%w: %v", errPasskeyCredentialNotFound, err)
 				}
-				return nil, fmt.Errorf("未找到对应的通行密钥凭证：%w", err)
+				return nil, err
 			}
-			userID = pk.UserID
+
+			credentials, err := h.passkeyService.GetUserCredentials(r.Context(), user.ID)
+			if err != nil {
+				return nil, err
+			}
+
+			authenticatedUser = &user
+
+			return &service.WebAuthnUserWrapper{
+				User:        &user,
+				Credentials: credentials,
+			}, nil
 		}
 
-		var user database.User
-		if err := h.db.WithContext(r.Context()).First(&user, "id = ?", userID).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil, fmt.Errorf("%w: %v", errPasskeyCredentialNotFound, err)
-			}
-			return nil, err
-		}
-
-		credentials, err := h.passkeyService.GetUserCredentials(r.Context(), user.ID)
+		credential, err = wAuthn.FinishDiscoverableLogin(userHandler, *sessionData, r)
 		if err != nil {
-			return nil, err
-		}
-
-		authenticatedUser = &user
-
-		return &service.WebAuthnUserWrapper{
-			User:        &user,
-			Credentials: credentials,
-		}, nil
-	}
-
-	credential, err := wAuthn.FinishDiscoverableLogin(userHandler, *sessionData, r)
-	if err != nil {
-		log.Printf("[PASSKEY] failed to finish discoverable login: %v", err)
-		if errors.Is(err, errPasskeyCredentialNotFound) {
-			writeJSON(w, http.StatusNotFound, map[string]string{
-				"error": "未找到对应的通行密钥凭证，该凭证可能已被移除",
-				"code":  "credential_not_found",
-			})
+			log.Printf("[PASSKEY] failed to finish discoverable login: %v", err)
+			if errors.Is(err, errPasskeyCredentialNotFound) {
+				writeJSON(w, http.StatusNotFound, map[string]string{
+					"error": "未找到对应的通行密钥凭证，该凭证可能已被移除",
+					"code":  "credential_not_found",
+				})
+				return
+			}
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证签名失败：" + err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证签名失败：" + err.Error()})
-		return
 	}
 
 	if authenticatedUser == nil {
@@ -792,56 +861,90 @@ func (h *PasskeyHandler) BindSocialConfirm(w http.ResponseWriter, r *http.Reques
 	}
 
 	var authenticatedUser *database.User
+	var credential *webauthn.Credential
 
-	userHandler := func(rawID, userHandle []byte) (webauthn.User, error) {
-		var userID string
-		if len(userHandle) > 0 {
-			userID = string(userHandle)
-		} else {
-			idStr := strings.TrimRight(base64.URLEncoding.EncodeToString(rawID), "=")
-			var pk database.UserPasskey
-			if err := h.db.WithContext(r.Context()).First(&pk, "id = ?", idStr).Error; err != nil {
+	if len(sessionData.UserID) > 0 {
+		// 定向登录会话（LoginInit 传入了 identifier 且调用 BeginLogin）必须走 FinishLogin
+		var targetUser database.User
+		targetUserID := string(sessionData.UserID)
+		if err := h.db.WithContext(r.Context()).First(&targetUser, "id = ?", targetUserID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				writeJSON(w, http.StatusNotFound, map[string]string{
+					"error": "未找到对应的通行密钥凭证，该凭证可能已被移除",
+					"code":  "credential_not_found",
+				})
+				return
+			}
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "查询登录用户失败"})
+			return
+		}
+		credentials, err := h.passkeyService.GetUserCredentials(r.Context(), targetUser.ID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "读取凭证失败"})
+			return
+		}
+		userWrapper := &service.WebAuthnUserWrapper{
+			User:        &targetUser,
+			Credentials: credentials,
+		}
+		credential, err = wAuthn.FinishLogin(userWrapper, *sessionData, r)
+		if err != nil {
+			log.Printf("[PASSKEY] failed to finish targeted login: %v", err)
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证签名失败：" + err.Error()})
+			return
+		}
+		authenticatedUser = &targetUser
+	} else {
+		userHandler := func(rawID, userHandle []byte) (webauthn.User, error) {
+			var userID string
+			if len(userHandle) > 0 {
+				userID = string(userHandle)
+			} else {
+				idStr := strings.TrimRight(base64.URLEncoding.EncodeToString(rawID), "=")
+				var pk database.UserPasskey
+				if err := h.db.WithContext(r.Context()).First(&pk, "id = ?", idStr).Error; err != nil {
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						return nil, fmt.Errorf("%w: %v", errPasskeyCredentialNotFound, err)
+					}
+					return nil, fmt.Errorf("未找到对应的通行密钥凭证：%w", err)
+				}
+				userID = pk.UserID
+			}
+
+			var user database.User
+			if err := h.db.WithContext(r.Context()).First(&user, "id = ?", userID).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return nil, fmt.Errorf("%w: %v", errPasskeyCredentialNotFound, err)
 				}
-				return nil, fmt.Errorf("未找到对应的通行密钥凭证：%w", err)
+				return nil, err
 			}
-			userID = pk.UserID
+
+			credentials, err := h.passkeyService.GetUserCredentials(r.Context(), user.ID)
+			if err != nil {
+				return nil, err
+			}
+
+			authenticatedUser = &user
+
+			return &service.WebAuthnUserWrapper{
+				User:        &user,
+				Credentials: credentials,
+			}, nil
 		}
 
-		var user database.User
-		if err := h.db.WithContext(r.Context()).First(&user, "id = ?", userID).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil, fmt.Errorf("%w: %v", errPasskeyCredentialNotFound, err)
-			}
-			return nil, err
-		}
-
-		credentials, err := h.passkeyService.GetUserCredentials(r.Context(), user.ID)
+		credential, err = wAuthn.FinishDiscoverableLogin(userHandler, *sessionData, r)
 		if err != nil {
-			return nil, err
-		}
-
-		authenticatedUser = &user
-
-		return &service.WebAuthnUserWrapper{
-			User:        &user,
-			Credentials: credentials,
-		}, nil
-	}
-
-	credential, err := wAuthn.FinishDiscoverableLogin(userHandler, *sessionData, r)
-	if err != nil {
-		log.Printf("[PASSKEY] failed to finish discoverable login: %v", err)
-		if errors.Is(err, errPasskeyCredentialNotFound) {
-			writeJSON(w, http.StatusNotFound, map[string]string{
-				"error": "未找到对应的通行密钥凭证，该凭证可能已被移除",
-				"code":  "credential_not_found",
-			})
+			log.Printf("[PASSKEY] failed to finish discoverable login: %v", err)
+			if errors.Is(err, errPasskeyCredentialNotFound) {
+				writeJSON(w, http.StatusNotFound, map[string]string{
+					"error": "未找到对应的通行密钥凭证，该凭证可能已被移除",
+					"code":  "credential_not_found",
+				})
+				return
+			}
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证签名失败：" + err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证签名失败：" + err.Error()})
-		return
 	}
 
 	if authenticatedUser == nil {

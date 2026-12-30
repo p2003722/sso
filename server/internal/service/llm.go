@@ -136,6 +136,18 @@ func (s *LLMService) ChatStream(
 	tools []ToolSpec,
 	onDelta func(content, reasoning string) error,
 ) (content string, reasoning string, toolCalls []ToolCall, err error) {
+	return s.ChatStreamWithToolChoice(cfg, messages, tools, "auto", onDelta)
+}
+
+// ChatStreamWithToolChoice 以流式（SSE）向 LLM 发送一轮对话，并允许显式指定 tool_choice（如 "auto" / "none"）。
+// 当 len(tools) == 0 时不向请求体写入 tools 与 tool_choice，供不支持 tool_choice:"none" 的代理降级总结使用。
+func (s *LLMService) ChatStreamWithToolChoice(
+	cfg LLMConfig,
+	messages []ChatMessage,
+	tools []ToolSpec,
+	toolChoice string,
+	onDelta func(content, reasoning string) error,
+) (content string, reasoning string, toolCalls []ToolCall, err error) {
 	if cfg.BaseURL == "" || cfg.Model == "" || cfg.APIKey == "" {
 		return "", "", nil, fmt.Errorf("LLM 未正确配置（缺少 base_url / model / api_key）")
 	}
@@ -147,7 +159,10 @@ func (s *LLMService) ChatStream(
 	}
 	if len(tools) > 0 {
 		reqBody["tools"] = tools
-		reqBody["tool_choice"] = "auto"
+		if strings.TrimSpace(toolChoice) == "" {
+			toolChoice = "auto"
+		}
+		reqBody["tool_choice"] = toolChoice
 	}
 
 	payload, err := json.Marshal(reqBody)

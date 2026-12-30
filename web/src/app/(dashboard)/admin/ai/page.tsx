@@ -14,6 +14,7 @@ import Spinner from '@/components/ui/Spinner';
 import Toast from '@/components/ui/Toast';
 import Select from '@/components/ui/Select';
 import SegmentedControl from '@/components/ui/SegmentedControl';
+import Skeleton from '@/components/ui/Skeleton';
 import Markdown from '@/components/ui/Markdown';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import MobileBackButton from '@/components/layout/MobileBackButton';
@@ -131,7 +132,15 @@ export default function AdminAIPage() {
     setReportLoading(true);
     try {
       const res = await fetch(`/api/admin/ai/report?window=${hours}`, { credentials: 'include' });
-      if (res.status === 401 || res.status === 403) { router.replace('/login'); return; }
+      if (res.status === 401) {
+        router.replace('/login?redirect=%2Fadmin%2Fai');
+        return;
+      }
+      if (res.status === 403) {
+        setToast({ message: '无权限访问 AI 安全运维', type: 'error' });
+        router.replace('/home');
+        return;
+      }
       if (!res.ok) throw new Error('加载失败');
       const data = await res.json();
       setReport(data.report);
@@ -151,7 +160,15 @@ export default function AdminAIPage() {
     initialSysCfg ? initialSysCfg.llm_enabled === 'true' && Boolean(initialSysCfg.llm_model) : null,
   );
   const [pendingAction, setPendingAction] = useState<SuggestedAction | null>(null);
+  const [executingAction, setExecutingAction] = useState(false);
+  const chatAbortRef = useRef<AbortController | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    return () => {
+      chatAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -162,8 +179,9 @@ export default function AdminAIPage() {
     llm_enabled: initialSysCfg?.llm_enabled === 'true',
     llm_base_url: initialSysCfg?.llm_base_url || '',
     llm_model: initialSysCfg?.llm_model || '',
-    llm_api_key: initialSysCfg?.llm_api_key || '',
+    llm_api_key_masked: initialSysCfg?.llm_api_key || '',
   }));
+  const [llmApiKeyInput, setLlmApiKeyInput] = useState('');
   const [savingCfg, setSavingCfg] = useState(false);
 
   const fetchConfig = useCallback(async () => {
@@ -175,7 +193,7 @@ export default function AdminAIPage() {
           llm_enabled: data.llm_enabled === 'true',
           llm_base_url: data.llm_base_url || '',
           llm_model: data.llm_model || '',
-          llm_api_key: data.llm_api_key || '',
+          llm_api_key_masked: data.llm_api_key || '',
         });
         setLlmReady(data.llm_enabled === 'true' && !!(data.llm_model));
       }
@@ -198,9 +216,10 @@ export default function AdminAIPage() {
         llm_base_url: cfg.llm_base_url.trim(),
         llm_model: cfg.llm_model.trim(),
       };
-      // 掩码值（含 *）不回传，避免覆盖真实 Key；留空或 clear 表示清除
-      if (!cfg.llm_api_key.includes('*')) {
-        body.llm_api_key = cfg.llm_api_key;
+      // 独立输入 state：留空不修改原 Key；输入 clear 显式清除
+      const keyTrimmed = llmApiKeyInput.trim();
+      if (keyTrimmed && !keyTrimmed.includes('*')) {
+        body.llm_api_key = keyTrimmed;
       }
       const res = await fetch('/api/admin/system-settings', {
         method: 'PUT',
@@ -211,13 +230,18 @@ export default function AdminAIPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '保存失败');
       setToast({ message: 'AI 配置已保存', type: 'success' });
+      setLlmApiKeyInput('');
       setLlmReady(cfg.llm_enabled && !!cfg.llm_model.trim());
-      fetchConfig();
+      void fetchConfig();
     } catch (err) {
       setToast({ message: err instanceof Error ? err.message : '保存失败', type: 'error' });
     } finally {
       setSavingCfg(false);
     }
+  };
+
+  const stopGeneration = () => {
+    chatAbortRef.current?.abort();
   };
 
   const sendMessage = async () => {
@@ -228,10 +252,14 @@ export default function AdminAIPage() {
     setMessages((prev) => [...prev, { role: 'user', content: text }]);
     setChatting(true);
 
+    const controller = new AbortController();
+    chatAbortRef.current = controller;
+
     // 占位助手消息，流式增量逐步填充
     let accContent = '';
     let accReasoning = '';
     let toolTrace: string[] = [];
+    let receivedDone = false;
     setMessages((prev) => [...prev, { role: 'assistant', content: '', reasoning: '' }]);
     const patchLast = (patch: Partial<ChatMsg>) =>
       setMessages((prev) => {
@@ -240,15 +268,60 @@ export default function AdminAIPage() {
         return next;
       });
 
+    const handleFrame = (rawFrame: string) => {
+      const dataLines = rawFrame
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith('data:'))
+        .map((l) => l.slice(5).trim());
+      if (dataLines.length === 0) return;
+      const payload = dataLines.join('');
+      let evt: { type: string; delta?: string; name?: string; error?: string; reply?: string; reasoning?: string; tool_trace?: string[]; action?: SuggestedAction | null };
+      try {
+        evt = JSON.parse(payload);
+      } catch {
+        return;
+      }
+      switch (evt.type) {
+        case 'content':
+          accContent += evt.delta || '';
+          patchLast({ content: accContent });
+          break;
+        case 'reasoning':
+          accReasoning += evt.delta || '';
+          patchLast({ reasoning: accReasoning });
+          break;
+        case 'tool_start':
+          toolTrace = [...toolTrace, evt.name || ''];
+          patchLast({ toolTrace });
+          break;
+        case 'error':
+          throw new Error(evt.error || 'AI 服务异常');
+        case 'done':
+          receivedDone = true;
+          accContent = evt.reply ?? accContent;
+          accReasoning = evt.reasoning ?? accReasoning;
+          toolTrace = evt.tool_trace ?? toolTrace;
+          patchLast({ content: accContent, reasoning: accReasoning, toolTrace });
+          if (evt.action) setPendingAction(evt.action);
+          break;
+      }
+    };
+
     try {
       const res = await fetch('/api/admin/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({ message: text, history }),
+        signal: controller.signal,
       });
+      if (res.status === 401) {
+        router.replace('/login?redirect=%2Fadmin%2Fai');
+        return;
+      }
       if (!res.ok || !res.body) {
-        let errMsg = 'AI 服务异常';
+        let errMsg = `AI 服务异常（HTTP ${res.status}）`;
         try {
           const data = await res.json();
           errMsg = data.error || errMsg;
@@ -256,61 +329,82 @@ export default function AdminAIPage() {
         throw new Error(errMsg);
       }
 
-      // 逐帧消费 SSE（data: {json}\n\n）
+      // 逐帧消费 SSE（兼容 \r\n\r\n 与 \n\n）
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buf = '';
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        buf += decoder.decode(value, { stream: true });
+        buf += decoder.decode(value, { stream: true }).replaceAll('\r\n', '\n');
         let idx;
         while ((idx = buf.indexOf('\n\n')) !== -1) {
           const raw = buf.slice(0, idx);
           buf = buf.slice(idx + 2);
-          const line = raw.trim();
-          if (!line.startsWith('data:')) continue;
-          let evt: { type: string; delta?: string; name?: string; error?: string; reply?: string; reasoning?: string; tool_trace?: string[]; action?: SuggestedAction | null };
-          try {
-            evt = JSON.parse(line.slice(5).trim());
-          } catch {
-            continue;
-          }
-          switch (evt.type) {
-            case 'content':
-              accContent += evt.delta || '';
-              patchLast({ content: accContent });
-              break;
-            case 'reasoning':
-              accReasoning += evt.delta || '';
-              patchLast({ reasoning: accReasoning });
-              break;
-            case 'tool_start':
-              toolTrace = [...toolTrace, evt.name || ''];
-              patchLast({ toolTrace });
-              break;
-            case 'error':
-              throw new Error(evt.error || 'AI 服务异常');
-            case 'done':
-              accContent = evt.reply ?? accContent;
-              accReasoning = evt.reasoning ?? accReasoning;
-              toolTrace = evt.tool_trace ?? toolTrace;
-              patchLast({ content: accContent, reasoning: accReasoning, toolTrace });
-              if (evt.action) setPendingAction(evt.action);
-              break;
-          }
+          handleFrame(raw);
         }
       }
+      buf += decoder.decode().replaceAll('\r\n', '\n');
+      if (buf.trim()) {
+        handleFrame(buf);
+      }
+      if (!receivedDone && !controller.signal.aborted) {
+        patchLast({
+          content: accContent
+            ? `${accContent}\n\n[提示] 连接提前结束，回复可能不完整。`
+            : '[异常] 连接中断，未收到完整回复，请重试。',
+        });
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '请求失败';
-      patchLast({ content: accContent ? `${accContent}\n\n[异常] ${msg}` : `[异常] ${msg}` });
+      if (controller.signal.aborted) {
+        patchLast({
+          content: accContent ? `${accContent}\n\n[已停止生成]` : '[已停止生成]',
+        });
+      } else {
+        const msg = err instanceof Error ? err.message : '请求失败';
+        patchLast({ content: accContent ? `${accContent}\n\n[异常] ${msg}` : `[异常] ${msg}` });
+      }
     } finally {
+      if (chatAbortRef.current === controller) {
+        chatAbortRef.current = null;
+      }
       setChatting(false);
     }
   };
 
+  const handleCopyMarkdown = async () => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(markdown);
+        setToast({ message: 'Markdown 报告已复制', type: 'success' });
+        return;
+      }
+    } catch {
+      // 继续尝试传统降级复制
+    }
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = markdown;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      if (ok) {
+        setToast({ message: 'Markdown 报告已复制', type: 'success' });
+        return;
+      }
+    } catch {
+      // 忽略异常
+    }
+    setToast({ message: '复制失败，请手动复制', type: 'error' });
+  };
+
   const executeAction = async () => {
-    if (!pendingAction) return;
+    if (!pendingAction || executingAction) return;
+    setExecutingAction(true);
     try {
       const res = await fetch('/api/admin/ai/action', {
         method: 'POST',
@@ -324,6 +418,8 @@ export default function AdminAIPage() {
       setPendingAction(null);
     } catch (err) {
       setToast({ message: err instanceof Error ? err.message : '执行失败', type: 'error' });
+    } finally {
+      setExecutingAction(false);
     }
   };
 
@@ -404,8 +500,26 @@ export default function AdminAIPage() {
             </Button>
           </div>
 
+          {reportLoading && !report && (
+            <Card className="flex flex-col gap-4" aria-busy="true">
+              <div className="flex items-center gap-6">
+                <Skeleton variant="circular" width="76px" height="76px" />
+                <div className="grid flex-1 grid-cols-2 gap-4 @lg:grid-cols-3">
+                  <Skeleton variant="rectangular" height="44px" borderRadius="10px" />
+                  <Skeleton variant="rectangular" height="44px" borderRadius="10px" />
+                  <Skeleton variant="rectangular" height="44px" borderRadius="10px" />
+                </div>
+              </div>
+              <Skeleton variant="rectangular" height="80px" borderRadius="12px" />
+            </Card>
+          )}
+
           {report && (
             <>
+              <div className="tnum text-[12px] text-[var(--ink-3)]">
+                回溯时间窗：最近 {report.window_hours} 小时 · 生成于{' '}
+                {new Date(report.generated_at).toLocaleString('zh-CN', { hour12: false })}
+              </div>
               <Card className="flex flex-wrap items-center gap-6">
                 <div className="min-w-[84px] text-center">
                   <div className={`tnum text-[44px] font-bold leading-none tracking-[-0.03em] ${scoreColorClass(report.health_score)}`}>
@@ -482,10 +596,7 @@ export default function AdminAIPage() {
                     size="sm"
                     variant="ghost"
                     icon={<Icon icon="lucide:copy" width={14} height={14} />}
-                    onClick={() => {
-                      navigator.clipboard.writeText(markdown);
-                      setToast({ message: 'Markdown 报告已复制', type: 'success' });
-                    }}
+                    onClick={() => void handleCopyMarkdown()}
                   >
                     复制 Markdown 报告
                   </Button>
@@ -549,22 +660,24 @@ export default function AdminAIPage() {
                   className={`mb-3 flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
                 >
                   {m.role === 'user' ? (
-                    <div className="max-w-[80%] whitespace-pre-wrap rounded-[var(--rad-md)] bg-[var(--accent)] px-3.5 py-2.5 text-[14px] leading-relaxed text-[var(--accent-ink)]">
+                    <div className="max-w-[80%] min-w-0 break-words whitespace-pre-wrap rounded-[var(--rad-md)] bg-[var(--accent)] px-3.5 py-2.5 text-[14px] leading-relaxed text-[var(--accent-ink)]">
                       {m.content}
                     </div>
                   ) : (
-                    <div className="max-w-[85%] rounded-[var(--rad-md)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] px-4 py-3">
+                    <div className="max-w-[85%] min-w-0 overflow-hidden break-words rounded-[var(--rad-md)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] px-4 py-3">
                       {m.reasoning && <ThinkingBlock text={m.reasoning} />}
                       {m.toolTrace && m.toolTrace.length > 0 && (
-                        <div className="mb-2 flex flex-wrap items-center gap-1 text-[11.5px] text-[var(--ink-3)]">
-                          <Icon icon="lucide:wrench" width={11} height={11} />
+                        <div className="mb-2 flex flex-wrap items-center gap-1 break-all text-[11.5px] text-[var(--ink-3)]">
+                          <Icon icon="lucide:wrench" width={11} height={11} className="shrink-0" />
                           <span>调用了工具：{m.toolTrace.join(' → ')}</span>
                         </div>
                       )}
                       {m.content ? (
                         <Markdown content={m.content} />
                       ) : (
-                        !m.reasoning && <span className="text-[13px] text-[var(--ink-3)]">…</span>
+                        !m.reasoning && chatting && i === messages.length - 1 ? (
+                          <span className="text-[13px] text-[var(--ink-3)]">正在响应…</span>
+                        ) : null
                       )}
                     </div>
                   )}
@@ -597,16 +710,30 @@ export default function AdminAIPage() {
                 }}
                 disabled={chatting || llmReady === false}
               />
-              <Button
-                type="button"
-                shape="rounded"
-                className="h-11 shrink-0 rounded-[8px] px-3.5"
-                onClick={sendMessage}
-                disabled={chatting || !input.trim() || llmReady === false}
-                aria-label="发送消息"
-              >
-                <Icon icon="lucide:send" width={15} height={15} />
-              </Button>
+              {chatting ? (
+                <Button
+                  type="button"
+                  variant="danger-outline"
+                  shape="rounded"
+                  className="h-11 shrink-0 rounded-[8px] px-3.5"
+                  onClick={stopGeneration}
+                  aria-label="停止生成"
+                >
+                  <Icon icon="lucide:square" width={14} height={14} />
+                  <span>停止</span>
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  shape="rounded"
+                  className="h-11 shrink-0 rounded-[8px] px-3.5"
+                  onClick={sendMessage}
+                  disabled={!input.trim() || llmReady === false}
+                  aria-label="发送消息"
+                >
+                  <Icon icon="lucide:send" width={15} height={15} />
+                </Button>
+              )}
             </div>
           </Card>
         </div>
@@ -643,14 +770,26 @@ export default function AdminAIPage() {
                 onChange={(e) => setCfg((p) => ({ ...p, llm_model: e.target.value }))}
                 placeholder="gpt-4o-mini / deepseek-chat / qwen-max …"
               />
-              <Input
-                label="API Key"
-                type="password"
-                value={cfg.llm_api_key}
-                onChange={(e) => setCfg((p) => ({ ...p, llm_api_key: e.target.value }))}
-                placeholder="sk-…（加密存储，保存后显示掩码）"
-                autoComplete="new-password"
-              />
+              <div className="flex flex-col gap-1.5">
+                <Input
+                  label="API Key"
+                  type="password"
+                  value={llmApiKeyInput}
+                  onChange={(e) => setLlmApiKeyInput(e.target.value)}
+                  placeholder={
+                    cfg.llm_api_key_masked
+                      ? '留空表示不修改；输入 clear 表示清除'
+                      : 'sk-…（加密存储，保存后显示掩码）'
+                  }
+                  autoComplete="new-password"
+                />
+                <p className="text-[12px] text-[var(--ink-3)]">
+                  当前已保存：
+                  <span className="font-mono text-[var(--ink-2)]">
+                    {cfg.llm_api_key_masked || '（未配置）'}
+                  </span>
+                </p>
+              </div>
             </div>
 
             <div className="mt-6 flex justify-end">
@@ -690,10 +829,10 @@ export default function AdminAIPage() {
               )}
             </div>
             <div className="flex items-center justify-end gap-2.5">
-              <Button type="button" variant="secondary" onClick={() => setPendingAction(null)}>
+              <Button type="button" variant="secondary" disabled={executingAction} onClick={() => setPendingAction(null)}>
                 取消
               </Button>
-              <Button type="button" variant="danger-outline" onClick={executeAction}>
+              <Button type="button" variant="danger-outline" loading={executingAction} disabled={executingAction} onClick={() => void executeAction()}>
                 确认执行
               </Button>
             </div>

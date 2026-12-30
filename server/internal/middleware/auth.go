@@ -105,9 +105,9 @@ func (m *AuthMiddleware) extractAuth(w http.ResponseWriter, r *http.Request) (*d
 			}
 			m.trackDeviceChange(r, session)
 			return user, session
-		} else if err.Error() == "session_hijacked" {
-			m.clearSessionCookie(w, r)
 		}
+		// 任意 Cookie 会话失效（过期、被撤销或劫持）均主动清除无效 sso_session，避免首页反复重定向死循环
+		m.clearSessionCookie(w, r)
 	}
 
 	// Try Bearer token

@@ -7,6 +7,8 @@ import M3TextField from '@/components/ui/M3TextField';
 import Button from '@/components/ui/Button';
 import PasswordStrength from '@/components/ui/PasswordStrength';
 import RegisterAvatarPicker, { type RegisterAvatarMode } from '@/components/auth/RegisterAvatarPicker';
+import TurnstileWidget, { type TurnstileWidgetHandle } from '@/components/auth/TurnstileWidget';
+import { useCaptchaConfig } from '@/lib/captcha-config';
 import { validatePasswordPolicy } from '@/lib/password';
 import { navigateAfterAuth, validateRedirect } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
@@ -17,6 +19,9 @@ export default function RegisterForm() {
   const searchParams = useSearchParams();
   const { refreshUser } = useAuth();
   const { setBusy } = useAuthCard();
+  const captcha = useCaptchaConfig();
+  const turnstileRef = useRef<TurnstileWidgetHandle>(null);
+  const [turnstileToken, setTurnstileToken] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -148,6 +153,15 @@ export default function RegisterForm() {
 
     if (!validate()) return;
 
+    let resolvedCaptchaToken = turnstileToken;
+    if (captcha.enabled) {
+      resolvedCaptchaToken = (await turnstileRef.current?.ensureToken()) || '';
+      if (!resolvedCaptchaToken) {
+        setError('请先完成人机安全验证后再提交注册');
+        return;
+      }
+    }
+
     setLoading(true);
     setBusy(true);
     try {
@@ -161,6 +175,7 @@ export default function RegisterForm() {
             email,
             password,
             confirm_password: confirmPassword,
+            ...(captcha.enabled ? { turnstile_token: resolvedCaptchaToken } : {}),
             ...(avatarMode === 'custom' && avatarDataUrl ? { avatar_data: avatarDataUrl } : {}),
           }),
         }),
@@ -195,6 +210,9 @@ export default function RegisterForm() {
       setBusy(false);
     } finally {
       setLoading(false);
+      if (captcha.enabled) {
+        turnstileRef.current?.reset();
+      }
     }
   };
 
@@ -335,6 +353,16 @@ export default function RegisterForm() {
           }}
           disabled={loading}
         />
+
+        {captcha.enabled && (
+          <TurnstileWidget
+            ref={turnstileRef}
+            siteKey={captcha.siteKey}
+            action="register"
+            appearance={captcha.appearance}
+            onTokenChange={setTurnstileToken}
+          />
+        )}
 
         {error && (
           <p role="alert" className="mt-1 flex items-center gap-1.5 text-[12px] text-[var(--err)]">

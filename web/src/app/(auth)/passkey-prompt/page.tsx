@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, Suspense } from 'react';
+import { useEffect, useRef, useState, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import Button from '@/components/ui/Button';
@@ -220,6 +220,16 @@ function PasskeyPromptContent() {
   const [enrolledSuccess, setEnrolledSuccess] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [error, setError] = useState('');
+  const redirectTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current !== null) {
+        window.clearTimeout(redirectTimerRef.current);
+        redirectTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // 未登录回到登录页；已有 Passkey（且非本页刚创建）直接放行原目标
   useEffect(() => {
@@ -334,7 +344,8 @@ function PasskeyPromptContent() {
       await refreshUser();
       setEnrolledSuccess(true);
       setBusy(false);
-      window.setTimeout(() => {
+      redirectTimerRef.current = window.setTimeout(() => {
+        redirectTimerRef.current = null;
         navigateAfterAuth(router, redirectUrl, { fromLogin: true });
       }, 1200);
     } catch (err: unknown) {

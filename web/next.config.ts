@@ -11,6 +11,15 @@ const nextConfig: NextConfig = {
   ...(process.env.NODE_ENV === 'development' && ALLOWED_DEV_ORIGINS.length > 0
     ? { allowedDevOrigins: ALLOWED_DEV_ORIGINS }
     : {}),
+  async redirects() {
+    return [
+      {
+        source: '/auth/reset-password',
+        destination: '/reset-password',
+        permanent: false,
+      },
+    ];
+  },
   async rewrites() {
     return [
       {
@@ -26,6 +35,10 @@ const nextConfig: NextConfig = {
         destination: `${BACKEND_ORIGIN}/.well-known/:path*`,
       },
       {
+        source: '/apple-app-site-association',
+        destination: `${BACKEND_ORIGIN}/apple-app-site-association`,
+      },
+      {
         source: '/:filename([a-zA-Z0-9_-]+\\.txt)',
         destination: `${BACKEND_ORIGIN}/:filename`,
       },
@@ -33,19 +46,11 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     return [
-      // 哈希静态资源：长缓存；其余（HTML/API）一律 no-store——
-      // Safari 启发式缓存 HTML 会锁死旧 chunk 引用，导致部署后仍跑旧 CSS/JS
-      {
-        source: '/_next/static/:path*',
-        headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
-      },
-      {
-        source: '/:path*((?!_next).*)',
-        headers: [{ key: 'Cache-Control', value: 'no-store, must-revalidate' }],
-      },
+      // 先为全站默认写入 no-store 与安全响应头；随后对 /_next/static/:path* 覆写为长缓存，避免被通配规则覆盖
       {
         source: '/(.*)',
         headers: [
+          { key: 'Cache-Control', value: 'no-store, must-revalidate' },
           { key: 'X-Frame-Options', value: 'DENY' },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
@@ -53,6 +58,11 @@ const nextConfig: NextConfig = {
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
           { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
         ],
+      },
+      // 哈希静态资源：强缓存（放在通配规则之后确保最终生效值为 immutable）
+      {
+        source: '/_next/static/:path*',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
       },
       // 仅允许同源内嵌回调页在极少数子 iframe 回退场景下被父卡片接收 postMessage
       {

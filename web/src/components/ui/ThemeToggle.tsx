@@ -43,7 +43,7 @@ const THEME_OPTIONS: { value: ThemeMode; label: string; icon: string }[] = [
 
 /**
  * 主题切换器（基于 Radix DropdownMenu Primitives）：
- * - 全圆角低存在感触发器，支持 compact 紧凑模式与 buttonClassName 覆盖（供 LabsTopbar 反白使用）
+ * - 全圆角低存在感触发器，支持 compact 紧凑模式与自定义 buttonClassName
  */
 export default function ThemeToggle({
   placement = 'bottom-end',
@@ -57,7 +57,8 @@ export default function ThemeToggle({
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    persistThemeMode(getThemeMode());
+    // 仅应用当前存储的主题，不盲目写回 localStorage 覆盖其他标签页设定
+    applyThemeMode(getThemeMode());
   }, []);
 
   useEffect(() => {
@@ -70,13 +71,16 @@ export default function ThemeToggle({
 
   const handleSelect = (mode: ThemeMode) => {
     persistThemeMode(mode);
-    window.dispatchEvent(new Event('sso:theme-change'));
   };
 
   const resolvedSide =
     placement === 'top' || placement === 'top-start' || placement === 'top-end' ? 'top' : 'bottom';
   const resolvedAlign =
-    placement === 'top-start' || placement === 'bottom-start' ? 'start' : 'end';
+    placement === 'top' || placement === 'bottom'
+      ? 'center'
+      : placement === 'top-start' || placement === 'bottom-start'
+        ? 'start'
+        : 'end';
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>

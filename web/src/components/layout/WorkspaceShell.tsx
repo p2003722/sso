@@ -7,7 +7,6 @@ import { Icon } from '@iconify/react';
 import { useAuth } from '@/hooks/useAuth';
 import { api } from '@/lib/api';
 import { prefetchConsoleRoute } from '@/lib/prefetch-pool';
-import { clearPageCache } from '@/lib/page-cache';
 import { BrandMark } from '@/components/ui/BrandMark';
 import { GoogleProgressBar } from '@/components/ui/GoogleProgressBar';
 import Toast from '@/components/ui/Toast';
@@ -240,7 +239,7 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
       }
       const nextHref = `${targetUrl.pathname}${targetUrl.search}${targetUrl.hash}`;
       const currentHref = `${window.location.pathname}${window.location.search}`;
-      if (nextHref === currentHref || targetUrl.pathname === pathname) {
+      if (nextHref === currentHref) {
         return;
       }
 
@@ -271,7 +270,7 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
         }
       }, 2500);
     },
-    [currentUserId, isAdmin, pathname, router],
+    [currentUserId, isAdmin, router],
   );
 
   // 供命令面板 ⌘K 等非链接入口统一触发整页遮罩 + 预加载切页
@@ -282,14 +281,31 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
         void navigateWithMask(custom.detail.href);
       }
     };
+    const onSessionsChanged = (e: Event) => {
+      const custom = e as CustomEvent<{ count?: number }>;
+      if (typeof custom.detail?.count === 'number') {
+        setCounts((c) => ({ ...c, ownerId: currentUserId, sessions: custom.detail.count }));
+      } else if (currentUserId) {
+        api
+          .get<{ sessions?: unknown[] }>('/user/sessions')
+          .then((d) => {
+            if (Array.isArray(d.sessions)) {
+              setCounts((c) => ({ ...c, ownerId: currentUserId, sessions: d.sessions!.length }));
+            }
+          })
+          .catch(() => {});
+      }
+    };
     window.addEventListener('sso:console-navigate', onConsoleNav);
+    window.addEventListener('sso:sessions-changed', onSessionsChanged);
     return () => {
       window.removeEventListener('sso:console-navigate', onConsoleNav);
+      window.removeEventListener('sso:sessions-changed', onSessionsChanged);
       if (navFallbackTimerRef.current !== null) {
         window.clearTimeout(navFallbackTimerRef.current);
       }
     };
-  }, [navigateWithMask]);
+  }, [currentUserId, navigateWithMask]);
 
   const handleContainerClickCapture = (e: MouseEvent<HTMLDivElement>) => {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
@@ -375,11 +391,13 @@ export default function WorkspaceShell({ onOpenPalette, contentKey, children }: 
     const startedAt = performance.now();
     setNavBusy(true);
     try {
-      clearPageCache();
       await switchAccount(targetUserId);
       const nextAcc = accounts.find((acc) => acc.user_id === targetUserId);
       const nextIsAdmin = nextAcc?.role === 'admin';
       const targetPath = pathname.startsWith('/admin') && !nextIsAdmin ? '/home' : pathname;
+      if (targetPath !== pathname) {
+        router.replace(targetPath);
+      }
       await prefetchConsoleRoute(targetPath, { userId: targetUserId, isAdmin: nextIsAdmin });
       const elapsed = performance.now() - startedAt;
       if (elapsed < PROGRESS_FINISH_PHASE_MS) {

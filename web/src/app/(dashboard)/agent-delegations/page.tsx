@@ -9,6 +9,7 @@ import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import Badge, { type BadgeVariant } from '@/components/ui/Badge';
 import Toast from '@/components/ui/Toast';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Pagination from '@/components/ui/Pagination';
 import EmptyState from '@/components/ui/EmptyState';
 import { AppCardsSkeleton } from '@/components/skeleton/CardListSkeleton';
@@ -59,26 +60,34 @@ export default function AgentDelegationsPage() {
 
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [confirmTarget, setConfirmTarget] = useState<AgentDelegation | null>(null);
+  const [denyTarget, setDenyTarget] = useState<AgentDelegation | null>(null);
   const [displayTarget, setDisplayTarget] = useState<AgentDelegation | null>(null);
   if (confirmTarget && confirmTarget !== displayTarget) {
     setDisplayTarget(confirmTarget);
   }
   const [code, setCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const fetchData = async () => {
+  const fetchData = async (manual = false) => {
+    if (manual) setRefreshing(true);
     try {
       const res = await fetch('/api/user/agent-delegations', { credentials: 'include' });
       if (res.ok) {
         const data = await res.json();
         setItems(Array.isArray(data) ? data : []);
       } else if (res.status === 401) {
-        router.replace('/login');
+        router.replace('/login?redirect=%2Fagent-delegations');
+      } else if (manual) {
+        setToast({ message: '刷新委托记录失败', type: 'error' });
       }
     } catch {
-      // ignore
+      if (manual) {
+        setToast({ message: '网络异常，刷新失败', type: 'error' });
+      }
     } finally {
       setLoading(false);
+      if (manual) setRefreshing(false);
     }
   };
 
@@ -129,7 +138,8 @@ export default function AgentDelegationsPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '操作失败');
       setToast({ message: '已拒绝该委托请求', type: 'success' });
-      fetchData();
+      setDenyTarget(null);
+      void fetchData();
     } catch (err) {
       setToast({ message: err instanceof Error ? err.message : '操作失败', type: 'error' });
     } finally {
@@ -162,15 +172,29 @@ export default function AgentDelegationsPage() {
 
       <PageHeadPortal>
         <div className="pb-1">
-          <div className="flex items-center gap-2">
-            <MobileBackButton />
-            <h1 className="truncate text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
-              Agent 委托授权
-            </h1>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <MobileBackButton />
+                <h1 className="truncate text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
+                  Agent 委托授权
+                </h1>
+              </div>
+              <p className="mt-1 hidden text-[14px] text-[var(--ink-2)] md:block">
+                查看并处理 AI Agent 代表您发起的操作委托请求
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={refreshing}
+              disabled={refreshing || loading}
+              icon={<Icon icon="lucide:refresh-cw" width={14} height={14} />}
+              onClick={() => void fetchData(true)}
+            >
+              刷新
+            </Button>
           </div>
-          <p className="mt-1 hidden text-[14px] text-[var(--ink-2)] md:block">
-            查看并处理 AI Agent 代表您发起的操作委托请求
-          </p>
         </div>
       </PageHeadPortal>
 
@@ -230,7 +254,7 @@ export default function AgentDelegationsPage() {
 
                     {d.status === 'pending' && (
                       <div className="flex shrink-0 items-center gap-2">
-                        <Button size="sm" variant="danger-outline" onClick={() => submitDeny(d)} disabled={submitting}>
+                        <Button size="sm" variant="danger-outline" onClick={() => setDenyTarget(d)} disabled={submitting}>
                           拒绝
                         </Button>
                         <Button size="sm" variant="primary" onClick={() => openConfirm(d)} disabled={submitting}>
@@ -259,7 +283,14 @@ export default function AgentDelegationsPage() {
 
       <Modal open={!!confirmTarget} onClose={() => setConfirmTarget(null)} title="确认 Agent 委托" size="sm">
         {displayTarget && (
-          <div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!submitting && code.length === 6) {
+                void submitConfirm();
+              }
+            }}
+          >
             <p className="mb-4 text-[13.5px] leading-relaxed text-[var(--ink-2)]">
               <strong className="font-semibold text-[var(--ink-1)]">
                 {displayTarget.app_name || displayTarget.client_id}
@@ -274,25 +305,39 @@ export default function AgentDelegationsPage() {
               onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
               placeholder="输入短信/邮件中的 6 位确认码"
               inputMode="numeric"
+              autoFocus
               className="tnum text-center font-mono text-[20px] tracking-[0.25em]"
             />
             <div className="mt-5 flex gap-3">
-              <Button variant="secondary" className="flex-1" onClick={() => setConfirmTarget(null)} disabled={submitting}>
+              <Button type="button" variant="secondary" className="flex-1" onClick={() => setConfirmTarget(null)} disabled={submitting}>
                 取消
               </Button>
               <Button
+                type="submit"
                 variant="primary"
                 className="flex-1"
-                onClick={submitConfirm}
                 loading={submitting}
                 disabled={submitting || code.length !== 6}
               >
                 确认授权
               </Button>
             </div>
-          </div>
+          </form>
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(denyTarget)}
+        onClose={() => setDenyTarget(null)}
+        title="拒绝 Agent 委托"
+        message={`确定要拒绝「${denyTarget?.app_name || denyTarget?.client_id || ''}」发起的委托请求「${denyTarget?.action || '—'}」吗？拒绝后本次委托令牌将无法领取。`}
+        confirmLabel="确认拒绝"
+        confirmVariant="danger"
+        loading={submitting}
+        onConfirm={() => {
+          if (denyTarget) void submitDeny(denyTarget);
+        }}
+      />
 
       {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
     </div>

@@ -17,12 +17,14 @@ import AppLogo from '@/components/ui/AppLogo';
 import Switch from '@/components/ui/Switch';
 import Input from '@/components/ui/Input';
 import Spinner from '@/components/ui/Spinner';
-import TableSkeleton from '@/components/skeleton/TableSkeleton';
-import { CompactTableSkeleton } from '@/components/skeleton/CardListSkeleton';
+import { AppCardsSkeleton, CompactTableSkeleton } from '@/components/skeleton/CardListSkeleton';
 import Avatar from '@/components/ui/Avatar';
 import AvatarCropper from '@/components/ui/AvatarCropper';
+import AuditLogDetailModal from '@/components/audit/AuditLogDetailModal';
 import { Icon } from '@iconify/react';
 import { formatTime, formatProviderName } from '@/lib/utils';
+import { AUDIT_ACTION_LABELS, formatAuditActionLabel } from '@/lib/audit-labels';
+import { pageAfterDelete } from '@/lib/pagination';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
 import SegmentedControl from '@/components/ui/SegmentedControl';
@@ -81,82 +83,9 @@ interface LogEntry {
   created_at: string;
 }
 
-const actionTypeLabels: Record<string, string> = {
-  login: '用户登录',
-  login_code: '验证码登录',
-  logout: '用户登出',
-  register: '用户注册',
-  social_login: '第三方登录',
-  social_link: '绑定第三方',
-  social_unlink: '解绑第三方',
-  app_create: '创建应用',
-  app_update: '更新应用',
-  app_delete: '删除应用',
-  user_enable: '启用用户',
-  user_disable: '禁用用户',
-  upload_ip2region_db: '上传IP数据库',
-  update_social_config: '更新三方配置',
-  bind_email: '绑定邮箱',
-  unbind_email: '解绑邮箱',
-  bind_phone: '绑定手机',
-  unbind_phone: '解绑手机',
-  update_password: '修改密码',
-  cancel_account: '申请注销',
-  recover_account: '恢复账号',
-  update_system_settings: '更新系统设置',
-  admin_unbind_social: '解绑用户社交',
-  admin_unbind_email: '解绑用户邮箱',
-  admin_unbind_phone: '解绑用户手机',
-  admin_delete_user: '删除用户账号',
-  admin_reset_2fa: '管理员重置2FA',
-  admin_unbind_totp: '管理员解绑验证器',
-  admin_revoke_session: '管理员强退会话',
-  admin_revoke_app_sessions: '管理员强退应用会话',
-  admin_generate_password_reset_code: '生成密码重置码',
-  reset_password_by_admin_code: '重置码重设密码',
-  relay_login: '跨端链接登录',
-  relay_login_approve: '确认跨端登录',
-  relay_login_deny: '拒绝跨端登录',
-  login_2fa: '两步验证登录',
-  enable_2fa: '开启两步验证',
-  disable_2fa: '关闭两步验证',
-  update_2fa_mode: '更新两步验证模式',
-  revoke_other_sessions: '下线其他设备',
-  revoke_app_sessions: '下线应用全部设备',
-  unbind_totp: '解绑验证器',
-  bind_passkey: '绑定通行密钥',
-  login_passkey: '通行密钥登录',
-  unbind_passkey: '解绑通行密钥',
-  security_verify_passkey: '通行密钥安全核验',
-  login_2fa_passkey: '通行密钥两步验证登录',
-  social_bind_passkey: '通行密钥绑定三方',
-  social_bind_exist: '关联绑定已有账号',
-  social_bind_new: '创建并关联新账号',
-  app_authorize: '授权应用',
-  app_login: '应用登录',
-  miniapp_login: '小程序登录',
-  miniapp_auto_register: '小程序自动建号',
-  bind_phone_miniapp: '小程序绑定手机',
-  update_app_miniapp_credentials: '更新小程序凭据',
-  app_unauthorize: '撤销应用授权',
-  admin_unbind_passkey: '解绑用户通行密钥',
-  session_auto_revoke: '自动清理超限会话',
-  device_flow_approve: '设备登录授权',
-  device_flow_deny: '拒绝设备登录',
-  device_flow_token: '设备令牌发放',
-  agent_delegation_request: 'Agent 委托请求',
-  agent_delegation_approve: '批准 Agent 委托',
-  agent_delegation_deny: '拒绝 Agent 委托',
-  agent_delegation_consume: 'Agent 领取委托令牌',
-  ai_assistant_chat: 'AI 助手对话',
-  ai_assistant_disable_user: 'AI 助手禁用用户',
-  ai_assistant_enable_user: 'AI 助手启用用户',
-  ai_assistant_revoke_sessions: 'AI 助手强退会话',
-  dynamic_client_register: '动态注册客户端',
-};
-
 const actionTypeBadge: Record<string, 'default' | 'success' | 'warning' | 'error' | 'primary'> = {
   login: 'success',
+  login_failed: 'error',
   login_code: 'success',
   logout: 'default',
   register: 'primary',
@@ -170,6 +99,8 @@ const actionTypeBadge: Record<string, 'default' | 'success' | 'warning' | 'error
   user_disable: 'error',
   upload_ip2region_db: 'warning',
   update_social_config: 'warning',
+  admin_test_sms: 'default',
+  admin_test_smtp: 'default',
   bind_email: 'primary',
   unbind_email: 'error',
   bind_phone: 'primary',
@@ -192,6 +123,7 @@ const actionTypeBadge: Record<string, 'default' | 'success' | 'warning' | 'error
   relay_login_approve: 'warning',
   relay_login_deny: 'warning',
   login_2fa: 'success',
+  login_2fa_failed: 'error',
   enable_2fa: 'success',
   disable_2fa: 'error',
   update_2fa_mode: 'warning',
@@ -256,7 +188,7 @@ function getActionDescription(log: LogEntry) {
         if (meta.provider) provider = meta.provider;
         if (meta.email) email = meta.email;
         if (meta.phone) phone = meta.phone;
-        if (meta.type) type = meta.type;
+        if (meta.db_type || meta.type) type = meta.db_type || meta.type;
         if (meta.target_username) targetUsername = meta.target_username;
         if (meta.session_expiry) sessionExpiry = meta.session_expiry;
         if (meta.deleted_username) deletedUsername = meta.deleted_username;
@@ -416,8 +348,16 @@ function getActionDescription(log: LogEntry) {
       return `${name} 强制下线了用户 @${targetUsername} 的活动会话`;
     case 'admin_revoke_app_sessions':
       return `${name} 强退了用户 @${targetUsername} 在应用 [${clientName || clientId || '未知应用'}] 的全部独立会话`;
+    case 'admin_test_smtp':
+      return `${name} 发送了 SMTP 测试邮件`;
+    case 'admin_test_sms':
+      return `${name} 发送了短信通道测试`;
+    case 'login_failed':
+      return `${name} 登录验证失败`;
+    case 'login_2fa_failed':
+      return `${name} 两步验证失败`;
     default:
-      return `${name} 进行了 [${actionTypeLabels[log.action] || log.action}] 操作`;
+      return `${name} 进行了 [${AUDIT_ACTION_LABELS[log.action] || log.action}] 操作`;
   }
 }
 
@@ -442,37 +382,32 @@ function formatPreciseTime(iso: string) {
   });
 }
 
-const providerLabels: Record<string, string> = {
-  github: 'GitHub',
-  wechat: '微信',
-  wechat_mp: '微信',
-  feishu: '飞书',
-  dingtalk: '钉钉',
-  alipay: '支付宝',
-  qq: 'QQ',
-};
-
-function getActionLabel(action: string, metadataStr: string) {
-  const label = actionTypeLabels[action] || action;
-  if (metadataStr) {
-    try {
-      const meta = JSON.parse(metadataStr);
-      if (meta && meta.provider) {
-        const getProviderName = (p: string) => providerLabels[p] || (p ? p.toUpperCase() : '未知渠道');
-        if (action === 'social_login') {
-          return `通过 ${getProviderName(meta.provider)} 登录`;
-        } else if (action === 'social_link') {
-          return `绑定 ${getProviderName(meta.provider)}`;
-        } else if (action === 'social_unlink') {
-          return `解绑 ${getProviderName(meta.provider)}`;
-        }
-      }
-    } catch {}
+function renderAppTypeBadge(appType?: string) {
+  const t = (appType || 'universal').toLowerCase();
+  if (t === 'miniapp') {
+    return (
+      <Badge variant="success" dot={false} className="gap-1">
+        <Icon icon="lucide:boxes" width={12} height={12} />
+        微信小程序
+      </Badge>
+    );
   }
-  return label;
-}
-
-function renderAppTypeBadge() {
+  if (t === 'spa' || t === 'native') {
+    return (
+      <Badge variant="primary" dot={false} className="gap-1">
+        <Icon icon="lucide:smartphone" width={12} height={12} />
+        {t === 'spa' ? '单页应用 (SPA)' : '原生移动应用'}
+      </Badge>
+    );
+  }
+  if (t === 'web') {
+    return (
+      <Badge variant="default" dot={false} className="gap-1">
+        <Icon icon="lucide:globe" width={12} height={12} />
+        Web 应用
+      </Badge>
+    );
+  }
   return (
     <Badge variant="primary" dot={false} className="gap-1">
       <Icon icon="lucide:layers" width={12} height={12} />
@@ -509,8 +444,8 @@ function renderSessionModeBadge(mode?: string, maxSessions?: number) {
   );
 }
 
-const isSuperAdminAccount = (u?: { username?: string; email?: string } | null) =>
-  Boolean(u && (u.username === 'admin' || u.email === 'admin@sso.local'));
+const isSuperAdminAccount = (u?: { username?: string; email?: string; is_super_admin?: boolean } | null) =>
+  Boolean(u && (u.username === 'admin' || u.email === 'admin@sso.local' || u.is_super_admin));
 
 export default function AdminAppsPage() {
   const router = useRouter();
@@ -557,7 +492,11 @@ export default function AdminAppsPage() {
     max_app_sessions_per_user: number;
     app_session_ttl_hours: number;
   } | null>(null);
-  const [createdSecret, setCreatedSecret] = useState<string | null>(null);
+  const [createdResult, setCreatedResult] = useState<{ client_id: string; client_secret: string } | null>(null);
+  const [creatingApp, setCreatingApp] = useState(false);
+  const [updatingApp, setUpdatingApp] = useState(false);
+  const [deletingApp, setDeletingApp] = useState(false);
+  const [logsLoadedForAppId, setLogsLoadedForAppId] = useState<string | null>(null);
 
   // 微信小程序凭据列表（编辑弹窗内独立管理；一个应用可挂多个小程序，
   // 请求到达时以微信客户端 Referer 中的 appid 匹配条目；AppSecret 永不下发明文，只显示掩码）
@@ -626,11 +565,32 @@ export default function AdminAppsPage() {
   
   const copyToClipboard = async (text: string, label: string) => {
     try {
-      await navigator.clipboard.writeText(text);
-      showToast(`${label}已复制`, 'success');
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        showToast(`${label}已复制`, 'success');
+        return;
+      }
     } catch {
-      showToast('复制失败，请手动复制', 'error');
+      // 继续尝试传统降级复制
     }
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      if (ok) {
+        showToast(`${label}已复制`, 'success');
+        return;
+      }
+    } catch {
+      // 忽略异常
+    }
+    showToast('复制失败，请手动复制', 'error');
   };
 
   const showConfirm = (title: string, message: string, onConfirm: () => void) => {
@@ -651,8 +611,11 @@ export default function AdminAppsPage() {
       if (res.ok) {
         const data = await res.json();
         setApps(data.applications || []);
-      } else if (res.status === 401 || res.status === 403) {
-        router.replace('/login');
+      } else if (res.status === 401) {
+        router.replace('/login?redirect=%2Fadmin%2Fapps');
+      } else if (res.status === 403) {
+        showToast('无权限访问应用管理', 'error');
+        router.replace('/home');
       }
     } catch {
       // error handled silently
@@ -685,6 +648,7 @@ export default function AdminAppsPage() {
         setAppLogs(data.logs || []);
         setAppLogsTotal(data.total || 0);
         setLogsPage(page);
+        setLogsLoadedForAppId(appId);
       }
     } catch {
       // silently handle
@@ -782,6 +746,15 @@ export default function AdminAppsPage() {
     }
   };
 
+  useEffect(() => {
+    if (!selectedUser || !dashboardApp) return;
+    if (logsLoadedForAppId === dashboardApp.id) return;
+    const timer = setTimeout(() => {
+      void fetchAppLogs(dashboardApp.id, 1);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [selectedUser, dashboardApp, logsLoadedForAppId]);
+
   const handleUpdateListAppLogo = async (appId: string, newLogoUrl: string) => {
     const targetApp = apps.find(a => a.id === appId);
     if (!targetApp) return;
@@ -795,9 +768,17 @@ export default function AdminAppsPage() {
           name: targetApp.name,
           redirect_uris: getUrisArray(targetApp.redirect_uris),
           allowed_scopes: getScopesDisplay(targetApp.allowed_scopes),
-          backchannel_logout_uri: targetApp.backchannel_logout_uri,
+          backchannel_logout_uri: targetApp.backchannel_logout_uri || '',
           logo_url: newLogoUrl,
           homepage_url: targetApp.homepage_url || '',
+          force_https: targetApp.force_https,
+          is_lax_redirect: targetApp.is_lax_redirect,
+          is_confidential: targetApp.is_confidential ?? true,
+          allow_auto_register: targetApp.allow_auto_register ?? false,
+          app_type: targetApp.app_type || 'universal',
+          session_mode: targetApp.session_mode || 'portal',
+          max_app_sessions_per_user: typeof targetApp.max_app_sessions_per_user === 'number' ? targetApp.max_app_sessions_per_user : 5,
+          app_session_ttl_hours: typeof targetApp.app_session_ttl_hours === 'number' ? targetApp.app_session_ttl_hours : 0,
         }),
       });
 
@@ -822,7 +803,8 @@ export default function AdminAppsPage() {
   };
 
   const handleCreateApp = async () => {
-    if (!newApp.name || !newApp.redirect_uris) {
+    if (creatingApp) return;
+    if (!newApp.name.trim() || !newApp.redirect_uris.trim()) {
       showToast('请填写完整的应用名称和回调地址', 'error');
       return;
     }
@@ -833,13 +815,14 @@ export default function AdminAppsPage() {
 
     const uris = newApp.redirect_uris.split(',').map((u) => u.trim()).filter((u) => u);
 
+    setCreatingApp(true);
     try {
       const res = await fetch('/api/admin/apps', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
-          name: newApp.name,
+          name: newApp.name.trim(),
           redirect_uris: uris,
           allowed_scopes: newApp.allowed_scopes,
           is_confidential: newApp.is_confidential,
@@ -858,7 +841,10 @@ export default function AdminAppsPage() {
 
       if (res.ok) {
         const data = await res.json();
-        setCreatedSecret(data.client_secret);
+        setCreatedResult({
+          client_id: data.application?.client_id || '',
+          client_secret: data.client_secret || '',
+        });
 
         // 小程序凭据走独立端点：AppSecret 需要加密存储，且不与 client_secret 混在一次响应里
         const wxAppId = newApp.wechat_miniapp_app_id.trim();
@@ -899,7 +885,7 @@ export default function AdminAppsPage() {
           max_app_sessions_per_user: 5,
           app_session_ttl_hours: 0,
         });
-        fetchApps();
+        void fetchApps();
         showToast('应用创建成功！', 'success');
       } else {
         const data = await res.json();
@@ -907,6 +893,8 @@ export default function AdminAppsPage() {
       }
     } catch {
       showToast('创建应用失败', 'error');
+    } finally {
+      setCreatingApp(false);
     }
   };
 
@@ -986,6 +974,7 @@ export default function AdminAppsPage() {
         })),
       );
       showToast('微信小程序凭据已保存', 'success');
+      void fetchApps();
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : '保存小程序凭据失败', 'error');
     } finally {
@@ -994,8 +983,8 @@ export default function AdminAppsPage() {
   };
 
   const handleUpdateApp = async () => {
-    if (!editingApp) return;
-    if (!editingApp.name || !editingApp.redirect_uris) {
+    if (!editingApp || updatingApp) return;
+    if (!editingApp.name.trim() || !editingApp.redirect_uris.trim()) {
       showToast('请填写完整的应用名称和回调地址', 'error');
       return;
     }
@@ -1006,13 +995,14 @@ export default function AdminAppsPage() {
 
     const uris = editingApp.redirect_uris.split(',').map((u) => u.trim()).filter((u) => u);
 
+    setUpdatingApp(true);
     try {
       const res = await fetch(`/api/admin/apps/${editingApp.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
-          name: editingApp.name,
+          name: editingApp.name.trim(),
           redirect_uris: uris,
           allowed_scopes: editingApp.allowed_scopes,
           backchannel_logout_uri: editingApp.backchannel_logout_uri,
@@ -1020,7 +1010,7 @@ export default function AdminAppsPage() {
           homepage_url: editingApp.homepage_url || '',
           force_https: editingApp.force_https,
           is_lax_redirect: editingApp.is_lax_redirect,
-          app_type: editingApp.app_type || 'web',
+          app_type: editingApp.app_type || 'universal',
           allow_auto_register: editingApp.allow_auto_register ?? false,
           is_confidential: editingApp.is_confidential ?? true,
           session_mode: editingApp.session_mode,
@@ -1031,7 +1021,6 @@ export default function AdminAppsPage() {
 
       if (res.ok) {
         const updated = await res.json();
-        // Update local state
         setApps(prev => prev.map(a => a.id === updated.id ? updated : a));
         if (dashboardApp && dashboardApp.id === updated.id) {
           setDashboardApp(updated);
@@ -1044,24 +1033,30 @@ export default function AdminAppsPage() {
       }
     } catch {
       showToast('更新应用失败', 'error');
+    } finally {
+      setUpdatingApp(false);
     }
   };
 
-  const handleDeleteApp = async (e: React.MouseEvent, appId: string) => {
-    e.stopPropagation(); // Stop propagation to avoid card click detail popup
+  const handleDeleteApp = async (e: React.MouseEvent, app: App) => {
+    e.stopPropagation();
+    if (deletingApp) return;
     showConfirm(
       '删除应用',
-      '确定要删除此应用吗？此操作无法撤销。',
+      `确定要删除应用「${app.name}」吗？此操作无法撤销，并会导致关联授权与客户端凭据失效。`,
       async () => {
+        setDeletingApp(true);
         try {
-          const res = await fetch(`/api/admin/apps/${appId}`, {
+          const res = await fetch(`/api/admin/apps/${app.id}`, {
             method: 'DELETE',
             credentials: 'include',
           });
           if (res.ok) {
-            setApps((prev) => prev.filter((app) => app.id !== appId));
-            showToast('删除成功', 'success');
-            if (dashboardApp && dashboardApp.id === appId) {
+            const nextApps = apps.filter((item) => item.id !== app.id);
+            setApps(nextApps);
+            setAppsPage((prev) => pageAfterDelete(nextApps.length, prev, appsPageSize));
+            showToast(`已删除应用「${app.name}」`, 'success');
+            if (dashboardApp && dashboardApp.id === app.id) {
               setDashboardApp(null);
             }
           } else {
@@ -1070,6 +1065,8 @@ export default function AdminAppsPage() {
           }
         } catch {
           showToast('删除应用失败', 'error');
+        } finally {
+          setDeletingApp(false);
         }
       }
     );
@@ -1128,23 +1125,19 @@ export default function AdminAppsPage() {
   const getScopesDisplay = (scopesStr: string): string[] => {
     try {
       const parsed = JSON.parse(scopesStr);
-      if (Array.isArray(parsed)) return parsed;
-      return [scopesStr];
+      if (Array.isArray(parsed)) return parsed.map((s) => String(s).trim()).filter(Boolean);
+      return scopesStr ? [scopesStr.trim()].filter(Boolean) : [];
     } catch {
-      if (scopesStr) return scopesStr.split(',').map(s => s.trim()).filter(Boolean);
+      if (scopesStr) return scopesStr.split(',').map((s) => s.trim()).filter(Boolean);
       return [];
     }
   };
 
   if (loading) {
     return (
-      <TableSkeleton
-        columns={4}
-        rows={5}
-        headerTitle="应用管理"
-        headerSubtitle="管理 OAuth 客户端应用"
-        showHeaderAction
-      />
+      <div className="flex flex-col gap-5">
+        <AppCardsSkeleton rows={4} />
+      </div>
     );
   }
 
@@ -1185,7 +1178,7 @@ export default function AdminAppsPage() {
             variant="primary"
             icon={<Icon icon="lucide:plus" width={16} height={16} />}
             onClick={() => {
-              setCreatedSecret(null);
+              setCreatedResult(null);
               setShowModal(true);
             }}
           >
@@ -1251,7 +1244,7 @@ export default function AdminAppsPage() {
                   <div className="mb-1.5 flex flex-wrap items-center gap-2">
                     <h3 className="text-[16px] font-semibold text-[var(--ink-1)]">{app.name}</h3>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {renderAppTypeBadge()}
+                      {renderAppTypeBadge(app.app_type)}
                       {renderSessionModeBadge(app.session_mode, app.max_app_sessions_per_user)}
                       <Badge variant="success">活跃</Badge>
                       {app.force_https && <Badge variant="primary">强制 HTTPS</Badge>}
@@ -1344,7 +1337,8 @@ export default function AdminAppsPage() {
                   type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={(e) => handleDeleteApp(e, app.id)}
+                  onClick={(e) => handleDeleteApp(e, app)}
+                  disabled={deletingApp}
                   className="text-[var(--err)] hover:bg-[var(--err-soft)] hover:text-[var(--err)]"
                 >
                   删除
@@ -1366,7 +1360,7 @@ export default function AdminAppsPage() {
                   variant="primary"
                   size="sm"
                   onClick={() => {
-                    setCreatedSecret(null);
+                    setCreatedResult(null);
                     setShowModal(true);
                   }}
                 >
@@ -1405,7 +1399,7 @@ export default function AdminAppsPage() {
               <div className="min-w-0 flex-1">
                 <div className="mb-1 flex flex-wrap items-center gap-2">
                   <h2 className="text-[18px] font-semibold text-[var(--ink-1)]">{dashboardApp.name}</h2>
-                  {renderAppTypeBadge()}
+                  {renderAppTypeBadge(dashboardApp.app_type)}
                   {renderSessionModeBadge(dashboardApp.session_mode, dashboardApp.max_app_sessions_per_user)}
                   {dashboardApp.force_https && <Badge variant="primary">强制 HTTPS</Badge>}
                   {dashboardApp.is_lax_redirect && <Badge variant="warning">宽松回调</Badge>}
@@ -1561,7 +1555,7 @@ export default function AdminAppsPage() {
                           </td>
                           <td className="whitespace-nowrap px-3.5 py-3">
                             <Badge variant={actionTypeBadge[log.action] || 'default'}>
-                              {getActionLabel(log.action, log.metadata)}
+                              {formatAuditActionLabel(log.action, log.metadata)}
                             </Badge>
                           </td>
                           <td className="px-3.5 py-3 text-[var(--ink-2)]">{getActionDescription(log)}</td>
@@ -1687,7 +1681,7 @@ export default function AdminAppsPage() {
                         </td>
                         <td className="whitespace-nowrap px-2.5 py-2">
                           <Badge variant={actionTypeBadge[log.action] || 'default'}>
-                            {getActionLabel(log.action, log.metadata)}
+                            {formatAuditActionLabel(log.action, log.metadata)}
                           </Badge>
                         </td>
                         <td className="px-2.5 py-2 text-[var(--ink-2)]">{getActionDescription(log)}</td>
@@ -1725,72 +1719,14 @@ export default function AdminAppsPage() {
         )}
       </Modal>
 
-      {/* Audit Log Detail Sub-modal */}
-      <Modal
+      {/* Audit Log Detail Sub-modal（复用统一审计详情弹窗） */}
+      <AuditLogDetailModal
         open={selectedLog !== null}
         onClose={() => setSelectedLog(null)}
-        title="日志详情"
-        size="md"
-      >
-        {selectedLog && (
-          <div className="flex flex-col gap-4">
-            <div className="grid grid-cols-1 gap-x-4 gap-y-3 text-[13px] sm:grid-cols-[96px_1fr]">
-              <div className="font-medium text-[var(--ink-3)]">时间：</div>
-              <div className="tnum font-mono text-[var(--ink-1)]">
-                {new Date(selectedLog.created_at).toLocaleString()}
-              </div>
-
-              <div className="font-medium text-[var(--ink-3)]">操作用户：</div>
-              <div className="text-[var(--ink-1)]">
-                {selectedLog.user?.display_name || selectedLog.user?.username || `用户 (${selectedLog.user_id})`}
-              </div>
-
-              <div className="font-medium text-[var(--ink-3)]">操作类型：</div>
-              <div>
-                <Badge variant={actionTypeBadge[selectedLog.action] || 'default'}>
-                  {getActionLabel(selectedLog.action, selectedLog.metadata)}
-                </Badge>
-              </div>
-
-              <div className="font-medium text-[var(--ink-3)]">操作描述：</div>
-              <div className="font-medium text-[var(--ink-1)]">{getActionDescription(selectedLog)}</div>
-
-              <div className="font-medium text-[var(--ink-3)]">IP 地址：</div>
-              <div className="tnum font-mono text-[var(--ink-1)]">
-                {selectedLog.ip_address || '—'} {selectedLog.location ? `(${selectedLog.location})` : ''}
-              </div>
-
-              <div className="font-medium text-[var(--ink-3)]">客户端 UA：</div>
-              <div className="break-all font-mono text-[12px] text-[var(--ink-2)]">
-                {selectedLog.user_agent || '—'}
-              </div>
-
-              {selectedLog.metadata && selectedLog.metadata !== '{}' && (
-                <>
-                  <div className="font-medium text-[var(--ink-3)]">详细数据：</div>
-                  <div className="min-w-0">
-                    <pre className="m-0 overflow-x-auto rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] p-3 font-mono text-[12px] leading-relaxed text-[var(--ink-1)]">
-                      {(() => {
-                        try {
-                          return JSON.stringify(JSON.parse(selectedLog.metadata), null, 2);
-                        } catch {
-                          return selectedLog.metadata;
-                        }
-                      })()}
-                    </pre>
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="mt-2 flex justify-end">
-              <Button type="button" variant="secondary" onClick={() => setSelectedLog(null)}>
-                关闭
-              </Button>
-            </div>
-          </div>
-        )}
-      </Modal>
+        log={selectedLog}
+        badgeVariant={selectedLog ? actionTypeBadge[selectedLog.action] || 'default' : 'default'}
+        description={selectedLog ? getActionDescription(selectedLog) : undefined}
+      />
 
       {/* Create App Modal */}
       <Modal
@@ -1800,8 +1736,40 @@ export default function AdminAppsPage() {
         size="md"
         preventCloseOnOverlayClick={true}
       >
-        {!createdSecret ? (
+        {!createdResult ? (
           <div className="flex flex-col gap-4">
+            <div className="flex items-center gap-4 rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)]/60 p-3.5">
+              <AppLogo src={newApp.logo_url} name={newApp.name || '应用'} size="lg" />
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-medium text-[var(--ink-1)]">应用图标（选填）</div>
+                <p className="mt-0.5 text-[12px] text-[var(--ink-3)]">支持 JPG / PNG / WebP / GIF，最大 2MB，自动裁剪为正方形。</p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    loading={uploadingLogo && uploadTarget === 'new'}
+                    onClick={() => {
+                      setUploadTarget('new');
+                      fileInputRef.current?.click();
+                    }}
+                  >
+                    上传图标
+                  </Button>
+                  {newApp.logo_url && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setNewApp((prev) => ({ ...prev, logo_url: '' }))}
+                    >
+                      移除
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+
             <Input
               label="应用名称"
               placeholder="请输入应用名称"
@@ -2069,11 +2037,11 @@ export default function AdminAppsPage() {
               </div>
             </div>
 
-            <div className="mt-2 flex items-center justify-end gap-2.5">
-              <Button type="button" variant="secondary" onClick={() => setShowModal(false)}>
+            <div className="sticky bottom-0 z-10 -mx-6 mt-2 flex items-center justify-end gap-2.5 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 px-6 pb-1 pt-3.5 backdrop-blur-sm">
+              <Button type="button" variant="secondary" onClick={() => setShowModal(false)} disabled={creatingApp}>
                 取消
               </Button>
-              <Button type="button" variant="primary" onClick={handleCreateApp}>
+              <Button type="button" variant="primary" onClick={() => void handleCreateApp()} loading={creatingApp} disabled={creatingApp}>
                 创建
               </Button>
             </div>
@@ -2081,16 +2049,16 @@ export default function AdminAppsPage() {
         ) : (
           <div className="flex flex-col gap-4">
             <div className="rounded-[var(--rad-sm)] border border-[var(--warn)]/30 bg-[var(--warn-soft)] p-3.5 text-[13px] leading-relaxed text-[var(--warn)]">
-              <strong className="font-semibold">请妥善保管您的 Client Secret！</strong>
+              <strong className="font-semibold">请妥善保管您的应用凭据！</strong>
               <br />
-              由于安全策略，秘钥仅在此处展示一次，关闭后将无法再次查看。
+              由于安全策略，Client Secret 仅在此处展示一次，关闭后将无法再次查看。
             </div>
             <div>
-              <label className="mb-1.5 block text-[13px] font-medium text-[var(--ink-1)]">Client Secret</label>
+              <label className="mb-1.5 block text-[13px] font-medium text-[var(--ink-1)]">Client ID</label>
               <div className="flex items-center gap-2">
                 <input
                   readOnly
-                  value={createdSecret}
+                  value={createdResult.client_id}
                   className="h-10 min-w-0 flex-1 rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] px-3 font-mono text-[12px] text-[var(--ink-1)] outline-none focus-visible:border-[var(--accent)]"
                   onClick={(e) => (e.target as HTMLInputElement).select()}
                 />
@@ -2101,7 +2069,29 @@ export default function AdminAppsPage() {
                   shape="rounded"
                   className="h-10 shrink-0"
                   icon={<Icon icon="lucide:copy" width={14} height={14} />}
-                  onClick={() => copyToClipboard(createdSecret || '', 'Client Secret')}
+                  onClick={() => void copyToClipboard(createdResult.client_id, 'Client ID')}
+                >
+                  复制
+                </Button>
+              </div>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-[13px] font-medium text-[var(--ink-1)]">Client Secret</label>
+              <div className="flex items-center gap-2">
+                <input
+                  readOnly
+                  value={createdResult.client_secret}
+                  className="h-10 min-w-0 flex-1 rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)] px-3 font-mono text-[12px] text-[var(--ink-1)] outline-none focus-visible:border-[var(--accent)]"
+                  onClick={(e) => (e.target as HTMLInputElement).select()}
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  shape="rounded"
+                  className="h-10 shrink-0"
+                  icon={<Icon icon="lucide:copy" width={14} height={14} />}
+                  onClick={() => void copyToClipboard(createdResult.client_secret, 'Client Secret')}
                 >
                   复制
                 </Button>
@@ -2113,7 +2103,7 @@ export default function AdminAppsPage() {
                 variant="primary"
                 onClick={() => {
                   setShowModal(false);
-                  setCreatedSecret(null);
+                  setCreatedResult(null);
                 }}
               >
                 已复制并关闭
@@ -2133,6 +2123,38 @@ export default function AdminAppsPage() {
       >
         {editingApp && (
           <div className="flex flex-col gap-4">
+            <div className="flex items-center gap-4 rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)]/60 p-3.5">
+              <AppLogo src={editingApp.logo_url} name={editingApp.name || '应用'} size="lg" />
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-medium text-[var(--ink-1)]">应用图标（选填）</div>
+                <p className="mt-0.5 text-[12px] text-[var(--ink-3)]">上传后点击下方「保存」生效，自动裁剪为正方形。</p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    loading={uploadingLogo && uploadTarget === 'edit'}
+                    onClick={() => {
+                      setUploadTarget('edit');
+                      fileInputRef.current?.click();
+                    }}
+                  >
+                    更换图标
+                  </Button>
+                  {editingApp.logo_url && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setEditingApp((prev) => (prev ? { ...prev, logo_url: '' } : prev))}
+                    >
+                      移除
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+
             <Input
               label="应用名称"
               placeholder="请输入应用名称"
@@ -2459,11 +2481,11 @@ export default function AdminAppsPage() {
               </div>
             </div>
 
-            <div className="mt-2 flex items-center justify-end gap-2.5">
-              <Button type="button" variant="secondary" onClick={() => setEditingApp(null)}>
+            <div className="sticky bottom-0 z-10 -mx-6 mt-2 flex items-center justify-end gap-2.5 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 px-6 pb-1 pt-3.5 backdrop-blur-sm">
+              <Button type="button" variant="secondary" onClick={() => setEditingApp(null)} disabled={updatingApp}>
                 取消
               </Button>
-              <Button type="button" variant="primary" onClick={handleUpdateApp}>
+              <Button type="button" variant="primary" onClick={() => void handleUpdateApp()} loading={updatingApp} disabled={updatingApp}>
                 保存
               </Button>
             </div>

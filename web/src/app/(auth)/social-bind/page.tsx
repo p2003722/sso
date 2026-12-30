@@ -10,9 +10,18 @@ import PasswordStrength from '@/components/ui/PasswordStrength';
 import Skeleton from '@/components/ui/Skeleton';
 import RegisterAvatarPicker, { type RegisterAvatarMode } from '@/components/auth/RegisterAvatarPicker';
 import MaskedContactChallenge from '@/components/auth/MaskedContactChallenge';
+import TurnstileWidget, { type TurnstileWidgetHandle } from '@/components/auth/TurnstileWidget';
+import { useCaptchaConfig } from '@/lib/captcha-config';
 import type { EmailMaskParts, PhoneMaskParts } from '@/lib/masked-contact';
 import { validatePasswordPolicy } from '@/lib/password';
 import { useAuth } from '@/hooks/useAuth';
+import {
+  AUTH_FLOW_KEYS,
+  clearAuthTempFlow,
+  loadAuthTempFlow,
+  saveAuthTempFlow,
+  stripSensitiveQueryParams,
+} from '@/lib/auth-flow-storage';
 import {
   useAuthCard,
   waitMinTransition,
@@ -64,16 +73,43 @@ function SocialBindContent() {
   const router = useRouter();
   const { refreshUser } = useAuth();
   const { setBusy, setHeaderOverride } = useAuthCard();
+  const captcha = useCaptchaConfig();
+  const turnstileRef = useRef<TurnstileWidgetHandle>(null);
+  const [turnstileToken, setTurnstileToken] = useState('');
 
-  const [tempToken] = useState(() => searchParams.get('temp_token') || '');
+  const [flowState] = useState(() => {
+    const urlToken = searchParams.get('temp_token') || '';
+    const urlRedirect = searchParams.get('redirect') || '';
+    const urlAddAccount =
+      searchParams.get('add_account') === '1' || searchParams.get('add_account') === 'true';
+
+    if (urlToken) {
+      saveAuthTempFlow(AUTH_FLOW_KEYS.SOCIAL_BIND, {
+        temp_token: urlToken,
+        redirect: urlRedirect,
+        add_account: urlAddAccount ? '1' : undefined,
+      });
+      return {
+        tempToken: urlToken,
+        rawRedirect: urlRedirect,
+        isAddAccount: urlAddAccount,
+      };
+    }
+
+    const stored = loadAuthTempFlow(AUTH_FLOW_KEYS.SOCIAL_BIND);
+    return {
+      tempToken: stored?.temp_token || '',
+      rawRedirect: urlRedirect || stored?.redirect || '',
+      isAddAccount: urlAddAccount || stored?.add_account === '1',
+    };
+  });
+
+  const { tempToken, rawRedirect, isAddAccount } = flowState;
   const [providerParam] = useState(() => searchParams.get('provider') || '');
-  const [rawRedirect] = useState(() => searchParams.get('redirect') || '');
-  const [isAddAccount] = useState(
-    () => searchParams.get('add_account') === '1' || searchParams.get('add_account') === 'true',
-  );
-  const [redirect] = useState(() => validateRedirect(searchParams.get('redirect')));
+  const redirect = validateRedirect(rawRedirect);
   const loginBackHref = buildLoginBackHref({ redirect: rawRedirect, addAccount: isAddAccount });
   const isFromMiniApp = searchParams.get('from') === 'miniapp';
+  const successTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -92,13 +128,12 @@ function SocialBindContent() {
   }, [isFromMiniApp]);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const url = new URL(window.location.href);
-      if (url.searchParams.has('temp_token')) {
-        url.searchParams.delete('temp_token');
-        window.history.replaceState({}, '', url.pathname + url.search);
+    stripSensitiveQueryParams(['temp_token']);
+    return () => {
+      if (successTimerRef.current !== null) {
+        window.clearTimeout(successTimerRef.current);
       }
-    }
+    };
   }, []);
 
   const [tempInfo, setTempInfo] = useState<TempInfo | null>(null);
@@ -132,7 +167,9 @@ function SocialBindContent() {
   const [twoFactorChallengeTarget, setTwoFactorChallengeTarget] = useState('');
   const [twoFactorChallengeReady, setTwoFactorChallengeReady] = useState(false);
   const [twoFactorVerifiedTarget, setTwoFactorVerifiedTarget] = useState('');
-  const [countdown, setCountdown] = useState(0);
+  const [emailCountdown, setEmailCountdown] = useState(0);
+  const [smsCountdown, setSmsCountdown] = useState(0);
+  const [twoFactorCountdown, setTwoFactorCountdown] = useState(0);
   const [sendingCode, setSendingCode] = useState(false);
 
   const [username, setUsername] = useState('');
@@ -161,10 +198,11 @@ function SocialBindContent() {
   const regConfirmRef = useRef<HTMLInputElement>(null);
 
   const handleSuccessComplete = async (msg: string) => {
+    clearAuthTempFlow(AUTH_FLOW_KEYS.SOCIAL_BIND);
     const wx = typeof window !== 'undefined' ? (window as WeChatMiniProgramWindow).wx : undefined;
     if ((wx && wx.miniProgram) || isFromMiniApp) {
       setSuccess(msg + ' 正在返回微信小程序…');
-      window.setTimeout(() => {
+      successTimerRef.current = window.setTimeout(() => {
         if (typeof window !== 'undefined') {
           const wxObj = (window as WeChatMiniProgramWindow).wx;
           if (wxObj && wxObj.miniProgram) {
@@ -175,19 +213,29 @@ function SocialBindContent() {
     } else {
       await refreshUser();
       setSuccess(msg + ' 即将跳转…');
-      window.setTimeout(() => {
+      successTimerRef.current = window.setTimeout(() => {
         navigateAfterAuth(router, redirect, { fromLogin: true });
       }, 1200);
     }
   };
 
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    if (countdown > 0) {
-      timer = setTimeout(() => setCountdown((c) => c - 1), 1000);
-    }
-    return () => clearTimeout(timer);
-  }, [countdown]);
+    if (emailCountdown <= 0) return;
+    const timer = window.setTimeout(() => setEmailCountdown((c) => c - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [emailCountdown]);
+
+  useEffect(() => {
+    if (smsCountdown <= 0) return;
+    const timer = window.setTimeout(() => setSmsCountdown((c) => c - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [smsCountdown]);
+
+  useEffect(() => {
+    if (twoFactorCountdown <= 0) return;
+    const timer = window.setTimeout(() => setTwoFactorCountdown((c) => c - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [twoFactorCountdown]);
 
   useEffect(() => {
     if (!tempToken) return;
@@ -286,7 +334,7 @@ function SocialBindContent() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '验证码发送失败');
       setTwoFactorVerifiedTarget(target);
-      setCountdown(60);
+      setTwoFactorCountdown(60);
       if (advanceToOtp) {
         setTwoFactorCode('');
         setTwoFactorChallengeStep('otp');
@@ -304,6 +352,16 @@ function SocialBindContent() {
       bindIdRef.current?.focus();
       return;
     }
+
+    let resolvedCaptchaToken = turnstileToken;
+    if (captcha.enabled) {
+      resolvedCaptchaToken = (await turnstileRef.current?.ensureToken()) || '';
+      if (!resolvedCaptchaToken) {
+        setError('请先完成人机安全验证后再获取验证码');
+        return;
+      }
+    }
+
     setError('');
     setBindErrors({});
     setSendingCode(true);
@@ -312,15 +370,26 @@ function SocialBindContent() {
       const res = await fetch('/api/auth/send-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target: identifier.trim(), type }),
+        body: JSON.stringify({
+          target: identifier.trim(),
+          type,
+          ...(captcha.enabled ? { turnstile_token: resolvedCaptchaToken } : {}),
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '验证码发送失败');
-      setCountdown(60);
+      if (bindTab === 'email_code') {
+        setEmailCountdown(60);
+      } else {
+        setSmsCountdown(60);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : '发送失败，请重试');
     } finally {
       setSendingCode(false);
+      if (captcha.enabled) {
+        turnstileRef.current?.reset();
+      }
     }
   };
 
@@ -584,7 +653,12 @@ function SocialBindContent() {
 
   return (
     <div className="flex w-full min-w-0 flex-1 flex-col">
-      {error && (
+      {error &&
+        !(
+          !requires2FA &&
+          ((activeTab === 'bind' && Object.values(bindErrors).some(Boolean)) ||
+            (activeTab === 'register' && Object.values(regErrors).some(Boolean)))
+        ) && (
         <div
           role="alert"
           className="mb-4 flex items-center gap-2 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[13px] text-[var(--err)]"
@@ -764,11 +838,15 @@ function SocialBindContent() {
                         <Button
                           type="button"
                           variant="secondary"
-                          disabled={countdown > 0 || sendingCode}
+                          disabled={emailCountdown > 0 || sendingCode}
                           onClick={handleSendBindCode}
                           className="tnum h-14 min-w-[108px] shrink-0 rounded-[4px]"
                         >
-                          {sendingCode ? '发送中…' : countdown > 0 ? `${countdown}s` : '获取验证码'}
+                          {sendingCode
+                            ? '发送中…'
+                            : emailCountdown > 0
+                              ? `${emailCountdown}s`
+                              : '获取验证码'}
                         </Button>
                       </div>
                     </>
@@ -794,7 +872,7 @@ function SocialBindContent() {
                         }}
                         autoFocus
                       />
-                                <div className="flex items-start gap-2.5">
+                      <div className="flex items-start gap-2.5">
                         <div className="min-w-0 flex-1">
                           <M3TextField
                             ref={bindCodeRef}
@@ -818,14 +896,28 @@ function SocialBindContent() {
                         <Button
                           type="button"
                           variant="secondary"
-                          disabled={countdown > 0 || sendingCode}
+                          disabled={smsCountdown > 0 || sendingCode}
                           onClick={handleSendBindCode}
                           className="tnum h-14 min-w-[108px] shrink-0 rounded-[4px]"
                         >
-                          {sendingCode ? '发送中…' : countdown > 0 ? `${countdown}s` : '获取验证码'}
+                          {sendingCode
+                            ? '发送中…'
+                            : smsCountdown > 0
+                              ? `${smsCountdown}s`
+                              : '获取验证码'}
                         </Button>
                       </div>
                     </>
+                  )}
+
+                  {(bindTab === 'email_code' || bindTab === 'sms_code') && captcha.enabled && (
+                    <TurnstileWidget
+                      ref={turnstileRef}
+                      siteKey={captcha.siteKey}
+                      action="send_code"
+                      appearance={captcha.appearance}
+                      onTokenChange={setTurnstileToken}
+                    />
                   )}
                 </div>
 
@@ -897,7 +989,7 @@ function SocialBindContent() {
                     value={username}
                     error={regErrors.username}
                     onChange={(e) => {
-                      setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''));
+                      setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''));
                       setUsernameAvailable(null);
                       if (regErrors.username) {
                         setRegErrors((prev) => ({ ...prev, username: undefined }));
@@ -1110,11 +1202,11 @@ function SocialBindContent() {
                     <Button
                       type="button"
                       variant="secondary"
-                      disabled={countdown > 0 || sendingCode}
+                      disabled={twoFactorCountdown > 0 || sendingCode}
                       onClick={() => void handleSend2FACode(twoFactorVerifiedTarget, false)}
                       className="tnum h-14 min-w-[100px] shrink-0 rounded-[4px]"
                     >
-                      {sendingCode ? '发送中…' : countdown > 0 ? `${countdown}s` : '重新获取'}
+                      {sendingCode ? '发送中…' : twoFactorCountdown > 0 ? `${twoFactorCountdown}s` : '重新获取'}
                     </Button>
                   )}
                 </div>

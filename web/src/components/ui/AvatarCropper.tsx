@@ -33,10 +33,18 @@ export default function AvatarCropper({
   });
   const [completedCrop, setCompletedCrop] = useState<PixelCrop | null>(null);
   const [loading, setLoading] = useState(false);
+  const [prevSrc, setPrevSrc] = useState(imageSrc);
   const imgRef = useRef<HTMLImageElement>(null);
+
+  if (imageSrc !== prevSrc) {
+    setPrevSrc(imageSrc);
+    setCompletedCrop(null);
+    setCrop({ unit: '%', x: 10, y: 10, width: 80, height: 80 });
+  }
 
   const onImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     const { width, height } = e.currentTarget;
+    if (!width || !height) return;
     const size = Math.min(width, height) * 0.8;
     const x = (width - size) / 2;
     const y = (height - size) / 2;
@@ -52,7 +60,7 @@ export default function AvatarCropper({
   };
 
   const handleSave = async () => {
-    if (!completedCrop || !imgRef.current) return;
+    if (!completedCrop || !completedCrop.width || !completedCrop.height || !imgRef.current) return;
     setLoading(true);
 
     try {
@@ -117,6 +125,7 @@ export default function AvatarCropper({
                 ref={imgRef}
                 alt="裁剪预览"
                 src={imageSrc}
+                crossOrigin={/^https?:\/\//i.test(imageSrc) ? 'anonymous' : undefined}
                 onLoad={onImageLoad}
                 className="block max-h-[300px] max-w-full object-contain"
               />
@@ -132,7 +141,13 @@ export default function AvatarCropper({
           <Button variant="secondary" onClick={onClose} className="flex-1">
             取消
           </Button>
-          <Button variant="primary" onClick={handleSave} loading={loading} className="flex-1">
+          <Button
+            variant="primary"
+            onClick={handleSave}
+            loading={loading}
+            disabled={!completedCrop || !completedCrop.width || !completedCrop.height}
+            className="flex-1"
+          >
             确定裁剪
           </Button>
         </div>

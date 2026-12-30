@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, Suspense, type FormEvent } from 'react';
+import { useState, useEffect, useRef, Suspense, type FormEvent } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import Button from '@/components/ui/Button';
@@ -11,6 +11,13 @@ import {
   waitMinTransition,
   AuthTransitionLink,
 } from '@/contexts/AuthCardContext';
+import {
+  AUTH_FLOW_KEYS,
+  clearAuthTempFlow,
+  loadAuthTempFlow,
+  saveAuthTempFlow,
+  stripSensitiveQueryParams,
+} from '@/lib/auth-flow-storage';
 import { buildLoginBackHref, validateRedirect, navigateAfterAuth } from '@/lib/utils';
 
 function RecoverAccountContent() {
@@ -19,12 +26,53 @@ function RecoverAccountContent() {
   const { refreshUser } = useAuth();
   const { setBusy, setHeaderOverride } = useAuthCard();
 
-  const userId = searchParams.get('user_id') || '';
-  const username = searchParams.get('username') || '';
-  const tempToken = searchParams.get('temp_token') || '';
-  const redirect = searchParams.get('redirect') || '';
-  const isAddAccount = searchParams.get('add_account') === '1' || searchParams.get('add_account') === 'true';
+  const [flowState] = useState(() => {
+    const urlToken = searchParams.get('temp_token') || '';
+    const urlUserId = searchParams.get('user_id') || '';
+    const urlUsername = searchParams.get('username') || '';
+    const urlRedirect = searchParams.get('redirect') || '';
+    const urlAddAccount =
+      searchParams.get('add_account') === '1' || searchParams.get('add_account') === 'true';
+
+    if (urlToken) {
+      saveAuthTempFlow(AUTH_FLOW_KEYS.RECOVER_ACCOUNT, {
+        user_id: urlUserId,
+        username: urlUsername,
+        temp_token: urlToken,
+        redirect: urlRedirect,
+        add_account: urlAddAccount ? '1' : undefined,
+      });
+      return {
+        userId: urlUserId,
+        username: urlUsername,
+        tempToken: urlToken,
+        redirect: urlRedirect,
+        isAddAccount: urlAddAccount,
+      };
+    }
+
+    const stored = loadAuthTempFlow(AUTH_FLOW_KEYS.RECOVER_ACCOUNT);
+    return {
+      userId: urlUserId || stored?.user_id || '',
+      username: urlUsername || stored?.username || '',
+      tempToken: stored?.temp_token || '',
+      redirect: urlRedirect || stored?.redirect || '',
+      isAddAccount: urlAddAccount || stored?.add_account === '1',
+    };
+  });
+
+  const { userId, username, tempToken, redirect, isAddAccount } = flowState;
   const loginBackHref = buildLoginBackHref({ redirect, addAccount: isAddAccount });
+  const redirectTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    stripSensitiveQueryParams(['temp_token']);
+    return () => {
+      if (redirectTimerRef.current !== null) {
+        window.clearTimeout(redirectTimerRef.current);
+      }
+    };
+  }, []);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(() => {
@@ -63,7 +111,11 @@ function RecoverAccountContent() {
         fetch('/api/auth/recover-account', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user_id: userId, temp_token: tempToken }),
+          body: JSON.stringify({
+            user_id: userId,
+            temp_token: tempToken,
+            ...(redirect ? { redirect } : {}),
+          }),
           credentials: 'include',
         }),
         2000,
@@ -74,11 +126,14 @@ function RecoverAccountContent() {
         throw new Error(data.error || '恢复账号失败，请重试');
       }
 
+      clearAuthTempFlow(AUTH_FLOW_KEYS.RECOVER_ACCOUNT);
       setBusy(false);
       setSuccess('您的账号注销申请已成功撤销，正在登录…');
-      await refreshUser();
+      if (!data.app_auth_flow) {
+        await refreshUser();
+      }
 
-      window.setTimeout(() => {
+      redirectTimerRef.current = window.setTimeout(() => {
         navigateAfterAuth(router, validateRedirect(redirect), { fromLogin: true });
       }, 1200);
     } catch (err) {
@@ -129,6 +184,7 @@ function RecoverAccountContent() {
           <AuthTransitionLink
             href={loginBackHref}
             direction="backward"
+            onClick={() => clearAuthTempFlow(AUTH_FLOW_KEYS.RECOVER_ACCOUNT)}
             className="rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
           >
             返回登录

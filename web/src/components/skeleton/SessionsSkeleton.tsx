@@ -15,7 +15,7 @@ export default function SessionsSkeleton() {
           </div>
           <Skeleton variant="text" width="200px" height="14px" className="mt-2 hidden md:block" />
         </div>
-        <Skeleton variant="rectangular" width="144px" height="36px" borderRadius="var(--rad-sm)" />
+        <Skeleton variant="rectangular" width="144px" height="36px" borderRadius="var(--rad-pill)" />
       </div>
 
       <div className="flex max-w-[680px] flex-col gap-3">
@@ -34,7 +34,7 @@ export default function SessionsSkeleton() {
                 <Skeleton variant="text" width="240px" height="13px" />
               </div>
               {i !== 1 && (
-                <Skeleton variant="rectangular" width="56px" height="32px" borderRadius="var(--rad-sm)" />
+                <Skeleton variant="rectangular" width="60px" height="32px" borderRadius="var(--rad-pill)" />
               )}
             </div>
           </Card>

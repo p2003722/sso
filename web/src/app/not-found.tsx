@@ -37,10 +37,11 @@ export default function NotFound() {
         <Button variant="primary" size="lg" onClick={handleGoBack}>
           返回上个页面
         </Button>
-        <Link href="/">
-          <Button variant="secondary" size="lg">
-            返回账号中心
-          </Button>
+        <Link
+          href="/"
+          className="inline-flex h-11 shrink-0 items-center justify-center rounded-[var(--rad-pill)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-6 text-[15px] font-medium text-[var(--ink-1)] transition-colors hover:border-[var(--border-default)] hover:bg-[var(--bg-sunken)]"
+        >
+          返回账号中心
         </Link>
       </div>
     </div>

@@ -455,6 +455,8 @@ func (h *UserHandler) RevokeSession(w http.ResponseWriter, r *http.Request) {
 	if !sudoVerified {
 		var req struct {
 			Password    string `json:"password"`
+			Method      string `json:"method"`
+			Code        string `json:"code"`
 			VerifyToken string `json:"verify_token"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
@@ -463,11 +465,11 @@ func (h *UserHandler) RevokeSession(w http.ResponseWriter, r *http.Request) {
 		}
 
 		deviceID := h.getOrSetDeviceID(w, r)
-		if err := h.authService.VerifySecurityAction(user.ID, req.Password, "", "", req.VerifyToken, deviceID); err != nil {
+		if err := h.authService.VerifySecurityAction(user.ID, req.Password, req.Method, req.Code, req.VerifyToken, deviceID); err != nil {
 			if (user.PasswordHash != "" && req.Password == "") && req.VerifyToken == "" {
 				writeJSON(w, http.StatusForbidden, map[string]string{
 					"error":   "password_required",
-					"message": "敏感操作需要验证密码或通行密钥",
+					"message": "敏感操作需要验证身份",
 				})
 				return
 			}
@@ -537,6 +539,8 @@ func (h *UserHandler) RevokeAppSessions(w http.ResponseWriter, r *http.Request) 
 	if !sudoVerified {
 		var req struct {
 			Password    string `json:"password"`
+			Method      string `json:"method"`
+			Code        string `json:"code"`
 			VerifyToken string `json:"verify_token"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
@@ -544,11 +548,11 @@ func (h *UserHandler) RevokeAppSessions(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		deviceID := h.getOrSetDeviceID(w, r)
-		if err := h.authService.VerifySecurityAction(user.ID, req.Password, "", "", req.VerifyToken, deviceID); err != nil {
+		if err := h.authService.VerifySecurityAction(user.ID, req.Password, req.Method, req.Code, req.VerifyToken, deviceID); err != nil {
 			if (user.PasswordHash != "" && req.Password == "") && req.VerifyToken == "" {
 				writeJSON(w, http.StatusForbidden, map[string]string{
 					"error":   "password_required",
-					"message": "敏感操作需要验证密码或通行密钥",
+					"message": "敏感操作需要验证身份",
 				})
 				return
 			}
@@ -657,6 +661,8 @@ func (h *UserHandler) RevokeOtherSessions(w http.ResponseWriter, r *http.Request
 	// 提前解析可选 scope（"" / "all" / "portal" / "app"）与 client_id
 	var reqBody struct {
 		Password    string `json:"password"`
+		Method      string `json:"method"`
+		Code        string `json:"code"`
 		VerifyToken string `json:"verify_token"`
 		Scope       string `json:"scope"`
 		ClientID    string `json:"client_id"`
@@ -669,11 +675,11 @@ func (h *UserHandler) RevokeOtherSessions(w http.ResponseWriter, r *http.Request
 	// Verify password if not already verified via sudo cookie
 	if !sudoVerified {
 		deviceID := h.getOrSetDeviceID(w, r)
-		if err := h.authService.VerifySecurityAction(user.ID, reqBody.Password, "", "", reqBody.VerifyToken, deviceID); err != nil {
+		if err := h.authService.VerifySecurityAction(user.ID, reqBody.Password, reqBody.Method, reqBody.Code, reqBody.VerifyToken, deviceID); err != nil {
 			if (user.PasswordHash != "" && reqBody.Password == "") && reqBody.VerifyToken == "" {
 				writeJSON(w, http.StatusForbidden, map[string]string{
 					"error":   "password_required",
-					"message": "敏感操作需要验证密码或通行密钥",
+					"message": "敏感操作需要验证身份",
 				})
 				return
 			}
@@ -757,6 +763,59 @@ func (h *UserHandler) RevokeOtherSessions(w http.ResponseWriter, r *http.Request
 // decodeJSON is a helper to decode JSON request body.
 func decodeJSON(r *http.Request, v interface{}) error {
 	return decodeJSONBody(r, v)
+}
+
+// VerifySecurityIdentity 处理 POST /api/user/security/verify，预核验密码与两步验证并签发 5 分钟短效凭证。
+func (h *UserHandler) VerifySecurityIdentity(w http.ResponseWriter, r *http.Request) {
+	user := middleware.UserFromContext(r.Context())
+	if user == nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未授权或会话已过期"})
+		return
+	}
+
+	var req struct {
+		Password     string `json:"password"`
+		Method       string `json:"method"`
+		Code         string `json:"code"`
+		VerifyMethod string `json:"verify_method"`
+		VerifyCode   string `json:"verify_code"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
+		return
+	}
+
+	method := req.Method
+	if method == "" {
+		method = req.VerifyMethod
+	}
+	code := req.Code
+	if code == "" {
+		code = req.VerifyCode
+	}
+
+	deviceID := h.getOrSetDeviceID(w, r)
+	if err := h.authService.VerifySecurityAction(user.ID, req.Password, method, code, "", deviceID); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeError(err)})
+		return
+	}
+
+	verifyToken, err := h.authService.GenerateSecurityVerifyToken(user.ID, deviceID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "生成安全校验凭证失败"})
+		return
+	}
+
+	h.userService.LogAudit(user.ID, "security_verify", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+		"method":    method,
+		"device_id": deviceID,
+	})
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"message":      "身份验证成功",
+		"verify_token": verifyToken,
+		"expires_in":   300,
+	})
 }
 
 // BindEmail handles POST /api/user/bind-email.
@@ -1098,6 +1157,9 @@ func (h *UserHandler) UpdatePassword(w http.ResponseWriter, r *http.Request) {
 		h.authService.SavePasswordHistory(user.ID, updatedUser.PasswordHash)
 	}
 
+	// 改密后立即作废已签发的安全验证短效令牌，防止旧凭证越权操作
+	_ = h.authService.ClearSecurityVerifyToken(user.ID)
+
 	h.userService.LogAudit(user.ID, "update_password", ExtractIP(r), r.UserAgent(), nil)
 
 	writeJSON(w, http.StatusOK, map[string]string{"message": "密码修改成功"})
@@ -1227,19 +1289,14 @@ func (h *UserHandler) CancelAccount(w http.ResponseWriter, r *http.Request) {
 
 	usePasskey := false
 	if req.VerifyToken != "" {
-		tokenHash := sha256.Sum256([]byte(req.VerifyToken))
-		tokenHashStr := hex.EncodeToString(tokenHash[:])
-		if fullUser.SecurityVerifyToken != "" && fullUser.SecurityVerifyToken == tokenHashStr {
-			if fullUser.SecurityVerifyTokenExpiresAt != nil && time.Now().Before(*fullUser.SecurityVerifyTokenExpiresAt) {
-				// Clear the token immediately to make it single-use
-				h.authService.ClearSecurityVerifyToken(fullUser.ID)
-				usePasskey = true
-			}
-		}
-		if !usePasskey {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "安全验证凭证无效或已过期，请重新使用通行密钥验证"})
+		deviceID := h.getOrSetDeviceID(w, r)
+		if err := h.authService.VerifySecurityAction(fullUser.ID, "", "", "", req.VerifyToken, deviceID); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeError(err)})
 			return
 		}
+		// 注销属于高危不可逆操作，核验通过后立即作废凭证确保单次消费
+		_ = h.authService.ClearSecurityVerifyToken(fullUser.ID)
+		usePasskey = true
 	}
 
 	if !usePasskey {
@@ -1353,15 +1410,24 @@ func (h *UserHandler) CancelAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	h.sessionService.RevokeAllUserSessions(user.ID)
 
-	// 6. Clear session cookie
-	http.SetCookie(w, &http.Cookie{
-		Name:     "sso_session",
-		Value:    "",
-		Path:     "/",
-		MaxAge:   -1,
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-	})
+	// 6. 同步清除当前门户会话 Cookie，并从多账号槽位 sso_accounts 中移除被注销账号
+	clearPortalSessionCookie(w, r)
+	existingSlots := readAccountSlotTokens(r, h.cfg)
+	keptTokens := make([]string, 0, len(existingSlots))
+	now := time.Now()
+	for _, tok := range existingSlots {
+		hSum := sha256.Sum256([]byte(tok))
+		tokenHash := hex.EncodeToString(hSum[:])
+		var sess database.Session
+		if err := h.db.Where("token_hash = ? AND expires_at > ?", tokenHash, now).First(&sess).Error; err != nil {
+			continue
+		}
+		if sess.UserID == user.ID || sess.SessionType == service.SessionTypeApp {
+			continue
+		}
+		keptTokens = append(keptTokens, tok)
+	}
+	writeAccountSlotTokens(w, r, h.cfg, keptTokens, h.authService.GetSessionExpiry())
 
 	h.userService.LogAudit(user.ID, "cancel_account", ExtractIP(r), r.UserAgent(), nil)
 

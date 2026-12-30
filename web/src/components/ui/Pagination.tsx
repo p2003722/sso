@@ -43,7 +43,8 @@ export default function Pagination({
   showPageNumbers = true,
   className,
 }: PaginationProps) {
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePageSize = Math.max(1, pageSize || 1);
+  const totalPages = Math.max(1, Math.ceil(Math.max(0, total) / safePageSize));
   const pages = getPageNumbers(page, totalPages);
 
   return (
@@ -64,6 +65,7 @@ export default function Pagination({
               <Select
                 options={pageSizeOptions.map((n) => ({ value: String(n), label: `${n} 条` }))}
                 value={String(pageSize)}
+                disabled={loading}
                 onChange={(val) => onPageSizeChange(Number(val))}
                 className="h-8 px-2 text-[12px]"
               />
@@ -81,7 +83,7 @@ export default function Pagination({
         )}
       </div>
 
-      <div className="flex items-center gap-1.5">
+      <div className="flex max-w-full flex-wrap items-center gap-1.5">
         <button
           type="button"
           aria-label="上一页"
@@ -105,6 +107,8 @@ export default function Pagination({
               <button
                 key={`page-${p}`}
                 type="button"
+                aria-label={`第 ${p} 页`}
+                aria-current={p === page ? 'page' : undefined}
                 disabled={loading}
                 onClick={() => onPageChange(Number(p))}
                 className={cn(

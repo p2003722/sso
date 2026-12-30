@@ -21,12 +21,14 @@ import SegmentedControl from '@/components/ui/SegmentedControl';
 import EmptyState from '@/components/ui/EmptyState';
 import { Icon } from '@iconify/react';
 import { GoogleMark, MicrosoftMark, XMark } from '@/components/icons/BrandMarks';
+import { invalidateCaptchaConfigCache } from '@/lib/captcha-config';
 import { peekPrefetched } from '@/lib/prefetch-pool';
 
 interface SocialConfig {
   provider: string;
   client_id: string;
   client_secret: string;
+  has_secret?: boolean;
   redirect_url: string;
   team_id?: string;
   key_id?: string;
@@ -461,6 +463,7 @@ export default function AdminSettingsPage() {
   const [verifications, setVerifications] = useState<DomainVerification[]>([]);
   const [loadingVerifications, setLoadingVerifications] = useState(false);
   const [showVerifyModal, setShowVerifyModal] = useState(false);
+  const [isEditingVerify, setIsEditingVerify] = useState(false);
   const [verifyForm, setVerifyForm] = useState({ filename: '', content: '' });
   const [savingVerify, setSavingVerify] = useState(false);
   const [pendingDeleteVerifyFile, setPendingDeleteVerifyFile] = useState<string | null>(null);
@@ -607,7 +610,9 @@ export default function AdminSettingsPage() {
 
   const handleSaveVerification = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!verifyForm.filename || !verifyForm.content) {
+    const filename = verifyForm.filename.trim();
+    const content = verifyForm.content.trim();
+    if (!filename || !content) {
       showToast('文件名和核验内容不能为空', 'error');
       return;
     }
@@ -617,14 +622,15 @@ export default function AdminSettingsPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify(verifyForm),
+        body: JSON.stringify({ filename, content }),
       });
       const data = await res.json();
       if (res.ok) {
         showToast('域名核验文件配置成功！', 'success');
         setShowVerifyModal(false);
+        setIsEditingVerify(false);
         setVerifyForm({ filename: '', content: '' });
-        fetchVerifications();
+        void fetchVerifications();
       } else {
         showToast(data.error || '保存核验文件失败', 'error');
       }
@@ -673,6 +679,17 @@ export default function AdminSettingsPage() {
   const [paygateSecretInput, setPaygateSecretInput] = useState('');
   // 阿里云短信 AccessKey Secret 独立输入状态：后端只回传掩码，留空表示不修改。
   const [smsSecretInput, setSmsSecretInput] = useState('');
+  // Cloudflare Turnstile Secret Key 独立输入状态：后端只回传掩码，留空表示不修改。
+  const [turnstileSecretInput, setTurnstileSecretInput] = useState('');
+  // SMTP 授权码/密码独立输入状态：后端只回传掩码，留空表示不修改。
+  const [smtpPasswordInput, setSmtpPasswordInput] = useState('');
+  // 在线测试邮件状态
+  const [testEmailTo, setTestEmailTo] = useState('');
+  const [testingEmail, setTestingEmail] = useState(false);
+  const [testEmailFeedback, setTestEmailFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
   // 在线测试短信状态
   const [testSmsPhone, setTestSmsPhone] = useState('');
   const [testingSms, setTestingSms] = useState(false);
@@ -683,8 +700,14 @@ export default function AdminSettingsPage() {
   } | null>(null);
   const [loadingSettings, setLoadingSettings] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
-  const [customExpiry, setCustomExpiry] = useState('');
-  const [expiryOption, setExpiryOption] = useState('168h'); // '12h', '24h', '72h', '168h', '720h', 'custom'
+  const [customExpiry, setCustomExpiry] = useState(() => {
+    const exp = initialSys?.session_expiry || '168h';
+    return ['12h', '24h', '72h', '168h', '720h'].includes(exp) ? '' : exp;
+  });
+  const [expiryOption, setExpiryOption] = useState(() => {
+    const exp = initialSys?.session_expiry || '168h';
+    return ['12h', '24h', '72h', '168h', '720h'].includes(exp) ? exp : 'custom';
+  });
 
   const fetchSystemSettings = useCallback(async () => {
     try {
@@ -712,46 +735,98 @@ export default function AdminSettingsPage() {
 
   const handleSaveSystemSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    const expiry = expiryOption === 'custom' ? customExpiry : expiryOption;
-    if (!expiry) {
-      showToast('有效时长不能为空', 'error');
-      return;
+    const payload: Record<string, string> = {};
+
+    if (activeTab === 'security') {
+      const expiry = expiryOption === 'custom' ? customExpiry.trim() : expiryOption;
+      if (!expiry) {
+        showToast('有效时长不能为空', 'error');
+        return;
+      }
+      const securityKeys = [
+        'auto_consent',
+        'force_2fa_all',
+        'force_2fa_admin',
+        'allow_dynamic_registration',
+        'pkce_method_policy',
+        'frontend_url',
+        'jwt_expiry',
+        'additional_cors_origins',
+        'max_user_sessions',
+        'rate_limit_auth',
+        'rate_limit_code',
+        'rate_limit_general',
+        'adaptive_risk_mode',
+        'auth_timing_floor_ms',
+        'turnstile_mode',
+        'turnstile_appearance',
+        'turnstile_site_key',
+        'turnstile_hostnames',
+      ];
+      for (const k of securityKeys) {
+        if (systemSettings[k] !== undefined) {
+          payload[k] = systemSettings[k];
+        }
+      }
+      payload.session_expiry = expiry;
+      const tsSecretTrimmed = turnstileSecretInput.trim();
+      if (tsSecretTrimmed) {
+        payload.turnstile_secret_key = tsSecretTrimmed;
+      }
+    } else if (activeTab === 'smtp') {
+      const smtpKeys = [
+        'email_provider',
+        'smtp_host',
+        'smtp_port',
+        'smtp_username',
+        'smtp_from',
+        'smtp_from_name',
+        'smtp_helo_host',
+        'smtp_logo_url',
+      ];
+      for (const k of smtpKeys) {
+        if (systemSettings[k] !== undefined) {
+          payload[k] = systemSettings[k];
+        }
+      }
+      const pwdTrimmed = smtpPasswordInput.trim();
+      if (pwdTrimmed) {
+        payload.smtp_password = pwdTrimmed;
+      }
+    } else if (activeTab === 'sms') {
+      const provider = normalizeSmsProvider(systemSettings.sms_provider);
+      payload.sms_provider = provider;
+      payload.sms_access_key = systemSettings.sms_access_key || '';
+      payload.sms_sign_name = systemSettings.sms_sign_name || '';
+      payload.sms_template_code = systemSettings.sms_template_code || '';
+      payload.sms_pnvs_scheme_name = systemSettings.sms_pnvs_scheme_name || '';
+      payload.sms_code_expire_minutes = String(
+        Math.min(60, Math.max(1, Number.parseInt(systemSettings.sms_code_expire_minutes || '5', 10) || 5)),
+      );
+      const rawParam = (systemSettings.sms_template_param || '').trim();
+      payload.sms_template_param =
+        rawParam || (provider === 'aliyun_pnvs' ? DEFAULT_SMS_PNVS_PARAM : DEFAULT_SMS_SINGLE_PARAM);
+      const secretTrimmed = smsSecretInput.trim();
+      if (secretTrimmed) {
+        payload.sms_access_secret = secretTrimmed;
+      }
+    } else if (activeTab === 'miniapp') {
+      payload.wechat_miniapp_app_id = (systemSettings.wechat_miniapp_app_id || '').trim();
+      const miniappSecretTrimmed = miniappSecretInput.trim();
+      if (miniappSecretTrimmed) {
+        payload.wechat_miniapp_app_secret = miniappSecretTrimmed;
+      }
+    } else if (activeTab === 'paygate') {
+      payload.paygate_enabled = systemSettings.paygate_enabled || 'false';
+      payload.paygate_base_url = (systemSettings.paygate_base_url || '').trim();
+      const paygateSecretTrimmed = paygateSecretInput.trim();
+      if (paygateSecretTrimmed) {
+        payload.paygate_query_secret = paygateSecretTrimmed;
+      }
     }
 
     try {
       setSavingSettings(true);
-      const payload: Record<string, string> = {
-        ...systemSettings,
-        session_expiry: expiry,
-      };
-      // 掩码值不回传：只有用户实际输入了内容才提交密钥
-      if (activeTab === 'miniapp') {
-        payload.wechat_miniapp_app_secret = miniappSecretInput.trim();
-      }
-      if (activeTab === 'paygate') {
-        payload.paygate_query_secret = paygateSecretInput.trim();
-      }
-      if (activeTab === 'sms') {
-        const provider = normalizeSmsProvider(systemSettings.sms_provider);
-        payload.sms_provider = provider;
-        payload.sms_code_expire_minutes = String(
-          Math.min(60, Math.max(1, Number.parseInt(systemSettings.sms_code_expire_minutes || '5', 10) || 5)),
-        );
-        if (provider !== 'none' && !(payload.sms_template_param || '').trim()) {
-          payload.sms_template_param =
-            provider === 'aliyun_pnvs' ? DEFAULT_SMS_PNVS_PARAM : DEFAULT_SMS_SINGLE_PARAM;
-        }
-        const secretTrimmed = smsSecretInput.trim();
-        if (secretTrimmed) {
-          payload.sms_access_secret = secretTrimmed;
-        } else {
-          delete payload.sms_access_secret;
-        }
-      } else {
-        // 避免在保存其他设置页签时意外提交掩码短信密钥
-        delete payload.sms_access_secret;
-      }
-
       const res = await fetch('/api/admin/system-settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -768,10 +843,15 @@ export default function AdminSettingsPage() {
         else if (activeTab === 'paygate') msg = '支付网关 (PayGate) 设置保存成功';
         showToast(msg);
         const data = await res.json();
-        setSystemSettings(data);
+        setSystemSettings((prev) => ({ ...prev, ...data }));
         if (activeTab === 'miniapp') setMiniappSecretInput('');
         if (activeTab === 'paygate') setPaygateSecretInput('');
         if (activeTab === 'sms') setSmsSecretInput('');
+        if (activeTab === 'smtp') setSmtpPasswordInput('');
+        if (activeTab === 'security') {
+          setTurnstileSecretInput('');
+          invalidateCaptchaConfigCache();
+        }
       } else {
         const data = await res.json();
         showToast(data.error || '保存系统设置失败', 'error');
@@ -828,8 +908,11 @@ export default function AdminSettingsPage() {
       if (res.ok) {
         const data = await res.json();
         setConfigs(data || []);
-      } else if (res.status === 401 || res.status === 403) {
-        router.replace('/login');
+      } else if (res.status === 401) {
+        router.replace('/login?redirect=%2Fadmin%2Fsettings');
+      } else if (res.status === 403) {
+        showToast('无权限访问系统设置', 'error');
+        router.replace('/home');
       } else {
         showToast('获取三方登录配置失败', 'error');
       }
@@ -861,7 +944,7 @@ export default function AdminSettingsPage() {
     setShowHelp(false);
     setEditModal({
       open: true,
-      config: { ...config },
+      config: { ...config, client_secret: '', private_key_pem: '' },
       wechatMpConfig: null,
     });
   };
@@ -871,8 +954,8 @@ export default function AdminSettingsPage() {
     setWechatTab('wechat');
     setEditModal({
       open: true,
-      config: { ...wechatCfg },
-      wechatMpConfig: { ...wechatMpCfg },
+      config: { ...wechatCfg, client_secret: '' },
+      wechatMpConfig: { ...wechatMpCfg, client_secret: '' },
     });
   };
 
@@ -880,51 +963,55 @@ export default function AdminSettingsPage() {
     e.preventDefault();
     if (!editModal.config) return;
 
+    const isWechatCombined = editModal.wechatMpConfig !== null;
+    const targetConfig =
+      isWechatCombined && wechatTab === 'wechat_mp' ? editModal.wechatMpConfig : editModal.config;
+    if (!targetConfig) return;
+
+    const targetPayload: Record<string, unknown> = {
+      ...targetConfig,
+      client_id: targetConfig.client_id.trim(),
+      redirect_url: targetConfig.redirect_url.trim(),
+    };
+    if (!targetConfig.client_secret.trim()) {
+      delete targetPayload.client_secret;
+    }
+    if (!targetConfig.private_key_pem?.trim()) {
+      delete targetPayload.private_key_pem;
+    }
+
     try {
       setSaving(true);
-      if (editModal.wechatMpConfig !== null) {
-        // Save both configs
-        const [res1, res2] = await Promise.all([
-          fetch(`/api/admin/social-configs/wechat`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(editModal.config),
-            credentials: 'include',
-          }),
-          fetch(`/api/admin/social-configs/wechat_mp`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(editModal.wechatMpConfig),
-            credentials: 'include',
-          }),
-        ]);
+      const res = await fetch(`/api/admin/social-configs/${targetConfig.provider}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(targetPayload),
+        credentials: 'include',
+      });
 
-        if (res1.ok && res2.ok) {
-          showToast('成功更新微信配置');
+      if (res.ok) {
+        showToast(`成功更新 ${providerMetadata[targetConfig.provider]?.name || targetConfig.provider} 配置`);
+        if (!isWechatCombined) {
           setEditModal({ open: false, config: null, wechatMpConfig: null });
-          fetchConfigs();
-        } else {
-          const errRes = !res1.ok ? res1 : res2;
-          const data = await errRes.json();
-          showToast(data.error || '保存微信配置失败', 'error');
+        }
+        await fetchConfigs();
+        if (isWechatCombined) {
+          setEditModal((prev) => {
+            if (!prev.config) return prev;
+            if (targetConfig.provider === 'wechat') {
+              return { ...prev, config: { ...prev.config, client_secret: '', has_secret: prev.config.has_secret || Boolean(targetConfig.client_secret.trim()) } };
+            }
+            return {
+              ...prev,
+              wechatMpConfig: prev.wechatMpConfig
+                ? { ...prev.wechatMpConfig, client_secret: '', has_secret: prev.wechatMpConfig.has_secret || Boolean(targetConfig.client_secret.trim()) }
+                : null,
+            };
+          });
         }
       } else {
-        // Normal save
-        const res = await fetch(`/api/admin/social-configs/${editModal.config.provider}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(editModal.config),
-          credentials: 'include',
-        });
-
-        if (res.ok) {
-          showToast(`成功更新 ${providerMetadata[editModal.config.provider]?.name || editModal.config.provider} 配置`);
-          setEditModal({ open: false, config: null, wechatMpConfig: null });
-          fetchConfigs();
-        } else {
-          const data = await res.json();
-          showToast(data.error || '保存配置失败', 'error');
-        }
+        const data = await res.json();
+        showToast(data.error || '保存配置失败', 'error');
       }
     } catch {
       showToast('保存配置失败', 'error');
@@ -1380,6 +1467,7 @@ export default function AdminSettingsPage() {
                 size="sm"
                 icon={<Icon icon="lucide:plus" width={14} height={14} />}
                 onClick={() => {
+                  setIsEditingVerify(false);
                   setVerifyForm({ filename: '', content: '' });
                   setShowVerifyModal(true);
                 }}
@@ -1405,6 +1493,7 @@ export default function AdminSettingsPage() {
                       variant="secondary"
                       size="sm"
                       onClick={() => {
+                        setIsEditingVerify(false);
                         setVerifyForm({ filename: '', content: '' });
                         setShowVerifyModal(true);
                       }}
@@ -1422,6 +1511,7 @@ export default function AdminSettingsPage() {
                     item={item}
                     onTest={() => window.open(`/${item.filename}`, '_blank')}
                     onEdit={() => {
+                      setIsEditingVerify(true);
                       setVerifyForm({ filename: item.filename, content: item.content });
                       setShowVerifyModal(true);
                     }}
@@ -1874,6 +1964,226 @@ export default function AdminSettingsPage() {
                 </div>
               </Card>
 
+              {/* Card 4.5: 自适应风控与防枚举耗时 */}
+              <Card>
+                <h3 className="mb-1 text-[16px] font-semibold text-[var(--ink-1)]">
+                  自适应风控与防枚举加固 (Adaptive Risk &amp; Timing Floor)
+                </h3>
+                <p className="mb-4 text-[12.5px] leading-relaxed text-[var(--ink-3)]">
+                  动态评估登录设备与网络环境风险，并在关键认证端点叠加最小耗时基线以消除账号存在性计时侧信道。
+                </p>
+
+                <div className="mb-5">
+                  <div className="mb-2 text-[13px] font-medium text-[var(--ink-1)]">自适应风控模式</div>
+                  <div className="grid grid-cols-1 gap-2.5 @lg:grid-cols-3">
+                    <PolicyChoiceCard
+                      isSelected={(systemSettings.adaptive_risk_mode || 'balanced') === 'strict'}
+                      onClick={() => setSystemSettings((prev) => ({ ...prev, adaptive_risk_mode: 'strict' }))}
+                      icon={<Icon icon="lucide:shield-alert" width={16} height={16} />}
+                      title="严格模式 (Strict)"
+                      description="新设备或高危环境自动触发二次验证"
+                      layout="horizontal"
+                    />
+                    <PolicyChoiceCard
+                      isSelected={(systemSettings.adaptive_risk_mode || 'balanced') === 'balanced'}
+                      onClick={() => setSystemSettings((prev) => ({ ...prev, adaptive_risk_mode: 'balanced' }))}
+                      icon={<Icon icon="lucide:shield-check" width={16} height={16} />}
+                      title="平衡模式 (Balanced)"
+                      badgeText="推荐"
+                      badgeVariant="success"
+                      description="仅异地且非常用设备登录时触发验证"
+                      layout="horizontal"
+                    />
+                    <PolicyChoiceCard
+                      isSelected={systemSettings.adaptive_risk_mode === 'off'}
+                      onClick={() => setSystemSettings((prev) => ({ ...prev, adaptive_risk_mode: 'off' }))}
+                      icon={<Icon icon="lucide:shield-off" width={16} height={16} />}
+                      title="关闭 (Off)"
+                      description="仅执行用户显式 2FA 与全局强制规则"
+                      layout="horizontal"
+                    />
+                  </div>
+                </div>
+
+                <div className="max-w-[360px]">
+                  <Input
+                    label="认证核验最小耗时窗口 (ms)"
+                    type="number"
+                    min={0}
+                    max={2000}
+                    placeholder="默认 400"
+                    value={systemSettings.auth_timing_floor_ms ?? '400'}
+                    onChange={(e) => setSystemSettings((prev) => ({ ...prev, auth_timing_floor_ms: e.target.value }))}
+                    hint="范围 0–2000ms，填 0 表示禁用基线填充；默认 400ms（自动叠加 0~45ms 随机抖动）"
+                  />
+                </div>
+              </Card>
+
+              {/* Card 5: Cloudflare Turnstile Bot Protection */}
+              <Card>
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-[16px] font-semibold text-[var(--ink-1)]">
+                    人机安全验证 (Cloudflare Turnstile)
+                  </h3>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    icon={<Icon icon="lucide:sparkles" width={14} height={14} />}
+                    onClick={() => {
+                      setSystemSettings((prev) => ({
+                        ...prev,
+                        turnstile_mode:
+                          prev.turnstile_mode && prev.turnstile_mode !== 'off'
+                            ? prev.turnstile_mode
+                            : 'smart',
+                        turnstile_site_key: '1x00000000000000000000AA',
+                      }));
+                      setTurnstileSecretInput('1x0000000000000000000000000000000AA');
+                      showToast('已填入官方测试密钥（始终通过），保存后即可在本地测试', 'success');
+                    }}
+                  >
+                    填入官方本地测试密钥
+                  </Button>
+                </div>
+                <p className="mb-4 text-[12.5px] leading-relaxed text-[var(--ink-3)]">
+                  免费不限量、无需识别扭曲字符。保护新用户注册与未登录发验证码（防短信盗刷），
+                  可选在密码连续输错 2 次后才触发登录验证。Secret Key 以 AES-256-GCM 加密存储，接口仅回传掩码。
+                </p>
+
+                <div className="flex flex-col gap-2">
+                  <label className="text-[13px] font-medium text-[var(--ink-1)]">验证策略模式</label>
+                  <div className="grid grid-cols-1 gap-3 @xl:grid-cols-3">
+                    <PolicyChoiceCard
+                      isSelected={!systemSettings.turnstile_mode || systemSettings.turnstile_mode === 'off'}
+                      onClick={() => setSystemSettings((prev) => ({ ...prev, turnstile_mode: 'off' }))}
+                      icon={<Icon icon="lucide:shield-off" width={18} height={18} />}
+                      title="关闭防护（默认）"
+                      description="不加载 Cloudflare 验证脚本，仅依赖后端限流与补全核验。"
+                    />
+                    <PolicyChoiceCard
+                      isSelected={systemSettings.turnstile_mode === 'smart'}
+                      onClick={() => setSystemSettings((prev) => ({ ...prev, turnstile_mode: 'smart' }))}
+                      icon={<Icon icon="lucide:shield-check" width={18} height={18} />}
+                      title="智能风控触发"
+                      badgeText="推荐"
+                      badgeVariant="success"
+                      description="注册与未登录发码必验；正常密码登录零打扰，连续错密 ≥ 2 次才触发。"
+                    />
+                    <PolicyChoiceCard
+                      isSelected={systemSettings.turnstile_mode === 'always'}
+                      onClick={() => setSystemSettings((prev) => ({ ...prev, turnstile_mode: 'always' }))}
+                      icon={<Icon icon="lucide:shield-alert" width={18} height={18} />}
+                      title="严格全开模式"
+                      badgeText="高安全"
+                      badgeVariant="warning"
+                      description="注册、未登录发码与每次密码登录均要求通过 Turnstile 验证。"
+                    />
+                  </div>
+                </div>
+
+                <Collapsible
+                  open={
+                    systemSettings.turnstile_mode === 'smart' ||
+                    systemSettings.turnstile_mode === 'always'
+                  }
+                >
+                  <div className="flex flex-col gap-4 pt-5">
+                    <div className="flex flex-col gap-2">
+                      <label className="text-[13px] font-medium text-[var(--ink-1)]">
+                        组件展示外观
+                      </label>
+                      <SegmentedControl<'interaction-only' | 'always'>
+                        size="sm"
+                        wrap
+                        value={
+                          systemSettings.turnstile_appearance === 'always'
+                            ? 'always'
+                            : 'interaction-only'
+                        }
+                        onChange={(val) =>
+                          setSystemSettings((prev) => ({ ...prev, turnstile_appearance: val }))
+                        }
+                        options={[
+                          {
+                            key: 'interaction-only',
+                            label: '仅需交互时浮现（无感零占位，推荐）',
+                          },
+                          {
+                            key: 'always',
+                            label: '始终展示验证条（可见绿勾）',
+                          },
+                        ]}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
+                      <Input
+                        label="Site Key (站点公钥)"
+                        placeholder="例如：0x4AAAAAAA..."
+                        value={systemSettings.turnstile_site_key || ''}
+                        onChange={(e) =>
+                          setSystemSettings((prev) => ({
+                            ...prev,
+                            turnstile_site_key: e.target.value,
+                          }))
+                        }
+                        autoComplete="off"
+                      />
+                      <div className="flex flex-col gap-1.5">
+                        <Input
+                          label="Secret Key (服务端密钥)"
+                          type="password"
+                          placeholder={
+                            systemSettings.turnstile_secret_key
+                              ? '留空表示不修改；输入 clear 表示清除'
+                              : '请输入 Cloudflare Turnstile Secret Key'
+                          }
+                          value={turnstileSecretInput}
+                          onChange={(e) => setTurnstileSecretInput(e.target.value)}
+                          autoComplete="new-password"
+                        />
+                        <p className="text-[12px] text-[var(--ink-3)]">
+                          当前已保存：
+                          <span className="font-mono text-[var(--ink-2)]">
+                            {systemSettings.turnstile_secret_key || '（未配置）'}
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <Input
+                      label="允许的前端域名白名单 (Expected Hostnames，可选)"
+                      placeholder="多个域名用逗号分隔，例如：sso.pengyg.top（留空默认取前端地址域名）"
+                      value={systemSettings.turnstile_hostnames || ''}
+                      onChange={(e) =>
+                        setSystemSettings((prev) => ({
+                          ...prev,
+                          turnstile_hostnames: e.target.value,
+                        }))
+                      }
+                      autoComplete="off"
+                    />
+
+                    <div className="flex items-start gap-2 rounded-[var(--rad-sm)] bg-[var(--bg-sunken)] px-3 py-2 text-[12px] leading-relaxed text-[var(--ink-3)]">
+                      <Icon
+                        icon="lucide:info"
+                        width={14}
+                        height={14}
+                        className="mt-0.5 shrink-0 text-[var(--accent)]"
+                      />
+                      <span>
+                        官方测试密钥仅用于本地功能联调（固定返回通过且豁免域名/动作校验）。生产环境请前往{' '}
+                        <strong className="font-medium text-[var(--ink-2)]">
+                          Cloudflare Dashboard → Turnstile
+                        </strong>{' '}
+                        创建真实组件（模式选 Managed，域名填写你的正式域名），并填入正式密钥。
+                      </span>
+                    </div>
+                  </div>
+                </Collapsible>
+              </Card>
+
               {/* Submit Button */}
               <div className="flex justify-end">
                 <Button variant="primary" type="submit" loading={savingSettings}>
@@ -1885,89 +2195,230 @@ export default function AdminSettingsPage() {
         </div>
       )}
 
-      {activeTab === 'smtp' && (
-        <div key="smtp" className="anim-tab-panel">
-          {loadingSettings ? (
-            <SettingsFormSkeleton fields={4} />
-          ) : (
-            <form onSubmit={handleSaveSystemSettings} className="flex flex-col gap-5">
-              <Card>
-                <h3 className="mb-1.5 text-[16px] font-semibold text-[var(--ink-1)]">
-                  SMTP 邮件服务设置 (SMTP Email Settings)
-                </h3>
-                <p className="mb-4 text-[12.5px] text-[var(--ink-3)]">
-                  配置用于发送账号注册验证码和重置密码链接的邮件发送服务。
-                </p>
+      {activeTab === 'smtp' && (() => {
+        const handleSendTestEmail = async () => {
+          const to = testEmailTo.trim();
+          if (!to) {
+            setTestEmailFeedback({ type: 'error', message: '请输入用于接收测试邮件的邮箱地址' });
+            return;
+          }
+          setTestingEmail(true);
+          setTestEmailFeedback(null);
+          try {
+            const res = await fetch('/api/admin/smtp/test', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'include',
+              body: JSON.stringify({
+                to,
+                host: (systemSettings.smtp_host || '').trim(),
+                port: (systemSettings.smtp_port || '').trim(),
+                username: (systemSettings.smtp_username || '').trim(),
+                password: smtpPasswordInput.trim(),
+                from: (systemSettings.smtp_from || '').trim(),
+                from_name: (systemSettings.smtp_from_name || '').trim(),
+                helo_host: (systemSettings.smtp_helo_host || '').trim(),
+                logo_url: (systemSettings.smtp_logo_url || '').trim(),
+              }),
+            });
+            const data = await res.json();
+            if (res.ok) {
+              const msg = data.message || '测试邮件已成功发出，请前往目标邮箱查收';
+              setTestEmailFeedback({ type: 'success', message: msg });
+              showToast(msg, 'success');
+            } else {
+              const msg = data.error || '测试邮件发送失败';
+              setTestEmailFeedback({ type: 'error', message: msg });
+              showToast(msg, 'error');
+            }
+          } catch {
+            const msg = '请求测试邮件接口失败，请检查后端服务状态';
+            setTestEmailFeedback({ type: 'error', message: msg });
+            showToast(msg, 'error');
+          } finally {
+            setTestingEmail(false);
+          }
+        };
 
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-[13px] font-medium text-[var(--ink-1)]">邮件服务状态</label>
-                  <Select
-                    options={[
-                      { value: 'smtp', label: '开启 SMTP 邮件服务 (Standard SMTP)' },
-                      { value: 'none', label: '暂不开启邮件服务 (Mock Log Mode)' },
-                    ]}
-                    value={systemSettings.email_provider || 'none'}
-                    onChange={(value) => setSystemSettings((prev) => ({ ...prev, email_provider: value }))}
-                  />
-                </div>
+        return (
+          <div key="smtp" className="anim-tab-panel">
+            {loadingSettings ? (
+              <SettingsFormSkeleton fields={4} />
+            ) : (
+              <div className="flex flex-col gap-5">
+                <form onSubmit={handleSaveSystemSettings} className="flex flex-col gap-5">
+                  <Card>
+                    <h3 className="mb-1.5 text-[16px] font-semibold text-[var(--ink-1)]">
+                      SMTP 邮件服务设置 (SMTP Email Settings)
+                    </h3>
+                    <p className="mb-4 text-[12.5px] text-[var(--ink-3)]">
+                      配置用于发送账号注册验证码、登录通知与重置密码链接的邮件发送服务。SMTP 密码以 AES-256-GCM 加密存储，接口仅回传掩码。
+                    </p>
 
-                <Collapsible open={systemSettings.email_provider === 'smtp'}>
-                  <div className="flex flex-col gap-4 pt-4">
-                    <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
-                      <Input
-                        label="SMTP 服务器地址"
-                        placeholder="例如 smtp.gmail.com 或 smtp.qq.com"
-                        value={systemSettings.smtp_host || ''}
-                        onChange={(e) => setSystemSettings((prev) => ({ ...prev, smtp_host: e.target.value }))}
-                        autoComplete="off"
-                      />
-                      <Input
-                        label="SMTP 端口"
-                        placeholder="例如 587 或 465"
-                        value={systemSettings.smtp_port || ''}
-                        onChange={(e) => setSystemSettings((prev) => ({ ...prev, smtp_port: e.target.value }))}
-                        autoComplete="off"
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[13px] font-medium text-[var(--ink-1)]">邮件服务状态</label>
+                      <Select
+                        options={[
+                          { value: 'smtp', label: '开启 SMTP 邮件服务 (Standard SMTP)' },
+                          { value: 'none', label: '暂不开启邮件服务 (Mock Log Mode)' },
+                        ]}
+                        value={systemSettings.email_provider || 'none'}
+                        onChange={(value) => setSystemSettings((prev) => ({ ...prev, email_provider: value }))}
                       />
                     </div>
 
-                    <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
-                      <Input
-                        label="SMTP 用户名"
-                        placeholder="请输入 SMTP 邮箱账号"
-                        value={systemSettings.smtp_username || ''}
-                        onChange={(e) => setSystemSettings((prev) => ({ ...prev, smtp_username: e.target.value }))}
-                        autoComplete="off"
-                      />
-                      <Input
-                        label="SMTP 密码 / 授权码"
-                        type="password"
-                        placeholder="请输入密码或邮箱授权码"
-                        value={systemSettings.smtp_password || ''}
-                        onChange={(e) => setSystemSettings((prev) => ({ ...prev, smtp_password: e.target.value }))}
-                        autoComplete="new-password"
-                      />
-                    </div>
+                    <Collapsible open={systemSettings.email_provider === 'smtp'}>
+                      <div className="flex flex-col gap-4 pt-4">
+                        <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
+                          <Input
+                            label="SMTP 服务器地址"
+                            placeholder="例如 smtp.gmail.com 或 smtp.qq.com"
+                            value={systemSettings.smtp_host || ''}
+                            onChange={(e) => setSystemSettings((prev) => ({ ...prev, smtp_host: e.target.value }))}
+                            autoComplete="off"
+                          />
+                          <Input
+                            label="SMTP 端口"
+                            placeholder="例如 587 或 465"
+                            value={systemSettings.smtp_port || ''}
+                            onChange={(e) => setSystemSettings((prev) => ({ ...prev, smtp_port: e.target.value }))}
+                            autoComplete="off"
+                          />
+                        </div>
 
-                    <Input
-                      label="发件人邮箱地址 (From)"
-                      placeholder="例如 noreply@yourdomain.com"
-                      value={systemSettings.smtp_from || ''}
-                      onChange={(e) => setSystemSettings((prev) => ({ ...prev, smtp_from: e.target.value }))}
-                      autoComplete="off"
-                    />
+                        <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
+                          <Input
+                            label="SMTP 用户名"
+                            placeholder="请输入 SMTP 邮箱账号"
+                            value={systemSettings.smtp_username || ''}
+                            onChange={(e) => setSystemSettings((prev) => ({ ...prev, smtp_username: e.target.value }))}
+                            autoComplete="off"
+                          />
+                          <div className="flex flex-col gap-1.5">
+                            <Input
+                              label="SMTP 密码 / 授权码"
+                              type="password"
+                              placeholder={
+                                systemSettings.smtp_password
+                                  ? '留空表示不修改；输入 clear 表示清除'
+                                  : '请输入密码或邮箱授权码'
+                              }
+                              value={smtpPasswordInput}
+                              onChange={(e) => setSmtpPasswordInput(e.target.value)}
+                              autoComplete="new-password"
+                            />
+                            <p className="text-[12px] text-[var(--ink-3)]">
+                              当前已保存：
+                              <span className="font-mono text-[var(--ink-2)]">
+                                {systemSettings.smtp_password || '（未配置）'}
+                              </span>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
+                          <Input
+                            label="发件人邮箱地址 (From)"
+                            placeholder="例如 noreply@yourdomain.com"
+                            value={systemSettings.smtp_from || ''}
+                            onChange={(e) => setSystemSettings((prev) => ({ ...prev, smtp_from: e.target.value }))}
+                            autoComplete="off"
+                          />
+                          <Input
+                            label="发件人显示名称 (From Name，可选)"
+                            placeholder="例如：蒜香飞行矮堇瓜"
+                            value={systemSettings.smtp_from_name || ''}
+                            onChange={(e) => setSystemSettings((prev) => ({ ...prev, smtp_from_name: e.target.value }))}
+                            autoComplete="off"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
+                          <Input
+                            label="HELO / EHLO 域名 (选填)"
+                            placeholder="例如：sso.yourdomain.com"
+                            value={systemSettings.smtp_helo_host || ''}
+                            onChange={(e) => setSystemSettings((prev) => ({ ...prev, smtp_helo_host: e.target.value }))}
+                            autoComplete="off"
+                            hint="留空时自动取发件邮箱域名"
+                          />
+                          <Input
+                            label="邮件页眉 Logo 地址 (选填)"
+                            placeholder="https://sso.yourdomain.com/logo.png"
+                            value={systemSettings.smtp_logo_url || ''}
+                            onChange={(e) => setSystemSettings((prev) => ({ ...prev, smtp_logo_url: e.target.value }))}
+                            autoComplete="off"
+                            hint="仅支持公网 http / https 链接"
+                          />
+                        </div>
+                      </div>
+                    </Collapsible>
+                  </Card>
+
+                  <div className="flex justify-end">
+                    <Button variant="primary" type="submit" loading={savingSettings}>
+                      保存邮件设置
+                    </Button>
                   </div>
-                </Collapsible>
-              </Card>
+                </form>
 
-              <div className="flex justify-end">
-                <Button variant="primary" type="submit" loading={savingSettings}>
-                  保存邮件设置
-                </Button>
+                {systemSettings.email_provider === 'smtp' && (
+                  <Card>
+                    <h3 className="mb-1.5 text-[16px] font-semibold text-[var(--ink-1)]">
+                      在线发送测试邮件
+                    </h3>
+                    <p className="mb-4 text-[12.5px] leading-relaxed text-[var(--ink-3)]">
+                      直接使用上方表单当前填写的 SMTP 参数与品牌样式发起真实测试邮件（密码留空时自动沿用已保存的加密授权码）。
+                    </p>
+
+                    <div className="flex flex-col gap-3 @sm:flex-row @sm:items-end">
+                      <div className="min-w-0 flex-1">
+                        <Input
+                          label="测试接收邮箱"
+                          type="email"
+                          placeholder="请输入收件邮箱地址，例如：test@example.com"
+                          value={testEmailTo}
+                          onChange={(e) => setTestEmailTo(e.target.value)}
+                          autoComplete="off"
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        loading={testingEmail}
+                        icon={<Icon icon="lucide:send" width={14} height={14} />}
+                        onClick={() => void handleSendTestEmail()}
+                      >
+                        发送测试邮件
+                      </Button>
+                    </div>
+
+                    {testEmailFeedback && (
+                      <div
+                        className={`mt-4 flex items-start gap-2.5 rounded-[var(--rad-sm)] border px-3.5 py-2.5 text-[12.5px] leading-relaxed ${
+                          testEmailFeedback.type === 'success'
+                            ? 'border-[var(--ok)]/25 bg-[var(--ok-soft)] text-[var(--ink-1)]'
+                            : 'border-[var(--err)]/25 bg-[var(--err-soft)] text-[var(--ink-1)]'
+                        }`}
+                      >
+                        <Icon
+                          icon={testEmailFeedback.type === 'success' ? 'lucide:check-circle-2' : 'lucide:alert-circle'}
+                          width={16}
+                          height={16}
+                          className={`mt-0.5 shrink-0 ${
+                            testEmailFeedback.type === 'success' ? 'text-[var(--ok)]' : 'text-[var(--err)]'
+                          }`}
+                        />
+                        <div className="min-w-0 flex-1 break-words">{testEmailFeedback.message}</div>
+                      </div>
+                    )}
+                  </Card>
+                )}
               </div>
-            </form>
-          )}
-        </div>
-      )}
+            )}
+          </div>
+        );
+      })()}
 
       {activeTab === 'sms' && (() => {
         const currentSmsProvider = normalizeSmsProvider(systemSettings.sms_provider);
@@ -2570,8 +3021,7 @@ export default function AdminSettingsPage() {
 
                 <Input
                   label={activeConfig.provider === 'wechat_mp' ? 'AppSecret (服务号应用密钥)' : 'Client Secret (应用密钥)'}
-                  type="text"
-                  style={{ WebkitTextSecurity: 'disc' } as React.CSSProperties}
+                  type="password"
                   value={activeConfig.client_secret}
                   onChange={(e) => {
                     const val = e.target.value;
@@ -2584,8 +3034,14 @@ export default function AdminSettingsPage() {
                       }
                     });
                   }}
-                  placeholder={activeConfig.provider === 'wechat_mp' ? '请输入微信服务号 AppSecret' : '请输入三方平台的 Client Secret'}
-                  required={!activeConfig.client_secret}
+                  placeholder={
+                    activeConfig.has_secret
+                      ? '已保存加密密钥，留空表示不修改；输入 clear 清除'
+                      : activeConfig.provider === 'wechat_mp'
+                        ? '请输入微信服务号 AppSecret'
+                        : '请输入三方平台的 Client Secret'
+                  }
+                  required={!activeConfig.has_secret && !activeConfig.client_secret}
                   autoComplete="new-password"
                 />
 
@@ -2646,7 +3102,7 @@ export default function AdminSettingsPage() {
                             config: prev.config ? { ...prev.config, private_key_pem: e.target.value } : null,
                           }))
                         }
-                        placeholder={'-----BEGIN PRIVATE KEY-----\n…\n-----END PRIVATE KEY-----'}
+                        placeholder={'留空表示不修改；输入 clear 清除\n-----BEGIN PRIVATE KEY-----\n…\n-----END PRIVATE KEY-----'}
                       />
                       <p className="text-[12px] text-[var(--ink-3)]">
                         如果直接在服务器配置了文件路径，可以使用下面的路径参数作为备用。
@@ -2694,7 +3150,11 @@ export default function AdminSettingsPage() {
                     取消
                   </Button>
                   <Button variant="primary" type="submit" loading={saving}>
-                    保存配置
+                    {isWechatCombined
+                      ? wechatTab === 'wechat'
+                        ? '保存电脑网页扫码配置'
+                        : '保存微信服务号配置'
+                      : '保存配置'}
                   </Button>
                 </div>
               </div>
@@ -2707,8 +3167,11 @@ export default function AdminSettingsPage() {
       {/* Domain Verification Modal */}
       <Modal
         open={showVerifyModal}
-        onClose={() => setShowVerifyModal(false)}
-        title={verifyForm.filename ? '配置域名业务核验文件' : '新增域名业务核验文件'}
+        onClose={() => {
+          setShowVerifyModal(false);
+          setIsEditingVerify(false);
+        }}
+        title={isEditingVerify ? '编辑域名业务核验文件' : '新增域名业务核验文件'}
         preventCloseOnOverlayClick={true}
       >
         <form onSubmit={handleSaveVerification}>
@@ -2717,8 +3180,13 @@ export default function AdminSettingsPage() {
               label="核验文件名 (如 MP_verify_xxxx.txt)"
               placeholder="MP_verify_abcdef123.txt"
               value={verifyForm.filename}
-              onChange={(e) => setVerifyForm({ ...verifyForm, filename: e.target.value.trim() })}
-              hint="微信或第三方平台提示下载的 txt 文件名（必须以 .txt 结尾）"
+              disabled={isEditingVerify}
+              onChange={(e) => setVerifyForm({ ...verifyForm, filename: e.target.value })}
+              hint={
+                isEditingVerify
+                  ? '编辑已有核验文件时文件名已锁定；如需更换文件名请删除后新增'
+                  : '微信或第三方平台提示下载的 txt 文件名（必须以 .txt 结尾）'
+              }
               required
             />
 
@@ -2730,7 +3198,7 @@ export default function AdminSettingsPage() {
                 className="min-h-[92px] w-full rounded-[var(--rad-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 font-mono text-[13px] text-[var(--ink-1)] outline-none placeholder:text-[var(--ink-3)] focus-visible:border-[var(--accent)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] focus-visible:outline-offset-1"
                 placeholder="例如: 2f7c68832a839a8291…"
                 value={verifyForm.content}
-                onChange={(e) => setVerifyForm({ ...verifyForm, content: e.target.value.trim() })}
+                onChange={(e) => setVerifyForm({ ...verifyForm, content: e.target.value })}
                 required
               />
               <p className="text-[12px] text-[var(--ink-3)]">

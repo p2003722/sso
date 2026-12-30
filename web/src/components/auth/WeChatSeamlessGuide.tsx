@@ -39,6 +39,7 @@ export default function WeChatSeamlessGuide({
     getCurrentUrlServerSnapshot,
   );
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
 
   useEffect(() => {
     if (!isWeChat) return;
@@ -52,25 +53,38 @@ export default function WeChatSeamlessGuide({
   }, [isWeChat, redirectUrl]);
 
   const handleCopyLink = async () => {
+    setCopyError(false);
+    let ok = false;
+    const urlToCopy = currentUrl || (typeof window !== 'undefined' ? window.location.href : '');
     try {
-      const urlToCopy = currentUrl || (typeof window !== 'undefined' ? window.location.href : '');
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(urlToCopy);
-      } else {
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      try {
         const textarea = document.createElement('textarea');
         textarea.value = urlToCopy;
+        textarea.setAttribute('readonly', '');
         textarea.style.position = 'fixed';
         textarea.style.opacity = '0';
         document.body.appendChild(textarea);
         textarea.select();
-        document.execCommand('copy');
+        ok = document.execCommand('copy');
         document.body.removeChild(textarea);
+      } catch {
+        ok = false;
       }
+    }
+    if (ok) {
       setCopied(true);
-      setTimeout(() => setCopied(false), 3000);
-    } catch {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 3000);
+      window.setTimeout(() => setCopied(false), 3000);
+    } else {
+      setCopyError(true);
+      window.setTimeout(() => setCopyError(false), 3500);
     }
   };
 
@@ -137,6 +151,12 @@ export default function WeChatSeamlessGuide({
             <div className="flex items-center justify-center gap-1.5 py-1 text-[13px] font-medium text-[var(--ok)]">
               <Icon icon="lucide:circle-check" width={14} height={14} />
               <span>已复制，请发送给微信好友或「文件传输助手」打开</span>
+            </div>
+          )}
+          {copyError && (
+            <div role="alert" className="flex items-center justify-center gap-1.5 py-1 text-[13px] font-medium text-[var(--err)]">
+              <Icon icon="lucide:alert-circle" width={14} height={14} />
+              <span>复制失败，请手动长按上方链接复制</span>
             </div>
           )}
         </div>

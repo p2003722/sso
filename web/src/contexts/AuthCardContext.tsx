@@ -102,6 +102,31 @@ export function AuthCardProvider({ children }: { children: ReactNode }) {
   const busyTokenRef = useRef(0);
   const headerOwnerPathRef = useRef('');
   const navBusyTokenRef = useRef<number | null>(null);
+  const safetyTimerRef = useRef<number | null>(null);
+  const [locationSearch, setLocationSearch] = useState('');
+
+  const clearSafetyTimer = useCallback(() => {
+    if (safetyTimerRef.current !== null) {
+      window.clearTimeout(safetyTimerRef.current);
+      safetyTimerRef.current = null;
+    }
+  }, []);
+
+  const resetNavTransition = useCallback(() => {
+    clearSafetyTimer();
+    navigatingRef.current = false;
+    const expectedBusyToken =
+      navBusyTokenRef.current !== null ? navBusyTokenRef.current : busyTokenRef.current;
+    navBusyTokenRef.current = null;
+    if (busyTokenRef.current === expectedBusyToken) {
+      setBusyState(false);
+    }
+    if (headerOwnerPathRef.current && headerOwnerPathRef.current !== pathname) {
+      headerOwnerPathRef.current = '';
+      setHeaderOverrideState(null);
+    }
+    setRouteExiting(false);
+  }, [clearSafetyTimer, pathname]);
 
   const setBusy = useCallback((next: boolean) => {
     busyTokenRef.current += 1;
@@ -123,9 +148,11 @@ export function AuthCardProvider({ children }: { children: ReactNode }) {
     async (href: string, dir: AuthTransitionDirection = 'forward', minMs = 1200) => {
       if (navigatingRef.current) return;
       const targetPath = href.split('?')[0].split('#')[0] || '/';
-      if (targetPath === pathname && !href.includes('?')) return;
+      const currentSearch = typeof window !== 'undefined' ? window.location.search : '';
+      if (targetPath === pathname && href === `${pathname}${currentSearch}`) return;
 
       navigatingRef.current = true;
+      clearSafetyTimer();
       try {
         router.prefetch(href);
         busyTokenRef.current += 1;
@@ -137,8 +164,15 @@ export function AuthCardProvider({ children }: { children: ReactNode }) {
         setHasNavigated(true);
         setRouteExiting(true);
         await delayMs(180);
+        const targetSearch = href.includes('?') ? `?${href.split('?')[1].split('#')[0]}` : '';
         router.push(href);
+        // 同路径换 query 或导航异常未触发 pathname 变更时，主动复位防止锁死白幕
+        safetyTimerRef.current = window.setTimeout(() => {
+          setLocationSearch(targetSearch || (typeof window !== 'undefined' ? window.location.search : ''));
+          resetNavTransition();
+        }, 650);
       } catch {
+        clearSafetyTimer();
         busyTokenRef.current += 1;
         navBusyTokenRef.current = null;
         setBusyState(false);
@@ -147,27 +181,29 @@ export function AuthCardProvider({ children }: { children: ReactNode }) {
         router.push(href);
       }
     },
-    [pathname, router],
+    [clearSafetyTimer, pathname, resetNavTransition, router],
   );
 
-  // 路由切换完成后重置忙态与退场状态（仅清理属于上一路由的旧标题覆写，保留新路由首帧设置）
+  // 路由切换（含同路径 query 变更与浏览器前进后退）完成后重置忙态与退场状态
   useEffect(() => {
-    navigatingRef.current = false;
-    const expectedBusyToken =
-      navBusyTokenRef.current !== null ? navBusyTokenRef.current : busyTokenRef.current;
-    navBusyTokenRef.current = null;
+    const syncLocation = () => {
+      if (typeof window !== 'undefined') {
+        setLocationSearch(window.location.search);
+      }
+    };
+    window.addEventListener('popstate', syncLocation);
+    return () => window.removeEventListener('popstate', syncLocation);
+  }, []);
+
+  useEffect(() => {
     const timer = window.setTimeout(() => {
-      if (busyTokenRef.current === expectedBusyToken) {
-        setBusyState(false);
-      }
-      if (headerOwnerPathRef.current && headerOwnerPathRef.current !== pathname) {
-        headerOwnerPathRef.current = '';
-        setHeaderOverrideState(null);
-      }
-      setRouteExiting(false);
+      resetNavTransition();
     }, 0);
-    return () => window.clearTimeout(timer);
-  }, [pathname]);
+    return () => {
+      window.clearTimeout(timer);
+      clearSafetyTimer();
+    };
+  }, [pathname, locationSearch, resetNavTransition, clearSafetyTimer]);
 
   const value = useMemo(
     () => ({

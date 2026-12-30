@@ -94,7 +94,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
       type={type}
       disabled={disabled || loading}
       className={cn(
-        'inline-flex cursor-pointer select-none items-center justify-center whitespace-nowrap font-medium leading-none transition-[background-color,border-color,color,transform,opacity] duration-150 ease-[var(--ease-out)] active:not(:disabled):scale-[0.98] disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
+        'inline-flex cursor-pointer select-none items-center justify-center whitespace-nowrap font-medium leading-none transition-[background-color,border-color,color,transform,opacity] duration-150 ease-[var(--ease-out)] active:not-disabled:scale-[0.98] disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
         allowShrink ? 'min-w-0 shrink' : 'shrink-0',
         resolvedShape === 'pill' ? 'rounded-[var(--rad-pill)]' : 'rounded-[var(--rad-sm)]',
         resolvedVariant !== 'social' && sizeClasses[size],

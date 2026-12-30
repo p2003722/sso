@@ -172,7 +172,7 @@ export default function MaskedContactChallenge({
             </span>
           )}
 
-          <div className="flex items-center gap-1.5" role="group" aria-label="补全中间手机号码">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="补全中间手机号码">
             {Array.from({ length: resolvedPhoneMask.missing_len }).map((_, idx) => (
               <input
                 key={idx}
@@ -191,7 +191,7 @@ export default function MaskedContactChallenge({
                 onKeyDown={(e) => handlePhoneKeyDown(idx, e)}
                 onPaste={handlePhonePaste}
                 className={cn(
-                  'tnum h-12 w-10 rounded-[10px] border bg-[var(--bg-surface)] text-center font-mono text-[20px] font-medium text-[var(--ink-1)] outline-none transition-colors sm:w-11',
+                  'tnum h-11 w-9 rounded-[10px] border bg-[var(--bg-surface)] text-center font-mono text-[18px] font-medium text-[var(--ink-1)] outline-none transition-colors sm:h-12 sm:w-11 sm:text-[20px]',
                   error
                     ? 'border-[var(--err)] focus:border-2 focus:border-[var(--err)]'
                     : 'border-[var(--border-strong)] hover:border-[var(--ink-2)] focus:border-2 focus:border-[var(--accent)]',

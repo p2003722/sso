@@ -69,16 +69,38 @@ export function smoothScrollToY(targetY: number, durationMs = 440): void {
   const delta = clamped - startY;
   if (Math.abs(delta) < 1) return;
   const startTime = performance.now();
+  let cancelled = false;
+  let rafId = 0;
+
+  const cleanup = () => {
+    window.removeEventListener('wheel', cancel);
+    window.removeEventListener('touchstart', cancel);
+    window.removeEventListener('pointerdown', cancel);
+    window.removeEventListener('keydown', cancel);
+  };
+  const cancel = () => {
+    cancelled = true;
+    if (rafId) window.cancelAnimationFrame(rafId);
+    cleanup();
+  };
+
+  window.addEventListener('wheel', cancel, { passive: true, once: true });
+  window.addEventListener('touchstart', cancel, { passive: true, once: true });
+  window.addEventListener('pointerdown', cancel, { passive: true, once: true });
+  window.addEventListener('keydown', cancel, { passive: true, once: true });
 
   const step = (now: number) => {
+    if (cancelled) return;
     const t = Math.min(1, (now - startTime) / durationMs);
     const eased = 1 - Math.pow(1 - t, 3);
     window.scrollTo(0, startY + delta * eased);
     if (t < 1) {
-      window.requestAnimationFrame(step);
+      rafId = window.requestAnimationFrame(step);
+    } else {
+      cleanup();
     }
   };
-  window.requestAnimationFrame(step);
+  rafId = window.requestAnimationFrame(step);
 }
 
 /**

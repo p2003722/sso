@@ -151,9 +151,22 @@ func assertRFCCompliantEML(t *testing.T, raw []byte, expectFromName, expectFromA
 		}
 	}
 
-	// 检查 HTML 精简度（大厂信纸 table 布局控制在 4800 字节内，无冗余外链或臃肿 CSS）
-	if len(parts[1].decoded) > 4800 {
+	// 检查 HTML 精简度、官方 Logo 与安全性（无脚本、无旧版左竖线 AI 提示框）
+	htmlLower := strings.ToLower(parts[1].decoded)
+	if len(parts[1].decoded) > 6000 {
 		t.Fatalf("HTML 分片过于冗余，当前字节数 %d", len(parts[1].decoded))
+	}
+	if strings.Contains(htmlLower, "<script") {
+		t.Fatalf("HTML 分片严禁包含脚本标签")
+	}
+	if !strings.Contains(parts[1].decoded, "https://sso.pengyg.top/custom/logo.jpg") {
+		t.Fatalf("HTML 分片缺少官方 Logo 图片地址")
+	}
+	if strings.Contains(htmlLower, "border-left:3px") {
+		t.Fatalf("HTML 分片不应再包含旧版左竖线提示框样式")
+	}
+	if !strings.Contains(htmlLower, "color-scheme") || !strings.Contains(htmlLower, "mso-hide:all") {
+		t.Fatalf("HTML 分片缺少深色模式声明或隐藏 Preheader 摘要")
 	}
 }
 
@@ -263,6 +276,41 @@ func TestBuildVerificationEmail_EMLRFCCompliance(t *testing.T) {
 		"2026-12-27 23:45 (UTC+8)",
 		"556677",
 	})
+
+	// 5. 高危注销确认邮件需渲染克制暗红冷静期警示
+	cancelRaw, _, _, _, err := svc.BuildVerificationEmailMessage(cfg, "user@outlook.com", "918273", "email_cancel", fixedNow)
+	if err != nil {
+		t.Fatalf("构造注销确认邮件失败: %v", err)
+	}
+	assertRFCCompliantEML(t, cancelRaw, DefaultMailBrandName, "sso@pengyg.top", "pengyg.top", "账号注销确认", []string{
+		"蒜香飞行矮堇瓜",
+		"sso.pengyg.top",
+		"账号注销确认",
+		"918273",
+		"user@outlook.com",
+		"2026-12-27 23:45 (UTC+8)",
+		"10 分钟",
+		"忽略本邮件",
+	})
+	cancelParsed, err := mail.ReadMessage(bytes.NewReader(cancelRaw))
+	if err != nil {
+		t.Fatalf("解析 cancelRaw 失败: %v", err)
+	}
+	_, cancelParams, _ := mime.ParseMediaType(cancelParsed.Header.Get("Content-Type"))
+	cancelMR := multipart.NewReader(cancelParsed.Body, cancelParams["boundary"])
+	_, _ = cancelMR.NextRawPart() // 跳过 text/plain
+	cancelHTMLPart, err := cancelMR.NextRawPart()
+	if err != nil {
+		t.Fatalf("读取注销邮件 HTML 分片失败: %v", err)
+	}
+	cancelHTMLBytes, err := io.ReadAll(quotedprintable.NewReader(cancelHTMLPart))
+	if err != nil {
+		t.Fatalf("解码注销邮件 HTML 分片失败: %v", err)
+	}
+	cancelHTML := string(cancelHTMLBytes)
+	if !strings.Contains(cancelHTML, "#b3261e") || !strings.Contains(cancelHTML, "24 小时注销冷静期") {
+		t.Fatalf("注销确认邮件缺少暗红警示色 #b3261e 或「24 小时注销冷静期」提示")
+	}
 }
 
 func makeSelfSignedTLSCert(t *testing.T, dnsName string) (tls.Certificate, *x509.CertPool) {

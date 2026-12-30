@@ -31,8 +31,9 @@ export default function Table<T extends Record<string, unknown>>({
 }: TableProps<T>) {
   return (
     <div
+      tabIndex={0}
       className={cn(
-        'w-full overflow-x-auto rounded-[var(--rad-lg)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-ambient)]',
+        'w-full overflow-x-auto rounded-[var(--rad-lg)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-ambient)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40',
         className,
       )}
     >
@@ -42,6 +43,7 @@ export default function Table<T extends Record<string, unknown>>({
             {columns.map((col) => (
               <th
                 key={col.key}
+                scope="col"
                 style={col.width ? { width: col.width } : undefined}
                 className="whitespace-nowrap px-4 py-3 text-[12px] font-medium text-[var(--ink-3)]"
               >

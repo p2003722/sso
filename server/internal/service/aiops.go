@@ -453,31 +453,77 @@ func (s *AIOpsService) QueryUsers(keyword string, limit int) []map[string]interf
 	return out
 }
 
+// resolveUser 按 UUID、用户名、邮箱或手机号（大小写不敏感）解析目标用户。
+func (s *AIOpsService) resolveUser(identifier string) (*database.User, bool) {
+	ident := strings.TrimSpace(identifier)
+	if ident == "" {
+		return nil, false
+	}
+	var u database.User
+	if err := s.db.Where("id = ?", ident).First(&u).Error; err == nil {
+		return &u, true
+	}
+	if err := s.db.Where("LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?) OR phone = ?", ident, ident, ident).First(&u).Error; err == nil {
+		return &u, true
+	}
+	return nil, false
+}
+
 // QueryAuditLogs 查询审计日志（可按用户/action 过滤）。
 func (s *AIOpsService) QueryAuditLogs(userID, action string, limit int) []map[string]interface{} {
+	return s.QueryAuditLogsFiltered(userID, action, "", limit)
+}
+
+// QueryAuditLogsFiltered 查询审计日志，支持按用户 ID/用户名、action 与来源 IP 过滤，并在结果中返回 user_id。
+func (s *AIOpsService) QueryAuditLogsFiltered(userIDOrName, action, ipAddress string, limit int) []map[string]interface{} {
 	if limit <= 0 || limit > 100 {
 		limit = 30
 	}
 	q := s.db.Model(&database.AuditLog{})
-	if userID != "" {
-		q = q.Where("user_id = ?", userID)
+	if uVal := strings.TrimSpace(userIDOrName); uVal != "" {
+		if u, ok := s.resolveUser(uVal); ok {
+			q = q.Where("user_id = ?", u.ID)
+		} else {
+			// 未命中活跃/现有用户表时仍按原值匹配，兼容已删除用户的历史 user_id UUID
+			q = q.Where("user_id = ?", uVal)
+		}
 	}
-	if action != "" {
-		q = q.Where("action = ?", action)
+	if act := strings.TrimSpace(action); act != "" {
+		q = q.Where("action = ?", act)
+	}
+	if ip := strings.TrimSpace(ipAddress); ip != "" {
+		q = q.Where("ip_address = ? OR ip_address LIKE ?", ip, ip+"%")
 	}
 	var logs []database.AuditLog
 	q.Order("created_at desc").Limit(limit).Find(&logs)
 
+	userIDSet := make(map[string]struct{}, len(logs))
+	userIDs := make([]string, 0, len(logs))
+	for _, l := range logs {
+		if l.UserID == "" {
+			continue
+		}
+		if _, exists := userIDSet[l.UserID]; !exists {
+			userIDSet[l.UserID] = struct{}{}
+			userIDs = append(userIDs, l.UserID)
+		}
+	}
+	usernames := make(map[string]string, len(userIDs))
+	if len(userIDs) > 0 {
+		var users []database.User
+		if err := s.db.Select("id, username").Where("id IN ?", userIDs).Find(&users).Error; err == nil {
+			for _, u := range users {
+				usernames[u.ID] = u.Username
+			}
+		}
+	}
+
 	out := make([]map[string]interface{}, 0, len(logs))
 	for _, l := range logs {
-		username := ""
-		var u database.User
-		if err := s.db.Select("username").First(&u, "id = ?", l.UserID).Error; err == nil {
-			username = u.Username
-		}
 		out = append(out, map[string]interface{}{
 			"id":         l.ID,
-			"username":   username,
+			"user_id":    l.UserID,
+			"username":   usernames[l.UserID],
 			"action":     l.Action,
 			"ip_address": l.IPAddress,
 			"location":   l.Location,
@@ -490,14 +536,72 @@ func (s *AIOpsService) QueryAuditLogs(userID, action string, limit int) []map[st
 
 // QueryUserSessions 按门户会话与应用独立会话双轨分组查询指定用户的活跃会话（脱敏，不返回 token_hash）。
 func (s *AIOpsService) QueryUserSessions(userID string) map[string]interface{} {
-	uid := strings.TrimSpace(userID)
-	if uid == "" {
-		return map[string]interface{}{"error": "缺少 user_id 参数"}
+	return s.QuerySessions(userID, "")
+}
+
+// QuerySessions 支持按 user_id（UUID/用户名/邮箱/手机号）和/或 ip_address 查询全平台活跃双轨会话（不含 token_hash）。
+func (s *AIOpsService) QuerySessions(userIDOrName, ipAddress string) map[string]interface{} {
+	uidOrName := strings.TrimSpace(userIDOrName)
+	ip := strings.TrimSpace(ipAddress)
+	if uidOrName == "" && ip == "" {
+		return map[string]interface{}{"error": "请至少提供 user_id（支持 UUID 或用户名）或 ip_address 参数"}
+	}
+
+	resolvedUID := ""
+	resolvedUsername := ""
+	if uidOrName != "" {
+		if u, ok := s.resolveUser(uidOrName); ok {
+			resolvedUID = u.ID
+			resolvedUsername = u.Username
+		} else {
+			var orphanCount int64
+			s.db.Model(&database.Session{}).
+				Where("user_id = ? AND expires_at > ?", uidOrName, time.Now()).
+				Count(&orphanCount)
+			if orphanCount == 0 {
+				return map[string]interface{}{
+					"error": fmt.Sprintf("未找到与 %q 匹配的用户，请使用 search_users 确认用户名或 user_id", uidOrName),
+				}
+			}
+			resolvedUID = uidOrName
+		}
+	}
+
+	q := s.db.Where("expires_at > ?", time.Now())
+	if resolvedUID != "" {
+		q = q.Where("user_id = ?", resolvedUID)
+	}
+	if ip != "" {
+		q = q.Where("ip_address = ? OR last_active_ip = ?", ip, ip)
 	}
 
 	var sessions []database.Session
-	s.db.Where("user_id = ? AND expires_at > ?", uid, time.Now()).
-		Order("last_active_at DESC").Find(&sessions)
+	q.Order("last_active_at DESC").Find(&sessions)
+
+	// 批量补齐会话归属用户名
+	uidSet := make(map[string]struct{}, len(sessions))
+	uids := make([]string, 0, len(sessions))
+	for _, sess := range sessions {
+		if sess.UserID == "" {
+			continue
+		}
+		if _, exists := uidSet[sess.UserID]; !exists {
+			uidSet[sess.UserID] = struct{}{}
+			uids = append(uids, sess.UserID)
+		}
+	}
+	usernames := make(map[string]string, len(uids))
+	if resolvedUID != "" && resolvedUsername != "" {
+		usernames[resolvedUID] = resolvedUsername
+	}
+	if len(uids) > 0 {
+		var users []database.User
+		if err := s.db.Select("id, username").Where("id IN ?", uids).Find(&users).Error; err == nil {
+			for _, u := range users {
+				usernames[u.ID] = u.Username
+			}
+		}
+	}
 
 	appsByClientID := map[string]database.Application{}
 	var allApps []database.Application
@@ -520,8 +624,15 @@ func (s *AIOpsService) QueryUserSessions(userID string) map[string]interface{} {
 	appCount := 0
 
 	for _, sess := range sessions {
+		sessType := SessionTypePortal
+		if sess.SessionType == SessionTypeApp && sess.ClientID != "" {
+			sessType = SessionTypeApp
+		}
 		item := map[string]interface{}{
 			"id":             sess.ID,
+			"user_id":        sess.UserID,
+			"username":       usernames[sess.UserID],
+			"session_type":   sessType,
 			"ip_address":     sess.IPAddress,
 			"last_active_ip": sess.LastActiveIP,
 			"user_agent":     sess.UserAgent,
@@ -529,7 +640,7 @@ func (s *AIOpsService) QueryUserSessions(userID string) map[string]interface{} {
 			"last_active_at": sess.LastActiveAt,
 			"expires_at":     sess.ExpiresAt,
 		}
-		if sess.SessionType == SessionTypeApp && sess.ClientID != "" {
+		if sessType == SessionTypeApp {
 			appCount++
 			item["client_platform"] = sess.ClientPlatform
 			grp, ok := groupMap[sess.ClientID]
@@ -560,11 +671,18 @@ func (s *AIOpsService) QueryUserSessions(userID string) map[string]interface{} {
 		appGroups = append(appGroups, groupMap[cid])
 	}
 
-	return map[string]interface{}{
-		"user_id":         uid,
+	res := map[string]interface{}{
+		"user_id":         resolvedUID,
 		"portal_count":    len(portalSessions),
 		"app_count":       appCount,
 		"portal_sessions": portalSessions,
 		"app_groups":      appGroups,
 	}
+	if resolvedUsername != "" {
+		res["username"] = resolvedUsername
+	}
+	if ip != "" {
+		res["ip_filter"] = ip
+	}
+	return res
 }

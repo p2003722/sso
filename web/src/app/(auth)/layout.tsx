@@ -27,13 +27,13 @@ const AUTH_COPY: Record<string, { title: string; subtitle?: string }> = {
     title: '重置密码',
     subtitle: '请为您的账号设置新的高强度密码',
   },
-  '/2fa': {
-    title: '两步验证',
-    subtitle: '请完成额外的安全验证以确认是您本人',
-  },
   '/2fa/setup': {
     title: '配置两步验证',
     subtitle: '当前策略要求绑定验证方式以保障账号安全',
+  },
+  '/2fa': {
+    title: '两步验证',
+    subtitle: '请完成额外的安全验证以确认是您本人',
   },
   '/social-bind': {
     title: '关联账号',

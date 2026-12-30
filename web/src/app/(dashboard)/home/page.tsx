@@ -11,7 +11,7 @@ import Button from '@/components/ui/Button';
 import Spinner from '@/components/ui/Spinner';
 import Toast from '@/components/ui/Toast';
 import AccountHomeSkeleton from '@/components/skeleton/AccountHomeSkeleton';
-import { readPageCache, writePageCache } from '@/lib/page-cache';
+import { invalidatePageCache, readPageCache, writePageCache } from '@/lib/page-cache';
 import type { Passkey } from '@/types';
 
 interface HomeCacheData {
@@ -108,8 +108,8 @@ export default function AccountHomePage() {
   const handleAvatarFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      setToast({ message: '图片大小不能超过 5MB', type: 'error' });
+    if (file.size > 2 * 1024 * 1024) {
+      setToast({ message: '图片大小不能超过 2MB', type: 'error' });
       return;
     }
     const reader = new FileReader();
@@ -123,6 +123,10 @@ export default function AccountHomePage() {
 
   const handleCropComplete = async (blob: Blob) => {
     setShowCropModal(false);
+    if (blob.size > 2 * 1024 * 1024) {
+      setToast({ message: '裁剪后的图片超过 2MB 上限，请更换更小的图片', type: 'error' });
+      return;
+    }
     setUploadingAvatar(true);
     const formData = new FormData();
     formData.append('avatar', blob, 'avatar.jpg');
@@ -139,6 +143,7 @@ export default function AccountHomePage() {
         writePageCache<HomeCacheData>(userId, 'home', { profile: next, passkeys });
         return next;
       });
+      invalidatePageCache(userId, 'profile');
       await refreshUser();
       setToast({ message: '头像已更新', type: 'success' });
     } catch (err) {
@@ -333,10 +338,11 @@ export default function AccountHomePage() {
               >
                 忽略
               </Button>
-              <Link href={nextSuggestion.href}>
-                <Button variant="primary" size="sm" className="px-4">
-                  {nextSuggestion.actionLabel}
-                </Button>
+              <Link
+                href={nextSuggestion.href}
+                className="inline-flex h-8 shrink-0 items-center justify-center rounded-[var(--rad-pill)] border border-transparent bg-[var(--ink-btn)] px-4 text-[12px] font-medium leading-none text-[var(--on-ink-btn)] transition-[background-color,transform] duration-150 hover:bg-[var(--accent-hover)] active:scale-[0.98]"
+              >
+                {nextSuggestion.actionLabel}
               </Link>
             </div>
           </div>
@@ -683,10 +689,11 @@ export default function AccountHomePage() {
               >
                 忽略
               </Button>
-              <Link href={nextSuggestion.href}>
-                <Button variant="primary" size="sm" className="px-5">
-                  {nextSuggestion.actionLabel}
-                </Button>
+              <Link
+                href={nextSuggestion.href}
+                className="inline-flex h-8 shrink-0 items-center justify-center rounded-[var(--rad-pill)] border border-transparent bg-[var(--ink-btn)] px-5 text-[12px] font-medium leading-none text-[var(--on-ink-btn)] transition-[background-color,transform] duration-150 hover:bg-[var(--accent-hover)] active:scale-[0.98]"
+              >
+                {nextSuggestion.actionLabel}
               </Link>
             </div>
           </div>
@@ -707,10 +714,11 @@ export default function AccountHomePage() {
                 </p>
               </div>
             </div>
-            <Link href="/security" className="shrink-0">
-              <Button variant="secondary" size="sm">
-                查看详情
-              </Button>
+            <Link
+              href="/security"
+              className="inline-flex h-8 shrink-0 items-center justify-center rounded-[var(--rad-pill)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 text-[12px] font-medium leading-none text-[var(--ink-1)] transition-[background-color,border-color,transform] duration-150 hover:border-[var(--border-default)] hover:bg-[var(--bg-sunken)] active:scale-[0.98]"
+            >
+              查看详情
             </Link>
           </div>
         )}

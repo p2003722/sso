@@ -85,7 +85,7 @@ export default function Toast({
   return createPortal(
     <div
       data-toast-layer="true"
-      className="pointer-events-none fixed bottom-5 right-5 z-[1100] flex max-w-[calc(100vw-40px)] flex-col items-end gap-2"
+      className="pointer-events-none fixed bottom-[calc(20px+env(safe-area-inset-bottom,0px))] right-5 z-[1100] flex max-w-[calc(100vw-40px)] flex-col items-end gap-2"
     >
       <div
         role={type === 'error' ? 'alert' : 'status'}
@@ -101,9 +101,9 @@ export default function Toast({
           type="button"
           aria-label="关闭提示"
           onClick={() => setClosing(true)}
-          className="ml-1 inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-[var(--snackbar-ink)]/70 transition-colors hover:bg-white/15 hover:text-[var(--snackbar-ink)] dark:hover:bg-black/10"
+          className="ml-1 inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-[var(--snackbar-ink)]/70 transition-colors hover:bg-white/15 hover:text-[var(--snackbar-ink)] dark:hover:bg-black/10"
         >
-          <Icon icon="lucide:x" width={12} height={12} aria-hidden="true" />
+          <Icon icon="lucide:x" width={14} height={14} aria-hidden="true" />
         </button>
       </div>
     </div>,

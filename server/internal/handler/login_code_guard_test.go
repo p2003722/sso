@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 
 	"sso-server/internal/config"
 	"sso-server/internal/database"
+	"sso-server/internal/middleware"
 	"sso-server/internal/service"
 
 	"github.com/glebarez/sqlite"
@@ -140,10 +142,18 @@ func TestLoginCodeGuard(t *testing.T) {
 		t.Fatalf("匹配账号邮箱发送 email_login 期望 200，实际 %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// 5. phone_verify + 未绑定手机号 -> 200（绑定流程不受影响）
+	// 5. phone_verify + 未绑定手机号：未登录态拒绝 401，已登录用户正常发送 200（绑定流程不受影响）
 	rec = postJSON(h.SendCode, "/api/auth/send-code", `{"target":"+8613800138001","type":"phone_verify"}`)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("未登录态发送 phone_verify 期望 401，实际 %d body=%s", rec.Code, rec.Body.String())
+	}
+	authReq := httptest.NewRequest(http.MethodPost, "/api/auth/send-code", bytes.NewBufferString(`{"target":"+8613800138001","type":"phone_verify"}`))
+	authReq.Header.Set("Content-Type", "application/json")
+	authReq = authReq.WithContext(context.WithValue(authReq.Context(), middleware.UserContextKey, alice))
+	rec = httptest.NewRecorder()
+	h.SendCode(rec, authReq)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("绑定新手机发送 phone_verify 期望 200，实际 %d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("已登录绑定新手机发送 phone_verify 期望 200，实际 %d body=%s", rec.Code, rec.Body.String())
 	}
 
 	// 6. login/code + sms_login + 未绑定手机号 -> 400 且绝不自动创建新用户

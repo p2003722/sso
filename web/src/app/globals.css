@@ -647,7 +647,7 @@
     .anim-modal[data-state="closed"] { animation: sheetDown 180ms var(--ease-drawer) forwards; }
   }
 
-  .anim-modal-shake { animation: modalShakeX 380ms var(--ease-out) both !important; }
+  .anim-modal-shake { animation: modalShakeX 380ms var(--ease-out) both; }
   .anim-popover[data-side="bottom"] { transform-origin: top center; }
   .anim-popover[data-side="bottom"][data-align="start"] { transform-origin: top left; }
   .anim-popover[data-side="bottom"][data-align="end"] { transform-origin: top right; }
@@ -718,7 +718,8 @@
   body[data-scroll-locked]:has([data-radix-select-viewport]),
   body[data-scroll-locked]:has([role="dialog"]),
   body[data-scroll-locked]:has([role="alertdialog"]),
-  body[data-scroll-locked]:has([data-radix-menu-content]) {
+  body[data-scroll-locked]:has([data-radix-menu-content]),
+  body[data-scroll-locked]:has(.anim-overlay) {
     overflow-x: clip !important;
     overflow-y: visible !important;
     margin: 0 !important;

@@ -111,7 +111,8 @@ func New(
 			r.With(authRateLimiter.Limit).Post("/identify", authHandler.Identify)
 			r.With(authRateLimiter.Limit).Post("/login", authHandler.Login)
 			r.With(authRateLimiter.Limit).Post("/login/code", authHandler.LoginWithCode)
-			r.With(codeRateLimiter.Limit).Post("/send-code", authHandler.SendCode)
+			r.With(codeRateLimiter.Limit, authMiddleware.OptionalAuth).Post("/send-code", authHandler.SendCode)
+			r.Get("/captcha-config", authHandler.GetCaptchaConfig)
 			r.With(authRateLimiter.Limit).Get("/check-username", authHandler.CheckUsername)
 			r.With(authRateLimiter.Limit).Get("/check-email", authHandler.CheckEmail)
 			r.With(authRateLimiter.Limit).Post("/recover-account", authHandler.RecoverAccount)
@@ -226,6 +227,7 @@ func New(
 			r.Delete("/sessions/{id}", userHandler.RevokeSession)
 			r.Post("/sessions/revoke-others", userHandler.RevokeOtherSessions) // item 15
 			r.Post("/bind-email", userHandler.BindEmail)
+			r.With(authRateLimiter.Limit).Post("/security/verify", userHandler.VerifySecurityIdentity)
 			r.Delete("/unbind-email", userHandler.UnbindEmail)
 			r.Post("/bind-phone", userHandler.BindPhone)
 			r.Delete("/unbind-phone", userHandler.UnbindPhone)
@@ -326,6 +328,7 @@ func New(
 			r.Get("/system-settings", adminHandler.GetSystemSettings)
 			r.Put("/system-settings", adminHandler.UpdateSystemSettings)
 			r.Post("/sms/test", adminHandler.TestSMS)
+			r.Post("/smtp/test", adminHandler.TestSMTP)
 
 			// AI 运维：安全巡检报告 + 对话式助手（写操作经二段确认）
 			r.Get("/ai/report", aiHandler.Report)

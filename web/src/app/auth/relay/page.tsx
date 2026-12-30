@@ -65,12 +65,12 @@ function RelayShell({
   right: React.ReactNode;
 }) {
   return (
-    <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-8 sm:px-6">
-      <main className="anim-page-in relative flex w-full max-w-[1040px] flex-col overflow-hidden rounded-[28px] bg-[var(--bg-surface)] lg:min-h-[416px] dark:ring-1 dark:ring-white/[0.06]">
+    <div className="flex min-h-[100dvh] w-full flex-col items-center justify-between bg-[var(--bg-surface)] px-0 py-0 sm:justify-center sm:bg-[var(--bg-canvas)] sm:px-6 sm:py-8">
+      <main className="anim-page-in relative flex w-full max-w-[1040px] flex-1 flex-col overflow-hidden bg-[var(--bg-surface)] sm:flex-initial sm:rounded-[28px] lg:min-h-[416px] sm:dark:ring-1 sm:dark:ring-white/[0.06]">
         <GoogleProgressBar active={busy} label="正在处理跨端授权" />
 
         {/* Google 顶部固定协议横线栏 */}
-        <div className="flex items-center gap-2.5 border-b border-[var(--border-hairline)] px-7 py-3.5 sm:px-9">
+        <div className="flex items-center gap-2.5 border-b border-[var(--border-hairline)] px-6 py-3.5 sm:px-9">
           <BrandMark size={20} />
           <span className="text-[14px] font-normal text-[var(--ink-2)]">跨端身份接力授权</span>
         </div>
@@ -78,7 +78,7 @@ function RelayShell({
         <div
           key={stageKey}
           className={cn(
-            'anim-step-forward grid flex-1 grid-cols-1 items-stretch gap-8 p-7 transition-opacity duration-150 sm:p-9 lg:grid-cols-2 lg:gap-12',
+            'anim-step-forward grid flex-1 grid-cols-1 items-stretch gap-8 p-6 transition-opacity duration-150 sm:p-9 lg:grid-cols-2 lg:gap-12',
             busy && 'pointer-events-none select-none opacity-45',
           )}
         >
@@ -87,7 +87,7 @@ function RelayShell({
         </div>
       </main>
 
-      <footer className="mt-4 flex w-full max-w-[1040px] flex-wrap items-center justify-between gap-3 px-4 text-[12px] text-[var(--ink-3)] sm:px-5">
+      <footer className="flex w-full max-w-[1040px] flex-wrap items-center justify-between gap-3 px-6 pb-5 pt-2 text-[12px] text-[var(--ink-3)] sm:mt-4 sm:px-5 sm:pb-0 sm:pt-0">
         <ThemeToggle showLabel placement="top-start" />
 
         <div className="flex flex-wrap items-center gap-5">
@@ -576,7 +576,7 @@ function RelayConfirmContent() {
                     onClick={() => void handleApprove()}
                     loading={submitting}
                     disabled={submitting || displayRemainingMs > 0}
-                    className="h-11"
+                    className="min-h-11 h-auto whitespace-normal py-2.5 text-center leading-tight"
                   >
                     {displayRemainingMs > 0 ? `请核对信息 (${cooldownSeconds}s)` : '确认授权登录'}
                   </Button>

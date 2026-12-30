@@ -7,15 +7,19 @@ import Button from '@/components/ui/Button';
 import Spinner from '@/components/ui/Spinner';
 import { Icon } from '@iconify/react';
 import { formatWebAuthnError, base64UrlToBuffer, bufferToBase64Url, devError } from '@/lib/utils';
+import { clearPageCache } from '@/lib/page-cache';
+import { clearPrefetchPool } from '@/lib/prefetch-pool';
+import { useAuth } from '@/hooks/useAuth';
 
 interface CancelAccountModalProps {
   isOpen: boolean;
   onClose: () => void;
   email: string;
   phone: string;
+  hasPassword?: boolean;
   emailVerified: boolean;
   phoneVerified: boolean;
-  twoFactorEnabled: boolean;
+  hasTOTPSecret: boolean;
   emailBoundAt: string | null;
   phoneBoundAt: string | null;
   createdAt: string | null;
@@ -30,9 +34,10 @@ export default function CancelAccountModal({
   onClose,
   email,
   phone,
+  hasPassword = true,
   emailVerified,
   phoneVerified,
-  twoFactorEnabled,
+  hasTOTPSecret,
   emailBoundAt,
   phoneBoundAt,
   createdAt,
@@ -41,6 +46,7 @@ export default function CancelAccountModal({
   showToast,
   onSuccess,
 }: CancelAccountModalProps) {
+  const { refreshUser } = useAuth();
   const [cancelPassword, setCancelPassword] = useState('');
   const [cancelCode, setCancelCode] = useState('');
   const [cancelError, setCancelError] = useState('');
@@ -73,6 +79,12 @@ export default function CancelAccountModal({
     return () => clearTimeout(timer);
   }, [isOpen]);
 
+  useEffect(() => {
+    if (cancelCountdown <= 0) return;
+    const timer = window.setTimeout(() => setCancelCountdown((prev) => prev - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [cancelCountdown]);
+
   const isBindingTimeValid = (boundAt: string | null, creationTime: string | null) => {
     const checkTimeStr = boundAt || creationTime;
     if (!checkTimeStr) return false;
@@ -96,7 +108,7 @@ export default function CancelAccountModal({
 
   const emailValid = emailVerified && isBindingTimeValid(emailBoundAt, createdAt);
   const phoneValid = phoneVerified && isBindingTimeValid(phoneBoundAt, createdAt);
-  const totpValid = twoFactorEnabled;
+  const totpValid = hasTOTPSecret;
 
   const handlePasskeySecurityVerify = async (): Promise<string> => {
     try {
@@ -196,15 +208,6 @@ export default function CancelAccountModal({
       const data = await res.json();
       if (res.ok) {
         setCancelCountdown(60);
-        const timer = setInterval(() => {
-          setCancelCountdown((prev) => {
-            if (prev <= 1) {
-              clearInterval(timer);
-              return 0;
-            }
-            return prev - 1;
-          });
-        }, 1000);
       } else {
         setCancelError(data.error || '验证码发送失败，请重试');
       }
@@ -217,7 +220,7 @@ export default function CancelAccountModal({
 
   const handleConfirmCancelAccount = async (verifyToken?: string) => {
     if (!verifyToken) {
-      if (!cancelPassword) {
+      if (hasPassword && !cancelPassword) {
         setCancelError('请输入当前密码');
         return;
       }
@@ -242,10 +245,13 @@ export default function CancelAccountModal({
       });
       const data = await res.json();
       if (res.ok) {
+        clearPageCache();
+        clearPrefetchPool();
+        await refreshUser();
         showToast('注销申请提交成功，正在退出登录…', 'success');
-        setTimeout(() => {
+        window.setTimeout(() => {
           onSuccess();
-        }, 1500);
+        }, 800);
       } else {
         setCancelError(data.error || '注销失败，请检查密码和验证码');
       }
@@ -304,17 +310,19 @@ export default function CancelAccountModal({
           </div>
         )}
 
-        <Input
-          label="确认当前密码"
-          name="current-password"
-          type="password"
-          autoComplete="current-password"
-          placeholder="请输入您的账号密码"
-          value={cancelPassword}
-          onChange={(e) => setCancelPassword(e.target.value)}
-          required
-          autoFocus
-        />
+        {hasPassword && (
+          <Input
+            label="确认当前密码"
+            name="current-password"
+            type="password"
+            autoComplete="current-password"
+            placeholder="请输入您的账号密码"
+            value={cancelPassword}
+            onChange={(e) => setCancelPassword(e.target.value)}
+            required
+            autoFocus
+          />
+        )}
 
         {/* Verification Type Selection */}
         <div className="flex flex-col gap-2">

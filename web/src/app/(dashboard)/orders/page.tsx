@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
@@ -158,11 +158,22 @@ export default function OrdersPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailData, setDetailData] = useState<UserOrderDetailResp | null>(null);
   const [copiedOrderNo, setCopiedOrderNo] = useState('');
+  const reqIdRef = useRef(0);
+  const copyTimerRef = useRef<number | null>(null);
 
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
   const fetchOrders = useCallback(
     async (targetPage: number, targetStatus: OrderStatusFilter) => {
+      const reqId = ++reqIdRef.current;
       setLoadingList(true);
       setListError('');
       try {
@@ -176,11 +187,13 @@ export default function OrdersPage() {
         const res = await fetch(`/api/user/orders?${qp.toString()}`, {
           credentials: 'include',
         });
+        if (reqId !== reqIdRef.current) return;
         if (res.status === 401) {
           router.replace('/login?redirect=%2Forders');
           return;
         }
         const data = await res.json();
+        if (reqId !== reqIdRef.current) return;
         if (!res.ok) {
           setListError(data.error || '查询支付订单失败，请稍后重试');
           return;
@@ -192,9 +205,13 @@ export default function OrdersPage() {
           page_size: typeof data.page_size === 'number' ? data.page_size : pageSize,
         });
       } catch {
-        setListError('网络异常，无法读取订单列表');
+        if (reqId === reqIdRef.current) {
+          setListError('网络异常，无法读取订单列表');
+        }
       } finally {
-        setLoadingList(false);
+        if (reqId === reqIdRef.current) {
+          setLoadingList(false);
+        }
       }
     },
     [router],
@@ -269,14 +286,44 @@ export default function OrdersPage() {
   };
 
   const handleCopy = async (text: string, label: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
+    const markCopied = () => {
       setCopiedOrderNo(text);
-      window.setTimeout(() => setCopiedOrderNo((prev) => (prev === text ? '' : prev)), 2000);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(
+        () => setCopiedOrderNo((prev) => (prev === text ? '' : prev)),
+        2000,
+      );
       setToast({ message: `已复制${label}`, type: 'success' });
+    };
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        markCopied();
+        return;
+      }
     } catch {
-      setToast({ message: '当前环境不支持自动复制，请手动选择内容', type: 'error' });
+      // 继续尝试传统降级复制
     }
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      if (ok) {
+        markCopied();
+        return;
+      }
+    } catch {
+      // 忽略异常并提示手动复制
+    }
+    setToast({ message: '当前环境不支持自动复制，请手动选择内容', type: 'error' });
   };
 
   const ready = Boolean(statusInfo?.enabled && statusInfo?.configured);
@@ -374,13 +421,12 @@ export default function OrdersPage() {
             }
             action={
               isAdmin ? (
-                <Link href="/admin/settings">
-                  <Button
-                    variant="primary"
-                    icon={<Icon icon="lucide:wallet" width={15} height={15} />}
-                  >
-                    前往配置支付网关
-                  </Button>
+                <Link
+                  href="/admin/settings"
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-[var(--rad-pill)] border border-transparent bg-[var(--ink-btn)] px-4.5 text-[14px] font-medium leading-none text-[var(--on-ink-btn)] transition-[background-color,transform,opacity] duration-150 hover:bg-[var(--accent-hover)] active:scale-[0.98]"
+                >
+                  <Icon icon="lucide:wallet" width={15} height={15} />
+                  <span>前往配置支付网关</span>
                 </Link>
               ) : undefined
             }
@@ -589,7 +635,7 @@ export default function OrdersPage() {
           <OrderDetailSkeleton />
         ) : (
           <div className="anim-content-reveal space-y-5">
-            <div className="flex flex-wrap items-start justify-between gap-3 rounded-[var(--rad-md)] border border-[var(--border-hairline)] bg-[var(--bg-rail)] p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3 rounded-[var(--rad-md)] border border-[var(--border-default)] bg-[var(--bg-sunken)] p-4">
               <div className="min-w-0">
                 <div className="text-[15.5px] font-medium text-[var(--ink-1)]">
                   {detailData.order.subject}
@@ -644,8 +690,28 @@ export default function OrdersPage() {
               </div>
               <div className="flex items-center justify-between gap-3 py-2.5">
                 <dt className="shrink-0 text-[var(--ink-3)]">商户订单号</dt>
-                <dd className="tnum min-w-0 truncate font-mono text-[12px] text-[var(--ink-1)]">
-                  {detailData.order.merchant_order_no}
+                <dd className="flex min-w-0 items-center gap-1.5">
+                  <span className="tnum truncate font-mono text-[12px] text-[var(--ink-1)]">
+                    {detailData.order.merchant_order_no}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="复制商户订单号"
+                    onClick={() => void handleCopy(detailData.order.merchant_order_no, '商户订单号')}
+                    className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-3)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
+                  >
+                    {copiedOrderNo === detailData.order.merchant_order_no ? (
+                      <Icon
+                        key="copied"
+                        icon="lucide:check"
+                        width={13}
+                        height={13}
+                        className="anim-icon-pop text-[var(--ok)]"
+                      />
+                    ) : (
+                      <Icon icon="lucide:copy" width={13} height={13} />
+                    )}
+                  </button>
                 </dd>
               </div>
               {detailData.order.transaction_id && (

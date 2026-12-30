@@ -1,6 +1,6 @@
 'use client';
  
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import MobileBackButton from '@/components/layout/MobileBackButton';
 import { InfoModule, LinksModule, AdminActivityModule } from '@/components/layout/modules';
@@ -13,85 +13,12 @@ import TableSkeleton from '@/components/skeleton/TableSkeleton';
 import Select from '@/components/ui/Select';
 import Card from '@/components/ui/Card';
 import EmptyState from '@/components/ui/EmptyState';
+import Toast from '@/components/ui/Toast';
 import AuditLogDetailModal from '@/components/audit/AuditLogDetailModal';
 import { Icon } from '@iconify/react';
 import { formatProviderName } from '@/lib/utils';
+import { AUDIT_ACTION_LABELS, formatAuditActionLabel } from '@/lib/audit-labels';
 import { peekPrefetched } from '@/lib/prefetch-pool';
-
-type ActionType = 
-  | 'login' 
-  | 'login_code' 
-  | 'logout' 
-  | 'register' 
-  | 'social_login' 
-  | 'social_link' 
-  | 'social_unlink' 
-  | 'app_create' 
-  | 'app_update' 
-  | 'app_delete' 
-  | 'user_enable' 
-  | 'user_disable'
-  | 'upload_ip2region_db'
-  | 'update_social_config'
-  | 'bind_email'
-  | 'unbind_email'
-  | 'bind_phone'
-  | 'unbind_phone'
-  | 'update_password'
-  | 'cancel_account'
-  | 'recover_account'
-  | 'update_system_settings'
-  | 'admin_unbind_social'
-  | 'admin_unbind_email'
-  | 'admin_unbind_phone'
-  | 'admin_delete_user'
-  | 'admin_reset_2fa'
-  | 'login_2fa'
-  | 'enable_2fa'
-  | 'disable_2fa'
-  | 'revoke_other_sessions'
-  | 'unbind_totp'
-  | 'bind_passkey'
-  | 'login_passkey'
-  | 'unbind_passkey'
-  | 'security_verify_passkey'
-  | 'login_2fa_passkey'
-  | 'social_bind_passkey'
-  | 'social_bind_exist'
-  | 'social_bind_new'
-  | 'app_authorize'
-  | 'app_login'
-  | 'miniapp_login'
-  | 'miniapp_auto_register'
-  | 'bind_phone_miniapp'
-  | 'update_app_miniapp_credentials'
-  | 'miniapp_authorize'
-  | 'app_unauthorize'
-  | 'admin_unbind_passkey'
-  | 'admin_unbind_totp'
-  | 'admin_revoke_session'
-  | 'admin_revoke_app_sessions'
-  | 'revoke_app_sessions'
-  | 'admin_generate_password_reset_code'
-  | 'reset_password_by_admin_code'
-  | 'relay_login'
-  | 'relay_login_approve'
-  | 'relay_login_deny'
-  | 'update_2fa_mode'
-  | 'session_auto_revoke'
-  | 'session_browser_changed'
-  | 'device_flow_approve'
-  | 'device_flow_deny'
-  | 'device_flow_token'
-  | 'agent_delegation_request'
-  | 'agent_delegation_approve'
-  | 'agent_delegation_deny'
-  | 'agent_delegation_consume'
-  | 'ai_assistant_chat'
-  | 'ai_assistant_disable_user'
-  | 'ai_assistant_enable_user'
-  | 'ai_assistant_revoke_sessions'
-  | 'dynamic_client_register';
 
 interface LogEntry {
   id: string;
@@ -102,7 +29,7 @@ interface LogEntry {
     email?: string;
     avatar_url: string | null;
   };
-  action: ActionType;
+  action: string;
   ip_address: string;
   location?: string;
   user_agent: string;
@@ -110,84 +37,9 @@ interface LogEntry {
   created_at: string;
 }
 
-const actionTypeLabels: Record<string, string> = {
-  login: '用户登录',
-  login_code: '验证码登录',
-  logout: '用户登出',
-  register: '用户注册',
-  social_login: '第三方登录',
-  social_link: '绑定第三方',
-  social_unlink: '解绑第三方',
-  app_create: '创建应用',
-  app_update: '更新应用',
-  app_delete: '删除应用',
-  user_enable: '启用用户',
-  user_disable: '禁用用户',
-  upload_ip2region_db: '上传IP数据库',
-  update_social_config: '更新三方配置',
-  bind_email: '绑定邮箱',
-  unbind_email: '解绑邮箱',
-  bind_phone: '绑定手机',
-  unbind_phone: '解绑手机',
-  update_password: '修改密码',
-  cancel_account: '申请注销',
-  recover_account: '恢复账号',
-  update_system_settings: '更新系统设置',
-  admin_unbind_social: '解绑用户社交',
-  admin_unbind_email: '解绑用户邮箱',
-  admin_unbind_phone: '解绑用户手机',
-  admin_delete_user: '删除用户账号',
-  admin_reset_2fa: '管理员重置2FA',
-  admin_unbind_totp: '管理员解绑验证器',
-  admin_revoke_session: '管理员强退会话',
-  admin_revoke_app_sessions: '管理员强退应用会话',
-  revoke_app_sessions: '下线应用全部设备',
-  login_2fa: '两步验证登录',
-  enable_2fa: '开启两步验证',
-  disable_2fa: '关闭两步验证',
-  update_2fa_mode: '更新两步验证模式',
-  revoke_other_sessions: '下线其他设备',
-  unbind_totp: '解绑验证器',
-  bind_passkey: '绑定通行密钥',
-  login_passkey: '通行密钥登录',
-  unbind_passkey: '解绑通行密钥',
-  security_verify_passkey: '通行密钥安全核验',
-  login_2fa_passkey: '通行密钥两步验证登录',
-  social_bind_passkey: '通行密钥绑定三方',
-  social_bind_exist: '关联绑定已有账号',
-  social_bind_new: '创建并关联新账号',
-  app_authorize: '授权应用',
-  app_login: '应用登录',
-  miniapp_auto_register: '小程序自动建号',
-  bind_phone_miniapp: '小程序绑定手机',
-  update_app_miniapp_credentials: '更新小程序凭据',
-  miniapp_login: '小程序登录',
-  miniapp_authorize: '小程序授权',
-  app_unauthorize: '撤销应用授权',
-  admin_unbind_passkey: '解绑用户通行密钥',
-  admin_generate_password_reset_code: '生成密码重置码',
-  reset_password_by_admin_code: '重置码重设密码',
-  relay_login: '跨端链接登录',
-  relay_login_approve: '确认跨端登录',
-  relay_login_deny: '拒绝跨端登录',
-  session_auto_revoke: '自动清理超限会话',
-  session_browser_changed: '会话浏览器变更',
-  device_flow_approve: '设备登录授权',
-  device_flow_deny: '拒绝设备登录',
-  device_flow_token: '设备令牌发放',
-  agent_delegation_request: 'Agent 委托请求',
-  agent_delegation_approve: '批准 Agent 委托',
-  agent_delegation_deny: '拒绝 Agent 委托',
-  agent_delegation_consume: 'Agent 领取委托令牌',
-  ai_assistant_chat: 'AI 助手对话',
-  ai_assistant_disable_user: 'AI 助手禁用用户',
-  ai_assistant_enable_user: 'AI 助手启用用户',
-  ai_assistant_revoke_sessions: 'AI 助手强退会话',
-  dynamic_client_register: '动态注册客户端',
-};
-
 const actionTypeBadge: Record<string, 'default' | 'success' | 'warning' | 'error' | 'primary'> = {
   login: 'success',
+  login_failed: 'error',
   login_code: 'success',
   logout: 'default',
   register: 'primary',
@@ -201,6 +53,8 @@ const actionTypeBadge: Record<string, 'default' | 'success' | 'warning' | 'error
   user_disable: 'error',
   upload_ip2region_db: 'warning',
   update_social_config: 'warning',
+  admin_test_sms: 'default',
+  admin_test_smtp: 'default',
   bind_email: 'primary',
   unbind_email: 'error',
   bind_phone: 'primary',
@@ -215,6 +69,7 @@ const actionTypeBadge: Record<string, 'default' | 'success' | 'warning' | 'error
   admin_delete_user: 'error',
   admin_reset_2fa: 'error',
   login_2fa: 'success',
+  login_2fa_failed: 'error',
   enable_2fa: 'success',
   disable_2fa: 'error',
   update_2fa_mode: 'warning',
@@ -275,36 +130,6 @@ function formatTime(iso: string) {
   });
 }
 
-const providerLabels: Record<string, string> = {
-  github: 'GitHub',
-  wechat: '微信',
-  wechat_mp: '微信',
-  feishu: '飞书',
-  dingtalk: '钉钉',
-  alipay: '支付宝',
-  qq: 'QQ',
-};
-
-function getActionLabel(action: string, metadataStr: string) {
-  const label = actionTypeLabels[action] || action;
-  if (metadataStr) {
-    try {
-      const meta = JSON.parse(metadataStr);
-      if (meta && meta.provider) {
-        const getProviderName = (p: string) => providerLabels[p] || (p ? p.toUpperCase() : '未知渠道');
-        if (action === 'social_login') {
-          return `通过 ${getProviderName(meta.provider)} 登录`;
-        } else if (action === 'social_link') {
-          return `绑定 ${getProviderName(meta.provider)}`;
-        } else if (action === 'social_unlink') {
-          return `解绑 ${getProviderName(meta.provider)}`;
-        }
-      }
-    } catch {}
-  }
-  return label;
-}
-
 function getActionDescription(log: LogEntry) {
   const name = log.user?.display_name || log.user?.username || `用户 (${log.user_id.slice(0, 8)})`;
   
@@ -332,7 +157,7 @@ function getActionDescription(log: LogEntry) {
         if (meta.provider) provider = meta.provider;
         if (meta.email) email = meta.email;
         if (meta.phone) phone = meta.phone;
-        if (meta.type) type = meta.type;
+        if (meta.db_type || meta.type) type = meta.db_type || meta.type;
         if (meta.target_username) targetUsername = meta.target_username;
         if (meta.session_expiry) sessionExpiry = meta.session_expiry;
         if (meta.deleted_username) deletedUsername = meta.deleted_username;
@@ -472,8 +297,16 @@ function getActionDescription(log: LogEntry) {
       return `${name} 经二次确认后放行了跨端登录请求${requesterIP ? `（来源 IP：${requesterIP}）` : ''}`;
     case 'relay_login_deny':
       return `${name} 拒绝了一次跨端登录请求${requesterIP ? `（来源 IP：${requesterIP}）` : ''}`;
+    case 'admin_test_smtp':
+      return `${name} 发送了 SMTP 测试邮件`;
+    case 'admin_test_sms':
+      return `${name} 发送了短信通道测试`;
+    case 'login_failed':
+      return `${name} 登录验证失败`;
+    case 'login_2fa_failed':
+      return `${name} 两步验证失败`;
     default:
-      return `${name} 进行了 [${actionTypeLabels[log.action] || log.action}] 操作`;
+      return `${name} 进行了 [${AUDIT_ACTION_LABELS[log.action] || log.action}] 操作`;
   }
 }
 
@@ -485,14 +318,19 @@ export default function AdminLogsPage() {
   const [actionFilter, setActionFilter] = useState<string>('all');
   const [logs, setLogs] = useState<LogEntry[]>(() => initialLogsResp?.logs || []);
   const [loading, setLoading] = useState(() => !initialLogsResp);
+  const [hasLoaded, setHasLoaded] = useState(() => Boolean(initialLogsResp));
   const [logsPage, setLogsPage] = useState(1);
   const [logsTotal, setLogsTotal] = useState(() => initialLogsResp?.total || 0);
   const [pageSize, setPageSize] = useState(20);
-  
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const reqIdRef = useRef(0);
+
   const [selectedLog, setSelectedLog] = useState<LogEntry | null>(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
 
   const fetchLogs = useCallback(async (action: string, page: number, size: number) => {
+    const reqId = ++reqIdRef.current;
+    setLoading(true);
     try {
       const apiAction = action === 'all' ? '' : action;
       const params = new URLSearchParams();
@@ -501,39 +339,49 @@ export default function AdminLogsPage() {
       params.set('page_size', String(size));
       const url = `/api/admin/logs?${params.toString()}`;
       const res = await fetch(url, { credentials: 'include' });
+      if (reqId !== reqIdRef.current) return;
       if (res.ok) {
         const data = await res.json();
+        if (reqId !== reqIdRef.current) return;
         setLogs(data.logs || []);
         setLogsTotal(data.total || 0);
         setLogsPage(page);
-      } else if (res.status === 401 || res.status === 403) {
-        router.replace('/login');
+      } else if (res.status === 401) {
+        router.replace('/login?redirect=%2Fadmin%2Flogs');
+      } else if (res.status === 403) {
+        setToast({ message: '无权限查看审计日志', type: 'error' });
+        router.replace('/home');
+      } else {
+        setToast({ message: '加载审计日志失败，请稍后重试', type: 'error' });
       }
     } catch {
-      // error handled silently
+      if (reqId === reqIdRef.current) {
+        setToast({ message: '网络异常，无法加载审计日志', type: 'error' });
+      }
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) {
+        setLoading(false);
+        setHasLoaded(true);
+      }
     }
   }, [router]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      setLoading(true);
       void fetchLogs(actionFilter, 1, pageSize);
     }, 0);
     return () => clearTimeout(timer);
   }, [actionFilter, pageSize, fetchLogs]);
 
   const handlePageChange = (page: number) => {
-    setLoading(true);
-    fetchLogs(actionFilter, page, pageSize);
+    void fetchLogs(actionFilter, page, pageSize);
   };
 
   const handlePageSizeChange = (size: number) => {
     setPageSize(size);
   };
 
-  if (loading && logs.length === 0) {
+  if (!hasLoaded && loading) {
     return (
       <TableSkeleton
         columns={5}
@@ -546,6 +394,7 @@ export default function AdminLogsPage() {
 
   return (
     <div className="flex flex-col gap-5">
+      {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
       {/* Header Banner */}
       <PageHeadPortal>
         <div className="pb-1">
@@ -576,8 +425,8 @@ export default function AdminLogsPage() {
           title="审计指引"
           items={[
             { icon: 'lucide:search-check', hue: 'accent', text: <span><strong>陌生归属地</strong>登录立即核实并改密</span> },
-            { icon: 'lucide:file-down', hue: 'accent', text: <span>导出功能支持<strong>离线合规</strong>审计</span> },
-            { icon: 'lucide:clock', hue: 'warn', text: <span>日志长期留存，可按<strong>时间/用户</strong>溯源</span> },
+            { icon: 'lucide:mouse-pointer-click', hue: 'accent', text: <span>点击任一行可展开<strong>完整元数据</strong>与客户端信息</span> },
+            { icon: 'lucide:clock', hue: 'warn', text: <span>日志长期留存，可按<strong>事件类型</strong>快速筛查溯源</span> },
           ]}
         />
       </ModulesPortal>
@@ -591,7 +440,7 @@ export default function AdminLogsPage() {
           <Select
             options={[
               { value: 'all', label: '所有安全事件' },
-              ...Object.entries(actionTypeLabels).map(([key, label]) => ({
+              ...Object.entries(AUDIT_ACTION_LABELS).map(([key, label]) => ({
                 value: key,
                 label: label,
               })),
@@ -616,8 +465,9 @@ export default function AdminLogsPage() {
           type="button"
           variant="secondary"
           size="sm"
+          loading={loading}
           icon={<Icon icon="lucide:refresh-cw" width={14} height={14} />}
-          onClick={() => fetchLogs(actionFilter, logsPage, pageSize)}
+          onClick={() => void fetchLogs(actionFilter, logsPage, pageSize)}
           disabled={loading}
         >
           刷新
@@ -636,22 +486,30 @@ export default function AdminLogsPage() {
               <table className="w-full min-w-[680px] border-collapse text-left text-[13px]">
                 <thead>
                   <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-sunken)] text-[12px] font-medium text-[var(--ink-3)]">
-                    <th className="px-4 py-3">时间</th>
-                    <th className="px-4 py-3">操作用户</th>
-                    <th className="px-4 py-3">操作类型</th>
-                    <th className="px-4 py-3">操作描述</th>
-                    <th className="px-4 py-3">IP 地址 / 地点</th>
+                    <th scope="col" className="px-4 py-3">时间</th>
+                    <th scope="col" className="px-4 py-3">操作用户</th>
+                    <th scope="col" className="px-4 py-3">操作类型</th>
+                    <th scope="col" className="px-4 py-3">操作描述</th>
+                    <th scope="col" className="px-4 py-3">IP 地址 / 地点</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-hairline)]">
                   {logs.map((log) => (
                     <tr
                       key={log.id}
+                      tabIndex={0}
                       onClick={() => {
                         setSelectedLog(log);
                         setShowDetailModal(true);
                       }}
-                      className="cursor-pointer transition-colors hover:bg-[var(--bg-hover)]"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelectedLog(log);
+                          setShowDetailModal(true);
+                        }
+                      }}
+                      className="cursor-pointer transition-colors hover:bg-[var(--bg-hover)] focus-visible:bg-[var(--bg-hover)] focus-visible:outline-none"
                     >
                       <td className="tnum whitespace-nowrap px-4 py-3.5 align-middle font-mono text-[12px] text-[var(--ink-3)]">
                         {formatTime(log.created_at)}
@@ -670,7 +528,7 @@ export default function AdminLogsPage() {
                       </td>
                       <td className="whitespace-nowrap px-4 py-3.5 align-middle">
                         <Badge variant={actionTypeBadge[log.action] || 'default'}>
-                          {getActionLabel(log.action, log.metadata)}
+                          {formatAuditActionLabel(log.action, log.metadata)}
                         </Badge>
                       </td>
                       <td className="min-w-[200px] px-4 py-3.5 align-middle text-[var(--ink-2)]">
@@ -717,7 +575,7 @@ export default function AdminLogsPage() {
                     </span>
                   </div>
                   <Badge variant={actionTypeBadge[log.action] || 'default'}>
-                    {getActionLabel(log.action, log.metadata)}
+                    {formatAuditActionLabel(log.action, log.metadata)}
                   </Badge>
                 </div>
                 <div className="text-[13px] leading-snug text-[var(--ink-2)]">

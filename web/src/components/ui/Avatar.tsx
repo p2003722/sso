@@ -1,4 +1,6 @@
-import type { CSSProperties } from 'react';
+'use client';
+
+import { useState, type CSSProperties } from 'react';
 import { cn } from '@/lib/utils';
 
 interface AvatarProps {
@@ -27,7 +29,7 @@ const SIZE_CLASSES: Record<'sm' | 'md' | 'lg' | 'xl', string> = {
 };
 
 /**
- * 头像组件：无图片时统一使用中性冷灰基底，去彩虹假 UI。
+ * 头像组件：无图片或加载失败时统一回落至中性冷灰首字母基底。
  */
 export default function Avatar({
   src,
@@ -37,6 +39,9 @@ export default function Avatar({
   style,
 }: AvatarProps) {
   const avatarName = name || '用户';
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const showImage = Boolean(src) && src !== failedSrc;
+
   return (
     <div
       style={style}
@@ -46,8 +51,13 @@ export default function Avatar({
         className,
       )}
     >
-      {src ? (
-        <img src={src} alt={avatarName} className="h-full w-full object-cover" />
+      {showImage ? (
+        <img
+          src={src as string}
+          alt={avatarName}
+          onError={() => setFailedSrc(src || null)}
+          className="h-full w-full object-cover"
+        />
       ) : (
         <span>{getInitials(avatarName)}</span>
       )}

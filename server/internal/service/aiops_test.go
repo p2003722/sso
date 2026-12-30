@@ -1,7 +1,9 @@
 package service
 
 import (
+	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -210,5 +212,73 @@ func TestQueryUserSessions_SplitsPortalAndApp(t *testing.T) {
 	}
 	if _, leaked := portalList[0]["token_hash"]; leaked {
 		t.Fatal("QueryUserSessions 不应暴露 token_hash")
+	}
+}
+
+func TestQuerySessions_ByUsernameAndIP(t *testing.T) {
+	svc, db := setupAIOpsTestEnv(t)
+	uid := uuid.New().String()
+	db.Create(&database.User{ID: uid, Username: "admin", Email: "admin@example.com", IsActive: true})
+	db.Create(&database.Application{
+		ID:                    uuid.New().String(),
+		Name:                  "测试应用",
+		ClientID:              "client_x",
+		SessionMode:           SessionTypeApp,
+		MaxAppSessionsPerUser: 5,
+	})
+	now := time.Now()
+	db.Create(&database.Session{
+		ID: uuid.New().String(), UserID: uid, SessionType: SessionTypeApp,
+		ClientID: "client_x", ClientPlatform: "web",
+		TokenHash: "secret_hash_1", IPAddress: "10.20.0.1", LastActiveIP: "10.20.0.1",
+		UserAgent: "Chrome/132", ExpiresAt: now.Add(time.Hour), LastActiveAt: now,
+	})
+
+	// 1. 按用户名查询应直接命中
+	byName := svc.QuerySessions("ADMIN", "")
+	if _, hasErr := byName["error"]; hasErr {
+		t.Fatalf("按用户名查询不应报错: %+v", byName)
+	}
+	if byName["user_id"] != uid || byName["username"] != "admin" || byName["app_count"] != 1 {
+		t.Fatalf("按用户名查询结果不符: %+v", byName)
+	}
+
+	// 2. 单独按 IP 跨用户查询应命中并返回 username 与 client_platform
+	byIP := svc.QuerySessions("", "10.20.0.1")
+	if byIP["app_count"] != 1 || byIP["ip_filter"] != "10.20.0.1" {
+		t.Fatalf("按 IP 查询结果不符: %+v", byIP)
+	}
+	appGroupsRaw, _ := json.Marshal(byIP["app_groups"])
+	if !strings.Contains(string(appGroupsRaw), `"username":"admin"`) ||
+		!strings.Contains(string(appGroupsRaw), `"client_platform":"web"`) {
+		t.Fatalf("按 IP 查询应携带 username 与 client_platform，实际: %s", string(appGroupsRaw))
+	}
+
+	// 3. 查询不存在的用户名应返回明确错误提示
+	missing := svc.QuerySessions("ghost_user", "")
+	if _, hasErr := missing["error"]; !hasErr {
+		t.Fatalf("查询不存在的用户应返回明确 error，实际: %+v", missing)
+	}
+}
+
+func TestQueryAuditLogsFiltered_ByIPAndReturnsUserID(t *testing.T) {
+	svc, db := setupAIOpsTestEnv(t)
+	uid := uuid.New().String()
+	db.Create(&database.User{ID: uid, Username: "ops_user", Email: "ops@example.com"})
+	db.Create(&database.AuditLog{ID: uuid.New().String(), UserID: uid, Action: "login", IPAddress: "10.20.0.1", CreatedAt: time.Now()})
+	db.Create(&database.AuditLog{ID: uuid.New().String(), UserID: uid, Action: "login", IPAddress: "192.168.1.5", CreatedAt: time.Now()})
+
+	logs := svc.QueryAuditLogsFiltered("", "", "10.20.0.1", 10)
+	if len(logs) != 1 {
+		t.Fatalf("按 IP 过滤期望 1 条，实际 %d", len(logs))
+	}
+	if logs[0]["user_id"] != uid || logs[0]["username"] != "ops_user" {
+		t.Fatalf("日志记录应同时返回 user_id 与 username，实际 %+v", logs[0])
+	}
+
+	// 支持按用户名过滤
+	byName := svc.QueryAuditLogsFiltered("ops_user", "login", "", 10)
+	if len(byName) != 2 {
+		t.Fatalf("按用户名过滤期望 2 条，实际 %d", len(byName))
 	}
 }

@@ -20,6 +20,7 @@ export function proxy(request: NextRequest) {
     '/security',
     '/orders',
     '/authorized-apps',
+    '/agent-delegations',
     '/logs',
     '/admin',
     '/sessions',
@@ -28,7 +29,7 @@ export function proxy(request: NextRequest) {
 
   if (isProtected && !sessionCookie) {
     const loginUrl = new URL('/login', request.url);
-    loginUrl.searchParams.set('redirect', pathname);
+    loginUrl.searchParams.set('redirect', pathname + request.nextUrl.search);
     return NextResponse.redirect(loginUrl);
   }
 
@@ -43,6 +44,7 @@ export const config = {
     '/security/:path*',
     '/orders/:path*',
     '/authorized-apps/:path*',
+    '/agent-delegations/:path*',
     '/logs/:path*',
     '/admin/:path*',
     '/sessions/:path*',
