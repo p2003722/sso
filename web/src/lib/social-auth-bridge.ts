@@ -186,10 +186,18 @@ export function resolveSocialCallbackAction(searchParams: URLSearchParams): Soci
   const tempToken = searchParams.get('temp_token') || '';
   const userId = searchParams.get('user_id') || '';
   const provider = searchParams.get('provider') || '';
-  const redirect = validateRedirect(searchParams.get('redirect'));
+  const addAccount = searchParams.get('add_account') === '1';
+  const rawRedirect = (searchParams.get('redirect') || '').trim();
+  const safeRedirect =
+    rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') && !/[\\\r\n\t\0]/.test(rawRedirect)
+      ? rawRedirect
+      : '';
+  const landingRedirect = validateRedirect(safeRedirect || null);
+  const addAccountQuery = addAccount ? '&add_account=1' : '';
+  const redirectQuery = `&redirect=${encodeURIComponent(landingRedirect)}`;
 
   if (status === 'login_success') {
-    return { type: 'login_success', redirect: redirect || '/home' };
+    return { type: 'login_success', redirect: landingRedirect || '/home' };
   }
   if (status === 'bind_success') {
     return { type: 'bind_success', provider };
@@ -200,34 +208,32 @@ export function resolveSocialCallbackAction(searchParams: URLSearchParams): Soci
   if (status === '2fa') {
     return {
       type: 'navigate',
-      href: `/2fa?user_id=${encodeURIComponent(userId)}&temp_token=${encodeURIComponent(tempToken)}&redirect=${encodeURIComponent(redirect || '/home')}`,
+      href: `/2fa?user_id=${encodeURIComponent(userId)}&temp_token=${encodeURIComponent(tempToken)}${redirectQuery}${addAccountQuery}`,
     };
   }
   if (status === '2fa_setup') {
     return {
       type: 'navigate',
-      href: `/2fa/setup?user_id=${encodeURIComponent(userId)}&temp_token=${encodeURIComponent(tempToken)}&redirect=${encodeURIComponent(redirect || '/home')}`,
+      href: `/2fa/setup?user_id=${encodeURIComponent(userId)}&temp_token=${encodeURIComponent(tempToken)}${redirectQuery}${addAccountQuery}`,
     };
   }
   if (status === 'social_bind') {
-    const redirectQuery = redirect ? `&redirect=${encodeURIComponent(redirect)}` : '';
     return {
       type: 'navigate',
-      href: `/social-bind?temp_token=${encodeURIComponent(tempToken)}&provider=${encodeURIComponent(provider)}${redirectQuery}`,
+      href: `/social-bind?temp_token=${encodeURIComponent(tempToken)}&provider=${encodeURIComponent(provider)}${redirectQuery}${addAccountQuery}`,
     };
   }
   if (status === 'account_pending_deletion') {
     const username = searchParams.get('username') || '';
-    const redirectQuery = redirect ? `&redirect=${encodeURIComponent(redirect)}` : '';
     return {
       type: 'navigate',
-      href: `/recover-account?user_id=${encodeURIComponent(userId)}&username=${encodeURIComponent(username)}&temp_token=${encodeURIComponent(tempToken)}${redirectQuery}`,
+      href: `/recover-account?user_id=${encodeURIComponent(userId)}&username=${encodeURIComponent(username)}&temp_token=${encodeURIComponent(tempToken)}${redirectQuery}${addAccountQuery}`,
     };
   }
   if (error) {
-    return { type: 'error', error, redirect };
+    return { type: 'error', error, redirect: landingRedirect };
   }
-  return { type: 'login_success', redirect: redirect || '/home' };
+  return { type: 'login_success', redirect: landingRedirect || '/home' };
 }
 
 function createCallbackEventId(): string {

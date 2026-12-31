@@ -16,12 +16,17 @@ import (
 	"mime/quotedprintable"
 	"net"
 	"net/mail"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"sso-server/internal/config"
+	"sso-server/internal/database"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
 )
 
 func assertRFCCompliantEML(t *testing.T, raw []byte, expectFromName, expectFromAddr, expectDomain, expectSubjectSubstr string, expectBodySubstrs []string) {
@@ -509,4 +514,87 @@ func containsCmd(cmds []string, target string) bool {
 		}
 	}
 	return false
+}
+
+func setupEmailTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	dbFile := filepath.Join(t.TempDir(), "email_test.db")
+	db, err := gorm.Open(sqlite.Open(dbFile), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("打开测试数据库失败: %v", err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, _ := db.DB(); sqlDB != nil {
+			_ = sqlDB.Close()
+		}
+	})
+	if err := db.AutoMigrate(&database.SystemSetting{}, &database.VerificationCode{}, &database.User{}); err != nil {
+		t.Fatalf("迁移测试表失败: %v", err)
+	}
+	return db
+}
+
+func TestEmailRejectsUnconfiguredSMTP(t *testing.T) {
+	db := setupEmailTestDB(t)
+	svc := NewEmailService(db, config.SMTPConfig{})
+
+	if svc.IsConfigured() {
+		t.Fatal("未配置 SMTP 时期望 IsConfigured() 为 false")
+	}
+	if err := svc.SendVerificationCode("user@example.com", "email_bind"); err != ErrEmailNotConfigured {
+		t.Fatalf("SendVerificationCode 期望 ErrEmailNotConfigured，实际: %v", err)
+	}
+	if err := svc.SendRawEmail("user@example.com", "测试", "内容"); err != ErrEmailNotConfigured {
+		t.Fatalf("SendRawEmail 期望 ErrEmailNotConfigured，实际: %v", err)
+	}
+	if err := svc.SendPasswordResetEmail("user@example.com", "tok_123", "https://sso.pengyg.top"); err != ErrEmailNotConfigured {
+		t.Fatalf("SendPasswordResetEmail 期望 ErrEmailNotConfigured，实际: %v", err)
+	}
+
+	// 数据库显式关闭邮件通道时同样拦截
+	db.Create(&database.SystemSetting{Key: "email_provider", Value: "none"})
+	svcWithEnv := NewEmailService(db, config.SMTPConfig{Host: "smtp.example.com", Port: "465", Username: "u", Password: "p"})
+	if err := svcWithEnv.SendVerificationCode("user@example.com", "email_bind"); err != ErrEmailNotConfigured {
+		t.Fatalf("email_provider=none 时期望 ErrEmailNotConfigured，实际: %v", err)
+	}
+
+	var count int64
+	db.Model(&database.VerificationCode{}).Count(&count)
+	if count != 0 {
+		t.Fatalf("未配置 SMTP 时期望不写入验证码记录，实际写入 %d 条", count)
+	}
+}
+
+func TestEmailSendVerificationCodeRollbackOnSMTPError(t *testing.T) {
+	db := setupEmailTestDB(t)
+
+	// 申请一个立即关闭的本地端口，确保拨号稳定失败
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("申请临时端口失败: %v", err)
+	}
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	_ = ln.Close()
+
+	svc := NewEmailService(db, config.SMTPConfig{
+		Host:     "127.0.0.1",
+		Port:     port,
+		Username: "sso@pengyg.top",
+		Password: "secret",
+		From:     "sso@pengyg.top",
+	})
+
+	if err := svc.SendVerificationCode("invalid-email", "email_bind"); err != ErrInvalidEmailTarget {
+		t.Fatalf("非法邮箱期望返回 ErrInvalidEmailTarget，实际: %v", err)
+	}
+
+	if err := svc.SendVerificationCode("user@example.com", "email_bind"); err == nil {
+		t.Fatal("SMTP 不可达时期望返回错误")
+	}
+
+	var count int64
+	db.Model(&database.VerificationCode{}).Count(&count)
+	if count != 0 {
+		t.Fatalf("SMTP 发送失败后应回滚验证码记录，实际残留 %d 条", count)
+	}
 }

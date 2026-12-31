@@ -163,3 +163,24 @@ export function splitPhonePrefixDisplay(prefix: string): { dialCode: string; loc
   }
   return { dialCode: '', local: prefix };
 }
+
+/**
+ * 统一邮箱隐私脱敏展示（如 ab***@example.com）。
+ */
+export function maskEmail(email: string): string {
+  const parts = email.split('@');
+  if (parts.length !== 2) return email;
+  const [name, domain] = parts;
+  if (name.length <= 2) {
+    return `${name.slice(0, 1)}***@${domain}`;
+  }
+  return `${name.slice(0, 2)}***@${domain}`;
+}
+
+/**
+ * 统一手机号隐私脱敏展示（如 138****8000）。
+ */
+export function maskPhone(phone: string): string {
+  if (phone.length < 7) return phone;
+  return `${phone.slice(0, 3)}****${phone.slice(-4)}`;
+}

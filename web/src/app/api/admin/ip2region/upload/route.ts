@@ -46,6 +46,7 @@ export async function POST(request: NextRequest) {
       method: 'POST',
       headers,
       body: request.body,
+      signal: AbortSignal.timeout(10 * 60 * 1000),
       // @ts-expect-error Node.js fetch 流式请求体需要 duplex: 'half'
       duplex: 'half',
     });
@@ -61,21 +62,31 @@ export async function POST(request: NextRequest) {
     }
 
     if (!res.ok) {
+      const fallbackMsg =
+        res.status === 413
+          ? '文件体积超出服务器限制（最大 512MB）'
+          : res.status === 401 || res.status === 403
+            ? '登录状态失效或无权上传'
+            : res.status === 502 || res.status === 504
+              ? '上传网关响应超时或后端暂不可用，请稍后重试'
+              : '上传失败，请检查文件格式与服务状态';
       const errorText =
         (parsed && typeof parsed.error === 'string' && parsed.error) ||
         (parsed && typeof parsed.message === 'string' && parsed.message) ||
-        rawText.slice(0, 200) ||
-        '后端请求失败';
+        fallbackMsg;
       return NextResponse.json({ error: errorText }, { status: res.status });
     }
 
     if (parsed !== null) {
       return NextResponse.json(parsed, { status: res.status });
     }
-    return NextResponse.json({ message: rawText || '上传成功' }, { status: res.status });
+    return NextResponse.json({ message: '上传成功' }, { status: res.status });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
     console.error('Next.js upload proxy handler failed:', err);
-    return NextResponse.json({ error: '上传代理转发失败: ' + message }, { status: 500 });
+    const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+    return NextResponse.json(
+      { error: isTimeout ? '上传超时，请检查网络后重试' : '暂时无法连接后端上传服务，请稍后重试' },
+      { status: isTimeout ? 504 : 502 },
+    );
   }
 }

@@ -59,7 +59,7 @@ func (p *WeChatMPProvider) ExchangeCode(ctx context.Context, code, redirectURI s
 
 	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("execute token request: %w", err)
+		return nil, fmt.Errorf("execute token request: %w", redactErr(err))
 	}
 	defer resp.Body.Close()
 
@@ -109,7 +109,7 @@ func (p *WeChatMPProvider) GetUserInfo(ctx context.Context, token *TokenResponse
 
 	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("execute userinfo request: %w", err)
+		return nil, fmt.Errorf("execute userinfo request: %w", redactErr(err))
 	}
 	defer resp.Body.Close()
 

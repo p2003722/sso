@@ -330,7 +330,7 @@ func TestAppSession_PortalFullDoesNotBlockApp(t *testing.T) {
 	app, secret := env.createTestApp(t, "混合流媒体应用", "https://stream.example.invalid/cb", "", "hybrid", 3, 24)
 	env.grantConsent(t, u.ID, app.ID)
 
-	portalCookie := &http.Cookie{Name: "sso_session", Value: p2.TokenHash}
+	portalCookie := &http.Cookie{Name: "sso_session", Value: p2.RawToken}
 	tokens, _ := env.issueTokensViaAuthorize(t, portalCookie, app, secret, "https://stream.example.invalid/cb", url.Values{
 		"session_scope":   {"app"},
 		"client_platform": {"android"},
@@ -396,7 +396,7 @@ func TestAppSession_PerAppLimitEvictsOnlyOldestInSameApp(t *testing.T) {
 	env.grantConsent(t, u.ID, appA.ID)
 	env.grantConsent(t, u.ID, appB.ID)
 
-	portalCookie := &http.Cookie{Name: "sso_session", Value: portalSess.TokenHash}
+	portalCookie := &http.Cookie{Name: "sso_session", Value: portalSess.RawToken}
 	tokA1, _ := env.issueTokensViaAuthorize(t, portalCookie, appA, secretA, "https://a.example.invalid/cb", url.Values{"client_platform": {"ios"}})
 	sidA1 := parseTestJWT(t, env.publicKey, tokA1["id_token"].(string))["sid"].(string)
 	env.db.Model(&database.Session{}).Where("id = ?", sidA1).Update("last_active_at", time.Now().Add(-3*time.Hour))
@@ -453,7 +453,7 @@ func TestAppSession_AppLogoutDoesNotAffectPortalOrOtherApps(t *testing.T) {
 	env.grantConsent(t, u.ID, appA.ID)
 	env.grantConsent(t, u.ID, appB.ID)
 
-	portalCookie := &http.Cookie{Name: "sso_session", Value: portalSess.TokenHash}
+	portalCookie := &http.Cookie{Name: "sso_session", Value: portalSess.RawToken}
 	tokA1, _ := env.issueTokensViaAuthorize(t, portalCookie, appA, secretA, "myapp://logout-done", url.Values{"session_scope": {"app"}})
 	tokA2, _ := env.issueTokensViaAuthorize(t, portalCookie, appA, secretA, "myapp://logout-done", url.Values{"session_scope": {"app"}})
 	tokB, _ := env.issueTokensViaAuthorize(t, portalCookie, appB, secretB, "https://b.example.invalid/cb", nil)
@@ -548,7 +548,7 @@ func TestAppSession_RevokeSendsTargetedBackchannelLogout(t *testing.T) {
 	env.grantConsent(t, member.ID, appB.ID)
 	env.grantConsent(t, superAdmin.ID, appA.ID)
 
-	portalCookie := &http.Cookie{Name: "sso_session", Value: memberPortal.TokenHash}
+	portalCookie := &http.Cookie{Name: "sso_session", Value: memberPortal.RawToken}
 	tokA1, _ := env.issueTokensViaAuthorize(t, portalCookie, appA, secretA, "https://a.example.invalid/cb", nil)
 	tokA2, _ := env.issueTokensViaAuthorize(t, portalCookie, appA, secretA, "https://a.example.invalid/cb", nil)
 	_, _ = env.issueTokensViaAuthorize(t, portalCookie, appB, secretB, "https://b.example.invalid/cb", nil)
@@ -634,7 +634,7 @@ func TestAppSession_BrowserPortalCookieZeroPollution(t *testing.T) {
 	env := setupAppSessionTestEnv(t)
 	u := env.createTestUser(t, "eve", "eve@example.invalid", "user", "Pass@2026")
 	portalSess, _ := env.authService.CreateSessionWithOptions(u.ID, "10.0.0.5", "Chrome/130", "dev-p", service.SessionCreateOptions{SessionType: service.SessionTypePortal})
-	portalCookie := &http.Cookie{Name: "sso_session", Value: portalSess.TokenHash}
+	portalCookie := &http.Cookie{Name: "sso_session", Value: portalSess.RawToken}
 
 	// 5a. 静默授权（已 consent）
 	silentApp, silentSecret := env.createTestApp(t, "静默应用", "https://silent.example.invalid/cb", "", "app", 5, 24)
@@ -814,7 +814,7 @@ func TestAppSession_LegacyPortalClientBackwardCompatible(t *testing.T) {
 	legacyApp, legacySecret := env.createTestApp(t, "老Web应用", "https://legacy.example.invalid/cb", "", "portal", 5, 0)
 	env.grantConsent(t, u.ID, legacyApp.ID)
 
-	portalCookie := &http.Cookie{Name: "sso_session", Value: portalSess.TokenHash}
+	portalCookie := &http.Cookie{Name: "sso_session", Value: portalSess.RawToken}
 	legacyTok, _ := env.issueTokensViaAuthorize(t, portalCookie, legacyApp, legacySecret, "https://legacy.example.invalid/cb", url.Values{
 		"session_scope": {"app"}, // portal 模式下应被安全忽略，保持向后兼容
 	})
@@ -872,7 +872,7 @@ func TestAIOps_RevokeAppScopedSessionsAndSuperAdminGuard(t *testing.T) {
 	env.grantConsent(t, member.ID, appB.ID)
 	env.grantConsent(t, superAdmin.ID, appA.ID)
 
-	portalCookie := &http.Cookie{Name: "sso_session", Value: portalSess.TokenHash}
+	portalCookie := &http.Cookie{Name: "sso_session", Value: portalSess.RawToken}
 	tokA, _ := env.issueTokensViaAuthorize(t, portalCookie, appA, secretA, "https://a.example.invalid/cb", nil)
 	tokB, _ := env.issueTokensViaAuthorize(t, portalCookie, appB, secretB, "https://b.example.invalid/cb", nil)
 

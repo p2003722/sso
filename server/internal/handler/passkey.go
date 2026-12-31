@@ -161,7 +161,7 @@ func (h *PasskeyHandler) RegisterInit(w http.ResponseWriter, r *http.Request) {
 		// 1、生成通行密钥需要验证密码+2fa
 		deviceID := h.getOrSetDeviceID(w, r)
 		if err := h.authService.VerifySecurityAction(user.ID, req.Password, req.Method, req.Code, req.VerifyToken, deviceID); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeError(err)})
 			return
 		}
 	}
@@ -237,7 +237,7 @@ func (h *PasskeyHandler) RegisterConfirm(w http.ResponseWriter, r *http.Request)
 	credential, err := wAuthn.FinishRegistration(userWrapper, *sessionData, r)
 	if err != nil {
 		log.Printf("[PASSKEY] failed to finish registration: %v", err)
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证失败：" + err.Error()})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证失败，请重试"})
 		return
 	}
 
@@ -357,7 +357,7 @@ func (h *PasskeyHandler) LoginConfirm(w http.ResponseWriter, r *http.Request) {
 		credential, err = wAuthn.FinishLogin(userWrapper, *sessionData, r)
 		if err != nil {
 			log.Printf("[PASSKEY] failed to finish targeted login: %v", err)
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证签名失败：" + err.Error()})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证签名失败，请重新尝试"})
 			return
 		}
 		authenticatedUser = &targetUser
@@ -409,7 +409,7 @@ func (h *PasskeyHandler) LoginConfirm(w http.ResponseWriter, r *http.Request) {
 				})
 				return
 			}
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证签名失败：" + err.Error()})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证签名失败，请重新尝试"})
 			return
 		}
 	}
@@ -522,12 +522,12 @@ func (h *PasskeyHandler) DeletePasskey(w http.ResponseWriter, r *http.Request) {
 	// 验证密码+2fa 或 verify_token
 	deviceID := h.getOrSetDeviceID(w, r)
 	if err := h.authService.VerifySecurityAction(user.ID, req.Password, req.Method, req.Code, req.VerifyToken, deviceID); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeError(err)})
 		return
 	}
 
 	if err := h.passkeyService.DeletePasskey(r.Context(), user.ID, id); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "删除凭证失败：" + err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "删除凭证失败，请稍后重试"})
 		return
 	}
 
@@ -617,7 +617,7 @@ func (h *PasskeyHandler) VerifyConfirm(w http.ResponseWriter, r *http.Request) {
 	credential, err := wAuthn.FinishLogin(userWrapper, *sessionData, r)
 	if err != nil {
 		log.Printf("[PASSKEY] failed to finish security verify: %v", err)
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证签名失败：" + err.Error()})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证签名失败，请重新尝试"})
 		return
 	}
 
@@ -788,7 +788,7 @@ func (h *PasskeyHandler) Login2FAConfirm(w http.ResponseWriter, r *http.Request)
 	credential, err := wAuthn.FinishLogin(userWrapper, *sessionData, r)
 	if err != nil {
 		log.Printf("[PASSKEY] failed to finish 2FA verify: %v", err)
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证签名失败：" + err.Error()})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证签名失败，请重新尝试"})
 		return
 	}
 
@@ -818,7 +818,7 @@ func (h *PasskeyHandler) Login2FAConfirm(w http.ResponseWriter, r *http.Request)
 
 	// Generate JWT access token
 	tokenService := service.NewTokenService(h.db, h.cfg)
-	accessToken, err := tokenService.GenerateAccessToken(&user, session.TokenHash, "")
+	accessToken, err := tokenService.GenerateAccessToken(&user, session.ID, "")
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "会话凭证生成失败"})
 		return
@@ -843,7 +843,7 @@ func (h *PasskeyHandler) BindSocialConfirm(w http.ResponseWriter, r *http.Reques
 
 	tempLogin, err := h.authService.GetTempSocialLogin(tempToken)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeError(err)})
 		return
 	}
 
@@ -890,7 +890,7 @@ func (h *PasskeyHandler) BindSocialConfirm(w http.ResponseWriter, r *http.Reques
 		credential, err = wAuthn.FinishLogin(userWrapper, *sessionData, r)
 		if err != nil {
 			log.Printf("[PASSKEY] failed to finish targeted login: %v", err)
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证签名失败：" + err.Error()})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证签名失败，请重新尝试"})
 			return
 		}
 		authenticatedUser = &targetUser
@@ -942,7 +942,7 @@ func (h *PasskeyHandler) BindSocialConfirm(w http.ResponseWriter, r *http.Reques
 				})
 				return
 			}
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证签名失败：" + err.Error()})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证签名失败，请重新尝试"})
 			return
 		}
 	}
@@ -975,7 +975,7 @@ func (h *PasskeyHandler) BindSocialConfirm(w http.ResponseWriter, r *http.Reques
 	sessOpts := buildSessionCreateOptions(app, platform, isAppFlow)
 	_, session, err := h.authService.LinkSocialIdentity(user.ID, tempLogin.Provider, userInfo, ExtractIP(r), r.UserAgent(), deviceID, sessOpts)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "关联账号失败：" + err.Error()})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "关联账号失败，请稍后重试"})
 		return
 	}
 
@@ -992,7 +992,7 @@ func (h *PasskeyHandler) BindSocialConfirm(w http.ResponseWriter, r *http.Reques
 
 	// Generate JWT access token
 	tokenService := service.NewTokenService(h.db, h.cfg)
-	accessToken, err := tokenService.GenerateAccessToken(&user, session.TokenHash, "")
+	accessToken, err := tokenService.GenerateAccessToken(&user, session.ID, "")
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "会话凭证生成失败"})
 		return

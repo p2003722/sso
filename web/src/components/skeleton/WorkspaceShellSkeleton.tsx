@@ -20,7 +20,7 @@ export default function WorkspaceShellSkeleton() {
       {/* 移动端粘性顶栏骨架 */}
       <div className="flex h-14 shrink-0 items-center justify-between px-4 md:hidden">
         <div className="flex items-center gap-2.5">
-          <Skeleton variant="circular" width="24px" height="24px" />
+          <Skeleton variant="rectangular" width="32px" height="32px" borderRadius="8px" />
           <Skeleton variant="text" width="84px" height="18px" />
         </div>
         <div className="flex items-center gap-1.5">
@@ -35,8 +35,8 @@ export default function WorkspaceShellSkeleton() {
         className="hidden w-72 shrink-0 flex-col justify-between bg-[var(--bg-canvas)] md:flex"
       >
         <div>
-          <div className="flex h-16 items-center gap-2.5 px-6">
-            <Skeleton variant="circular" width="28px" height="28px" />
+          <div className="flex h-16 items-center gap-3.5 px-[23px]">
+            <Skeleton variant="rectangular" width="40px" height="40px" borderRadius="10px" />
             <Skeleton variant="text" width="88px" height="20px" />
           </div>
 
@@ -68,7 +68,7 @@ export default function WorkspaceShellSkeleton() {
           <Skeleton variant="circular" width="40px" height="40px" />
         </div>
 
-        <div className="mx-auto w-full max-w-[700px] flex-1 px-4 pb-10 pt-6 sm:px-6 lg:px-8">
+        <div className="mx-auto w-full max-w-[1280px] flex-1 px-4 pb-10 pt-6 sm:px-6 lg:px-8">
           <Skeleton variant="text" width="148px" height="30px" />
           <Skeleton variant="text" width="260px" height="15px" className="mt-2.5" />
 

@@ -104,23 +104,42 @@ export default function ThemeToggle({
             className,
           )}
         >
-          <Icon
-            icon="lucide:sun"
-            width={showLabel ? 14 : compact ? 14 : 17}
-            height={showLabel ? 14 : compact ? 14 : 17}
-            className="dark:hidden"
-          />
-          <Icon
-            icon="lucide:moon"
-            width={showLabel ? 14 : compact ? 14 : 17}
-            height={showLabel ? 14 : compact ? 14 : 17}
-            className="hidden dark:block"
-          />
-          {showLabel && (
+          {showLabel ? (
             <>
-              <span className="dark:hidden">浅色外观</span>
-              <span className="hidden dark:inline">深色外观</span>
+              <Icon
+                icon={
+                  themeMode === 'system'
+                    ? 'lucide:laptop'
+                    : themeMode === 'dark'
+                      ? 'lucide:moon'
+                      : 'lucide:sun'
+                }
+                width={14}
+                height={14}
+              />
+              <span>
+                {themeMode === 'system'
+                  ? '跟随系统'
+                  : themeMode === 'dark'
+                    ? '深色外观'
+                    : '浅色外观'}
+              </span>
               <Icon icon="lucide:chevron-down" width={12} height={12} className="opacity-70" />
+            </>
+          ) : (
+            <>
+              <Icon
+                icon="lucide:sun"
+                width={compact ? 14 : 17}
+                height={compact ? 14 : 17}
+                className="dark:hidden"
+              />
+              <Icon
+                icon="lucide:moon"
+                width={compact ? 14 : 17}
+                height={compact ? 14 : 17}
+                className="hidden dark:block"
+              />
             </>
           )}
         </button>

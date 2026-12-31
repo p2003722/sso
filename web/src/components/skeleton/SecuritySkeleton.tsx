@@ -8,7 +8,7 @@ import MobileBackButton from '@/components/layout/MobileBackButton';
  */
 export default function SecuritySkeleton() {
   return (
-    <div aria-busy="true" aria-live="polite" className="mx-auto w-full max-w-[700px] pb-8 pt-2">
+    <div aria-busy="true" aria-live="polite" className="w-full pb-8">
       <span className="sr-only" role="status">
         正在加载安全设置…
       </span>

@@ -347,24 +347,27 @@ function SocialBindContent() {
   };
 
   const handleSendBindCode = async () => {
+    if (sendingCode) return;
     if (!identifier.trim()) {
       setBindErrors({ identifier: bindTab === 'email_code' ? '请输入邮箱地址' : '请输入手机号码' });
       bindIdRef.current?.focus();
       return;
     }
 
+    setError('');
+    setBindErrors({});
+    setSendingCode(true);
+
     let resolvedCaptchaToken = turnstileToken;
     if (captcha.enabled) {
       resolvedCaptchaToken = (await turnstileRef.current?.ensureToken()) || '';
       if (!resolvedCaptchaToken) {
         setError('请先完成人机安全验证后再获取验证码');
+        setSendingCode(false);
         return;
       }
     }
 
-    setError('');
-    setBindErrors({});
-    setSendingCode(true);
     try {
       const type = bindTab === 'email_code' ? 'email_login' : 'sms_login';
       const res = await fetch('/api/auth/send-code', {
@@ -532,27 +535,28 @@ function SocialBindContent() {
       if (!res.ok) throw new Error(data.error || '绑定失败');
 
       if (data.requires_2fa) {
-        setTwoFactorUserId(data.user_id);
-        setTwoFactorTempToken(data.temp_token);
-        setRequires2FA(true);
-
         const methodsRes = await fetch(
           `/api/auth/2fa/methods?user_id=${encodeURIComponent(data.user_id)}&temp_token=${encodeURIComponent(data.temp_token)}`,
         );
-        if (methodsRes.ok) {
-          const methodsData = await methodsRes.json();
-          const avMethods = (methodsData.methods || []) as string[];
-          setTwoFactorMethods(avMethods);
-          setMaskedPhone(methodsData.masked_phone || '');
-          setMaskedEmail(methodsData.masked_email || '');
-          setTwoFactorPhoneMask(methodsData.phone_mask || null);
-          setTwoFactorEmailMask(methodsData.email_mask || null);
-          if (avMethods.length > 0) {
-            setSelectedMethod(avMethods[0]);
-            setTwoFactorChallengeStep(avMethods[0] === 'totp' ? 'otp' : 'complete');
-            setTwoFactorVerifiedTarget('');
-          }
+        if (!methodsRes.ok) {
+          throw new Error('获取两步验证方式失败，请重试');
         }
+        const methodsData = await methodsRes.json();
+        const avMethods = (methodsData.methods || []) as string[];
+        if (avMethods.length === 0) {
+          throw new Error('未找到可用的两步验证方式，请联系管理员');
+        }
+        setTwoFactorUserId(data.user_id);
+        setTwoFactorTempToken(data.temp_token);
+        setTwoFactorMethods(avMethods);
+        setMaskedPhone(methodsData.masked_phone || '');
+        setMaskedEmail(methodsData.masked_email || '');
+        setTwoFactorPhoneMask(methodsData.phone_mask || null);
+        setTwoFactorEmailMask(methodsData.email_mask || null);
+        setSelectedMethod(avMethods[0]);
+        setTwoFactorChallengeStep(avMethods[0] === 'totp' ? 'otp' : 'complete');
+        setTwoFactorVerifiedTarget('');
+        setRequires2FA(true);
         setBusy(false);
         setLoading(false);
         return;
@@ -736,6 +740,9 @@ function SocialBindContent() {
                   onClick={() => {
                     setError('');
                     setBindErrors({});
+                    setIdentifier('');
+                    setPassword('');
+                    setBindCode('');
                     setBindTab(item.key);
                   }}
                   className={cn(
@@ -1166,7 +1173,6 @@ function SocialBindContent() {
                 maskedEmail={maskedEmail}
                 phoneMask={twoFactorPhoneMask}
                 maskedPhone={maskedPhone}
-                error={error || undefined}
                 onClearError={() => setError('')}
                 onStateChange={handle2FAChallengeStateChange}
               />

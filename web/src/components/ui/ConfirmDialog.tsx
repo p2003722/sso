@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { Icon } from '@iconify/react';
 import Button from './Button';
@@ -10,7 +10,7 @@ interface ConfirmDialogProps {
   onClose: () => void;
   title: string;
   message: string;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<void>;
   confirmLabel?: string;
   confirmVariant?: 'danger' | 'primary';
   loading?: boolean;
@@ -18,9 +18,9 @@ interface ConfirmDialogProps {
 
 /**
  * 确认弹窗（基于 Radix AlertDialog Primitives）：
- * - 强制无障碍 Title/Description + Portal
- * - 保留打开态文案快照，避免关闭退场动画期间出现空标题或「[]」闪烁
- * - 统一 Google M3 28px 纯白圆角风格，破坏性动作优先走 --err 语义描边按钮
+ * - 移动端保持居中弹窗动效（.anim-modal-center）而非底部抽屉
+ * - 破坏性动作使用实心 danger 按钮强化警示度
+ * - 支持异步 onConfirm：执行期间自动锁住弹窗与按钮，仅成功后关闭
  */
 export default function ConfirmDialog({
   open,
@@ -32,6 +32,7 @@ export default function ConfirmDialog({
   confirmVariant = 'danger',
   loading = false,
 }: ConfirmDialogProps) {
+  const [submitting, setSubmitting] = useState(false);
   const [snapshot, setSnapshot] = useState({
     title,
     message,
@@ -39,27 +40,53 @@ export default function ConfirmDialog({
     confirmVariant,
   });
 
-  if (
-    open &&
-    (snapshot.title !== title ||
-      snapshot.message !== message ||
-      snapshot.confirmLabel !== confirmLabel ||
-      snapshot.confirmVariant !== confirmVariant)
-  ) {
-    setSnapshot({ title, message, confirmLabel, confirmVariant });
-  }
+  useEffect(() => {
+    if (!open) {
+      queueMicrotask(() => setSubmitting(false));
+      return;
+    }
+    queueMicrotask(() => {
+      setSnapshot((prev) => {
+        if (
+          prev.title === title &&
+          prev.message === message &&
+          prev.confirmLabel === confirmLabel &&
+          prev.confirmVariant === confirmVariant
+        ) {
+          return prev;
+        }
+        return { title, message, confirmLabel, confirmVariant };
+      });
+    });
+  }, [open, title, message, confirmLabel, confirmVariant]);
 
+  const busy = loading || submitting;
   const displayTitle = open ? title : snapshot.title || title;
   const displayMessage = open ? message : snapshot.message || message;
   const displayConfirmLabel = open ? confirmLabel : snapshot.confirmLabel || confirmLabel;
   const displayConfirmVariant = open ? confirmVariant : snapshot.confirmVariant || confirmVariant;
 
+  const handleConfirmClick = async (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    if (busy) return;
+    try {
+      const ret = onConfirm();
+      if (ret && typeof (ret as Promise<void>).then === 'function') {
+        setSubmitting(true);
+        await ret;
+        setSubmitting(false);
+      }
+    } catch {
+      setSubmitting(false);
+    }
+  };
+
   return (
-    <AlertDialog.Root open={open} onOpenChange={(isOpen) => { if (!isOpen && !loading) onClose(); }}>
+    <AlertDialog.Root open={open} onOpenChange={(isOpen) => { if (!isOpen && !busy) onClose(); }}>
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="anim-overlay fixed inset-0 z-[1010] bg-[var(--scrim)] backdrop-blur-[2px]" />
         <AlertDialog.Content
-          className="anim-modal fixed left-1/2 top-1/2 z-[1011] w-[92vw] max-w-[440px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[28px] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-overlay)] outline-none dark:ring-1 dark:ring-white/[0.08]"
+          className="anim-modal-center fixed left-1/2 top-1/2 z-[1011] w-[92vw] max-w-[440px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[28px] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-overlay)] outline-none dark:ring-1 dark:ring-white/[0.08]"
         >
           <div className="flex items-start gap-3.5">
             <div
@@ -84,18 +111,16 @@ export default function ConfirmDialog({
 
           <div className="mt-6 flex items-center justify-end gap-2.5">
             <AlertDialog.Cancel asChild>
-              <Button variant="secondary" onClick={onClose} disabled={loading}>
+              <Button type="button" variant="secondary" onClick={onClose} disabled={busy}>
                 取消
               </Button>
             </AlertDialog.Cancel>
             <AlertDialog.Action asChild>
               <Button
-                variant={displayConfirmVariant === 'danger' ? 'danger-outline' : 'primary'}
-                onClick={(e) => {
-                  e.preventDefault();
-                  onConfirm();
-                }}
-                loading={loading}
+                type="button"
+                variant={displayConfirmVariant === 'danger' ? 'danger' : 'primary'}
+                onClick={handleConfirmClick}
+                loading={busy}
               >
                 {displayConfirmLabel}
               </Button>

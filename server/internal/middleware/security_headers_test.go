@@ -66,7 +66,22 @@ func TestSecurityHeaders_GlobalAndNoStore(t *testing.T) {
 		t.Fatalf("/api/oauth/authorize 缺少 Cache-Control: no-store")
 	}
 
+	// 3b. 未受信直连对端伪造 X-Forwarded-Proto: https 时不应下发 HSTS。
+	SetTrustedProxies(nil)
+	reqUntrustedProxy := httptest.NewRequest(http.MethodGet, "http://sso.example.com/api/user/profile", nil)
+	reqUntrustedProxy.RemoteAddr = "203.0.113.10:12345"
+	reqUntrustedProxy.Header.Set("X-Forwarded-Proto", "https")
+	recUntrusted := httptest.NewRecorder()
+	wrapped.ServeHTTP(recUntrusted, reqUntrustedProxy)
+	if recUntrusted.Header().Get("Strict-Transport-Security") != "" {
+		t.Fatalf("未受信代理伪造 X-Forwarded-Proto 不应下发 HSTS，实际 %q", recUntrusted.Header().Get("Strict-Transport-Security"))
+	}
+
+	// 3c. 可信反向代理转发 HTTPS 请求应注入 HSTS。
+	SetTrustedProxies([]string{"127.0.0.1/32"})
+	t.Cleanup(func() { SetTrustedProxies(nil) })
 	reqProxyHTTPS := httptest.NewRequest(http.MethodGet, "http://sso.example.com/api/user/profile", nil)
+	reqProxyHTTPS.RemoteAddr = "127.0.0.1:43210"
 	reqProxyHTTPS.Header.Set("X-Forwarded-Proto", "https")
 	recProxyHTTPS := httptest.NewRecorder()
 	wrapped.ServeHTTP(recProxyHTTPS, reqProxyHTTPS)

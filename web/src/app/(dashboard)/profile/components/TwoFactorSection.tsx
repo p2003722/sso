@@ -766,10 +766,15 @@ export default function TwoFactorSection({
             </Button>
             <Button
               type="button"
-              variant="danger-outline"
+              variant="danger"
               onClick={() => handleDisable2FA()}
               loading={twoFactorDisableLoading}
-              disabled={!twoFactorDisableCode || twoFactorDisableCode.length !== 6 || twoFactorDisableLoading}
+              disabled={
+                twoFactorDisableLoading ||
+                (hasPassword && !twoFactorDisablePassword.trim()) ||
+                !twoFactorDisableCode.trim() ||
+                (twoFactorDisableCode.trim().length !== 6 && twoFactorDisableCode.trim().length !== 8)
+              }
             >
               确认关闭
             </Button>

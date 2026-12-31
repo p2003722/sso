@@ -172,16 +172,16 @@ func rememberPortalSessionInSlots(
 	newSession *database.Session,
 	expiry time.Duration,
 ) {
-	if newSession == nil || strings.TrimSpace(newSession.TokenHash) == "" {
+	if newSession == nil || strings.TrimSpace(newSession.RawToken) == "" {
 		return
 	}
 	existing := readAccountSlotTokens(r, cfg)
 	next := make([]string, 0, maxBrowserAccountSlots)
-	next = append(next, newSession.TokenHash)
+	next = append(next, newSession.RawToken)
 
 	now := time.Now()
 	for _, tok := range existing {
-		if tok == newSession.TokenHash {
+		if tok == newSession.RawToken {
 			continue
 		}
 		if db != nil {
@@ -204,7 +204,7 @@ func rememberPortalSessionInSlots(
 		}
 	}
 
-	setSessionCookie(w, r, newSession.TokenHash, expiry)
+	setSessionCookie(w, r, newSession.RawToken, expiry)
 	writeAccountSlotTokens(w, r, cfg, next, expiry)
 }
 

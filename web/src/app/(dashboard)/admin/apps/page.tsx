@@ -23,7 +23,7 @@ import AvatarCropper from '@/components/ui/AvatarCropper';
 import AuditLogDetailModal from '@/components/audit/AuditLogDetailModal';
 import { Icon } from '@iconify/react';
 import { formatTime, formatProviderName } from '@/lib/utils';
-import { AUDIT_ACTION_LABELS, formatAuditActionLabel } from '@/lib/audit-labels';
+import { AUDIT_ACTION_LABELS, formatAuditActionLabel, getAuditActionBadge } from '@/lib/audit-labels';
 import { pageAfterDelete } from '@/lib/pagination';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
@@ -82,84 +82,6 @@ interface LogEntry {
   metadata: string;
   created_at: string;
 }
-
-const actionTypeBadge: Record<string, 'default' | 'success' | 'warning' | 'error' | 'primary'> = {
-  login: 'success',
-  login_failed: 'error',
-  login_code: 'success',
-  logout: 'default',
-  register: 'primary',
-  social_login: 'success',
-  social_link: 'primary',
-  social_unlink: 'warning',
-  app_create: 'primary',
-  app_update: 'default',
-  app_delete: 'error',
-  user_enable: 'success',
-  user_disable: 'error',
-  upload_ip2region_db: 'warning',
-  update_social_config: 'warning',
-  admin_test_sms: 'default',
-  admin_test_smtp: 'default',
-  bind_email: 'primary',
-  unbind_email: 'error',
-  bind_phone: 'primary',
-  unbind_phone: 'error',
-  update_password: 'warning',
-  cancel_account: 'error',
-  recover_account: 'success',
-  update_system_settings: 'warning',
-  admin_unbind_social: 'error',
-  admin_unbind_email: 'error',
-  admin_unbind_phone: 'error',
-  admin_delete_user: 'error',
-  admin_reset_2fa: 'error',
-  admin_unbind_totp: 'error',
-  admin_revoke_session: 'error',
-  admin_revoke_app_sessions: 'error',
-  admin_generate_password_reset_code: 'warning',
-  reset_password_by_admin_code: 'warning',
-  relay_login: 'success',
-  relay_login_approve: 'warning',
-  relay_login_deny: 'warning',
-  login_2fa: 'success',
-  login_2fa_failed: 'error',
-  enable_2fa: 'success',
-  disable_2fa: 'error',
-  update_2fa_mode: 'warning',
-  revoke_other_sessions: 'warning',
-  revoke_app_sessions: 'warning',
-  unbind_totp: 'error',
-  bind_passkey: 'primary',
-  login_passkey: 'success',
-  unbind_passkey: 'error',
-  security_verify_passkey: 'success',
-  login_2fa_passkey: 'success',
-  social_bind_passkey: 'success',
-  social_bind_exist: 'success',
-  social_bind_new: 'success',
-  app_authorize: 'primary',
-  app_login: 'success',
-  miniapp_login: 'success',
-  miniapp_auto_register: 'primary',
-  bind_phone_miniapp: 'primary',
-  update_app_miniapp_credentials: 'warning',
-  app_unauthorize: 'warning',
-  admin_unbind_passkey: 'error',
-  session_auto_revoke: 'warning',
-  device_flow_approve: 'success',
-  device_flow_deny: 'warning',
-  device_flow_token: 'success',
-  agent_delegation_request: 'primary',
-  agent_delegation_approve: 'success',
-  agent_delegation_deny: 'warning',
-  agent_delegation_consume: 'success',
-  ai_assistant_chat: 'default',
-  ai_assistant_disable_user: 'error',
-  ai_assistant_enable_user: 'success',
-  ai_assistant_revoke_sessions: 'warning',
-  dynamic_client_register: 'primary',
-};
 
 function getActionDescription(log: LogEntry) {
   const name = log.user?.display_name || log.user?.username || `用户 (${log.user_id.slice(0, 8)})`;
@@ -521,9 +443,10 @@ export default function AdminAppsPage() {
   const [selectedUser, setSelectedUser] = useState<AuthorizedUser | null>(null);
   const [selectedLog, setSelectedLog] = useState<LogEntry | null>(null);
 
-  // Pagination states
+  // Pagination & Search states
+  const [searchQuery, setSearchQuery] = useState('');
   const [appsPage, setAppsPage] = useState(1);
-  const appsPageSize = 5;
+  const [appsPageSize, setAppsPageSize] = useState(5);
 
   const [usersPage, setUsersPage] = useState(1);
   const usersPageSize = 5;
@@ -532,7 +455,52 @@ export default function AdminAppsPage() {
   const logsPageSize = 5;
 
   const [userLogsPage, setUserLogsPage] = useState(1);
+  const [selectedUserLogs, setSelectedUserLogs] = useState<LogEntry[]>([]);
+  const [selectedUserLogsTotal, setSelectedUserLogsTotal] = useState(0);
+  const [loadedUserLogsKey, setLoadedUserLogsKey] = useState('');
   const userLogsPageSize = 5;
+  const activeUserLogsKey =
+    selectedUser && dashboardApp
+      ? `${dashboardApp.id}:${selectedUser.user_id}:${userLogsPage}`
+      : '';
+  const selectedUserLogsLoading =
+    Boolean(activeUserLogsKey) && loadedUserLogsKey !== activeUserLogsKey;
+
+  useEffect(() => {
+    if (!activeUserLogsKey || !selectedUser || !dashboardApp) {
+      return;
+    }
+    const reqKey = activeUserLogsKey;
+    const ctrl = new AbortController();
+    fetch(
+      `/api/admin/apps/${dashboardApp.id}/logs?user_id=${encodeURIComponent(selectedUser.user_id)}&page=${userLogsPage}&page_size=${userLogsPageSize}`,
+      { credentials: 'include', signal: ctrl.signal },
+    )
+      .then(async (res) => {
+        if (!res.ok) {
+          if (!ctrl.signal.aborted) {
+            setSelectedUserLogs([]);
+            setSelectedUserLogsTotal(0);
+            setLoadedUserLogsKey(reqKey);
+          }
+          return;
+        }
+        const data = await res.json();
+        if (!ctrl.signal.aborted) {
+          setSelectedUserLogs(Array.isArray(data.logs) ? data.logs : []);
+          setSelectedUserLogsTotal(typeof data.total === 'number' ? data.total : 0);
+          setLoadedUserLogsKey(reqKey);
+        }
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) {
+          setSelectedUserLogs([]);
+          setSelectedUserLogsTotal(0);
+          setLoadedUserLogsKey(reqKey);
+        }
+      });
+    return () => ctrl.abort();
+  }, [activeUserLogsKey, selectedUser, dashboardApp, userLogsPage]);
 
   // Cropper & Logo upload states
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -612,10 +580,12 @@ export default function AdminAppsPage() {
         const data = await res.json();
         setApps(data.applications || []);
       } else if (res.status === 401) {
-        router.replace('/login?redirect=%2Fadmin%2Fapps');
+        return;
       } else if (res.status === 403) {
         showToast('无权限访问应用管理', 'error');
         router.replace('/home');
+      } else {
+        showToast('加载应用列表失败，请稍后重试', 'error');
       }
     } catch {
       // error handled silently
@@ -665,6 +635,16 @@ export default function AdminAppsPage() {
   }, [fetchApps]);
 
   useEffect(() => {
+    const onPullRefresh = (event: Event) => {
+      event.preventDefault();
+      const done = (event as CustomEvent<{ done?: () => void }>).detail?.done;
+      void fetchApps().finally(() => done?.());
+    };
+    window.addEventListener('sso:pull-refresh', onPullRefresh);
+    return () => window.removeEventListener('sso:pull-refresh', onPullRefresh);
+  }, [fetchApps]);
+
+  useEffect(() => {
     if (!dashboardApp) return;
     const timer = setTimeout(() => {
       if (activeTab === 'users') {
@@ -702,7 +682,9 @@ export default function AdminAppsPage() {
       const reader = new FileReader();
       reader.addEventListener('load', () => {
         setCropImageSrc(reader.result?.toString() || '');
-        setShowCropModal(true);
+        if (uploadTarget === 'list') {
+          setShowCropModal(true);
+        }
       });
       reader.readAsDataURL(file);
     }
@@ -714,6 +696,7 @@ export default function AdminAppsPage() {
   const handleCropComplete = async (croppedBlob: Blob) => {
     setUploadingLogo(true);
     setShowCropModal(false);
+    setCropImageSrc('');
     
     try {
       const formData = new FormData();
@@ -733,7 +716,8 @@ export default function AdminAppsPage() {
         } else if (uploadTarget === 'edit' && editingApp) {
           setEditingApp(prev => prev ? { ...prev, logo_url: uploadedUrl } : prev);
         } else if (uploadTarget === 'list' && listAppIdForLogo) {
-          handleUpdateListAppLogo(listAppIdForLogo, uploadedUrl);
+          await handleUpdateListAppLogo(listAppIdForLogo, uploadedUrl);
+          return;
         }
         showToast('图片上传成功', 'success');
       } else {
@@ -1141,8 +1125,17 @@ export default function AdminAppsPage() {
     );
   }
 
-  // Card Pagination math
-  const paginatedApps = apps.slice((appsPage - 1) * appsPageSize, appsPage * appsPageSize);
+  // Search & Card Pagination math
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredApps = normalizedQuery
+    ? apps.filter(
+        (app) =>
+          app.name.toLowerCase().includes(normalizedQuery) ||
+          app.client_id.toLowerCase().includes(normalizedQuery) ||
+          (app.homepage_url || '').toLowerCase().includes(normalizedQuery),
+      )
+    : apps;
+  const paginatedApps = filteredApps.slice((appsPage - 1) * appsPageSize, appsPage * appsPageSize);
 
   // Users Tab Pagination math
   const paginatedUsers = authorizedUsers.slice((usersPage - 1) * usersPageSize, usersPage * usersPageSize);
@@ -1150,11 +1143,13 @@ export default function AdminAppsPage() {
   // App Logs Tab Pagination math
   const paginatedLogs = appLogs;
 
-  // User details logs list filtering & pagination math
-  const userFilteredLogs = selectedUser
-    ? appLogs.filter((log) => log.user_id === selectedUser.user_id)
-    : [];
-  const paginatedUserLogs = userFilteredLogs.slice((userLogsPage - 1) * userLogsPageSize, userLogsPage * userLogsPageSize);
+  // User details logs list filtering & pagination math (已改为后端独立按 user_id 查询分页)
+  const effectiveSelectedUserLogs =
+    activeUserLogsKey && loadedUserLogsKey === activeUserLogsKey ? selectedUserLogs : [];
+  const effectiveSelectedUserLogsTotal =
+    activeUserLogsKey && loadedUserLogsKey === activeUserLogsKey ? selectedUserLogsTotal : 0;
+  const userFilteredLogs = effectiveSelectedUserLogs;
+  const paginatedUserLogs = effectiveSelectedUserLogs;
 
   return (
     <div className="flex flex-col gap-5">
@@ -1163,7 +1158,7 @@ export default function AdminAppsPage() {
         <div className="flex flex-wrap items-center justify-between gap-3 pb-1">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <MobileBackButton />
+              <MobileBackButton href="/admin" />
               <h1 className="truncate text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
                 应用生态管理
               </h1>
@@ -1205,15 +1200,40 @@ export default function AdminAppsPage() {
         />
       </ModulesPortal>
 
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="w-full max-w-[340px]">
+          <Input
+            placeholder="搜索应用名称、Client ID 或主页…"
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setAppsPage(1);
+            }}
+            icon="lucide:search"
+          />
+        </div>
+        {searchQuery.trim() && (
+          <div className="flex items-center gap-2 text-[12.5px] text-[var(--ink-3)]">
+            <span>匹配 {filteredApps.length} / {apps.length} 个应用</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setSearchQuery('');
+                setAppsPage(1);
+              }}
+            >
+              清空筛选
+            </Button>
+          </div>
+        )}
+      </div>
+
       <div className="flex flex-col gap-3">
         {paginatedApps.map((app) => (
           <Card
             key={app.id}
-            onClick={() => {
-              setDashboardApp(app);
-              setActiveTab('users');
-            }}
-            variant="interactive"
             padding="sm"
             className="p-5 transition-colors hover:border-[var(--border-strong)]"
           >
@@ -1225,8 +1245,7 @@ export default function AdminAppsPage() {
                   aria-label={`上传 ${app.name} 应用图标`}
                   disabled={uploadingLogo}
                   className="relative h-[52px] w-[52px] shrink-0 cursor-pointer overflow-hidden rounded-[var(--rad-sm)] border-0 bg-transparent p-0 transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-70"
-                  onClick={(e) => {
-                    e.stopPropagation();
+                  onClick={() => {
                     if (!uploadingLogo) triggerListLogoUpload(app.id);
                   }}
                   title="点击上传应用图标"
@@ -1242,7 +1261,16 @@ export default function AdminAppsPage() {
 
                 <div className="min-w-0 flex-1">
                   <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                    <h3 className="text-[16px] font-semibold text-[var(--ink-1)]">{app.name}</h3>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDashboardApp(app);
+                        setActiveTab('users');
+                      }}
+                      className="cursor-pointer border-0 bg-transparent p-0 text-left text-[16px] font-semibold text-[var(--ink-1)] transition-colors hover:text-[var(--accent)]"
+                    >
+                      {app.name}
+                    </button>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {renderAppTypeBadge(app.app_type)}
                       {renderSessionModeBadge(app.session_mode, app.max_app_sessions_per_user)}
@@ -1306,7 +1334,18 @@ export default function AdminAppsPage() {
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setDashboardApp(app);
+                    setActiveTab('users');
+                  }}
+                >
+                  详情
+                </Button>
                 <Button
                   type="button"
                   variant="ghost"
@@ -1348,24 +1387,42 @@ export default function AdminAppsPage() {
           </Card>
         ))}
 
-        {apps.length === 0 && (
+        {filteredApps.length === 0 && (
           <Card padding="lg">
             <EmptyState
               size="lg"
-              title="还没有接入应用"
-              description="注册 OAuth 2.0 / OIDC 客户端后，您的应用即可接入单点登录、令牌签发与单点登出。"
+              title={searchQuery.trim() ? '未找到匹配的应用' : '还没有接入应用'}
+              description={
+                searchQuery.trim()
+                  ? '请尝试更换应用名称或 Client ID 关键词后重新筛选。'
+                  : '注册 OAuth 2.0 / OIDC 客户端后，您的应用即可接入单点登录、令牌签发与单点登出。'
+              }
               action={
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    setCreatedResult(null);
-                    setShowModal(true);
-                  }}
-                >
-                  注册第一个应用
-                </Button>
+                searchQuery.trim() ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setAppsPage(1);
+                    }}
+                  >
+                    清空筛选
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      setCreatedResult(null);
+                      setShowModal(true);
+                    }}
+                  >
+                    注册第一个应用
+                  </Button>
+                )
               }
             />
           </Card>
@@ -1373,12 +1430,16 @@ export default function AdminAppsPage() {
       </div>
 
       {/* Main Apps Pagination */}
-      {apps.length > appsPageSize && (
+      {filteredApps.length > 0 && (
         <Pagination
           page={appsPage}
-          total={apps.length}
+          total={filteredApps.length}
           pageSize={appsPageSize}
           onPageChange={setAppsPage}
+          onPageSizeChange={(size) => {
+            setAppsPageSize(size);
+            setAppsPage(1);
+          }}
           showPageNumbers={false}
           unitLabel="个应用"
         />
@@ -1554,7 +1615,7 @@ export default function AdminAppsPage() {
                             </div>
                           </td>
                           <td className="whitespace-nowrap px-3.5 py-3">
-                            <Badge variant={actionTypeBadge[log.action] || 'default'}>
+                            <Badge variant={getAuditActionBadge(log.action)}>
                               {formatAuditActionLabel(log.action, log.metadata)}
                             </Badge>
                           </td>
@@ -1680,7 +1741,7 @@ export default function AdminAppsPage() {
                           {formatTime(log.created_at)}
                         </td>
                         <td className="whitespace-nowrap px-2.5 py-2">
-                          <Badge variant={actionTypeBadge[log.action] || 'default'}>
+                          <Badge variant={getAuditActionBadge(log.action)}>
                             {formatAuditActionLabel(log.action, log.metadata)}
                           </Badge>
                         </td>
@@ -1688,7 +1749,14 @@ export default function AdminAppsPage() {
                         <td className="tnum px-2.5 py-2 font-mono text-[var(--ink-2)]">{log.ip_address || '—'}</td>
                       </tr>
                     ))}
-                    {userFilteredLogs.length === 0 && (
+                    {selectedUserLogsLoading && (
+                      <tr>
+                        <td colSpan={4} className="px-3 py-4 text-center text-[var(--ink-3)]">
+                          正在加载审计轨迹…
+                        </td>
+                      </tr>
+                    )}
+                    {!selectedUserLogsLoading && userFilteredLogs.length === 0 && (
                       <tr>
                         <td colSpan={4} className="px-3 py-2 text-center text-[var(--ink-3)]">
                           <EmptyState size="sm" title="暂无相关日志轨迹" />
@@ -1699,10 +1767,10 @@ export default function AdminAppsPage() {
                 </table>
               </div>
 
-              {userFilteredLogs.length > userLogsPageSize && (
+              {effectiveSelectedUserLogsTotal > userLogsPageSize && (
                 <Pagination
                   page={userLogsPage}
-                  total={userFilteredLogs.length}
+                  total={effectiveSelectedUserLogsTotal}
                   pageSize={userLogsPageSize}
                   onPageChange={setUserLogsPage}
                   showPageNumbers={false}
@@ -1724,19 +1792,30 @@ export default function AdminAppsPage() {
         open={selectedLog !== null}
         onClose={() => setSelectedLog(null)}
         log={selectedLog}
-        badgeVariant={selectedLog ? actionTypeBadge[selectedLog.action] || 'default' : 'default'}
+        badgeVariant={selectedLog ? getAuditActionBadge(selectedLog.action) : 'default'}
         description={selectedLog ? getActionDescription(selectedLog) : undefined}
       />
 
       {/* Create App Modal */}
       <Modal
         open={showModal}
-        onClose={() => setShowModal(false)}
+        onClose={() => {
+          setShowModal(false);
+          if (uploadTarget === 'new') setCropImageSrc('');
+        }}
         title="注册新应用"
         size="md"
         preventCloseOnOverlayClick={true}
       >
-        {!createdResult ? (
+        {!createdResult && uploadTarget === 'new' && cropImageSrc ? (
+          <AvatarCropper
+            inline
+            title="裁剪应用图标"
+            imageSrc={cropImageSrc}
+            onClose={() => setCropImageSrc('')}
+            onCrop={handleCropComplete}
+          />
+        ) : !createdResult ? (
           <div className="flex flex-col gap-4">
             <div className="flex items-center gap-4 rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)]/60 p-3.5">
               <AppLogo src={newApp.logo_url} name={newApp.name || '应用'} size="lg" />
@@ -2116,12 +2195,23 @@ export default function AdminAppsPage() {
       {/* Edit App Modal */}
       <Modal
         open={editingApp !== null}
-        onClose={() => setEditingApp(null)}
+        onClose={() => {
+          setEditingApp(null);
+          if (uploadTarget === 'edit') setCropImageSrc('');
+        }}
         title="编辑应用"
         size="md"
         preventCloseOnOverlayClick={true}
       >
-        {editingApp && (
+        {editingApp && uploadTarget === 'edit' && cropImageSrc ? (
+          <AvatarCropper
+            inline
+            title="裁剪应用图标"
+            imageSrc={cropImageSrc}
+            onClose={() => setCropImageSrc('')}
+            onCrop={handleCropComplete}
+          />
+        ) : editingApp && (
           <div className="flex flex-col gap-4">
             <div className="flex items-center gap-4 rounded-[var(--rad-sm)] border border-[var(--border-hairline)] bg-[var(--bg-sunken)]/60 p-3.5">
               <AppLogo src={editingApp.logo_url} name={editingApp.name || '应用'} size="lg" />
@@ -2528,6 +2618,7 @@ export default function AdminAppsPage() {
         onClose={() => setShowCropModal(false)}
         imageSrc={cropImageSrc}
         onCrop={handleCropComplete}
+        title="裁剪应用图标"
       />
     </div>
   );

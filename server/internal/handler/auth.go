@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -164,10 +165,13 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 
 	h.authService.LogAudit(user.ID, "register", ExtractIP(r), r.UserAgent(), nil)
 
-	// Send registration verification email if email is provided
-	if req.Email != "" {
+	// Send registration verification email if email is provided and SMTP is configured
+	emailVerificationSent := req.Email != "" && h.emailService.IsConfigured()
+	if emailVerificationSent {
 		go func() {
-			_ = h.emailService.SendVerificationCode(req.Email, "email_register_verify")
+			if err := h.emailService.SendVerificationCode(req.Email, "email_register_verify"); err != nil {
+				log.Printf("[EMAIL] 注册验证邮件异步发送失败: %v", err)
+			}
 		}()
 	}
 
@@ -183,14 +187,14 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 			"user":    user,
 		}
 		if req.Email != "" {
-			resp["email_verification_sent"] = true
+			resp["email_verification_sent"] = emailVerificationSent
 		}
 		writeJSON(w, http.StatusCreated, resp)
 		return
 	}
 
 	// Generate JWT access token
-	accessToken, err := h.tokenService.GenerateAccessToken(loggedInUser, session.TokenHash, "")
+	accessToken, err := h.tokenService.GenerateAccessToken(loggedInUser, session.ID, "")
 	if err != nil {
 		writeJSON(w, http.StatusCreated, map[string]interface{}{
 			"message": "注册成功",
@@ -215,7 +219,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		"app_auth_flow": isAppFlow,
 	}
 	if req.Email != "" {
-		resp["email_verification_sent"] = true
+		resp["email_verification_sent"] = emailVerificationSent
 	}
 	writeJSON(w, http.StatusCreated, resp)
 }
@@ -376,7 +380,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Generate JWT access token
-	accessToken, err := h.tokenService.GenerateAccessToken(user, session.TokenHash, "")
+	accessToken, err := h.tokenService.GenerateAccessToken(user, session.ID, "")
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "会话凭证生成失败"})
 		return
@@ -582,7 +586,7 @@ func (h *AuthHandler) LoginWithCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	accessToken, err := h.tokenService.GenerateAccessToken(user, session.TokenHash, "")
+	accessToken, err := h.tokenService.GenerateAccessToken(user, session.ID, "")
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "会话凭证生成失败"})
 		return
@@ -604,6 +608,24 @@ func (h *AuthHandler) LoginWithCode(w http.ResponseWriter, r *http.Request) {
 		"session_id":    session.ID,
 		"app_auth_flow": isAppFlow,
 	})
+}
+
+func writeSendCodeError(w http.ResponseWriter, err error) {
+	msg := sanitizeError(err)
+	switch {
+	case errors.Is(err, service.ErrSMSNotConfigured), errors.Is(err, service.ErrEmailNotConfigured):
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": msg})
+	case strings.Contains(err.Error(), "频繁"):
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": msg})
+	case errors.Is(err, service.ErrInvalidEmailTarget),
+		strings.Contains(err.Error(), "格式"),
+		strings.Contains(err.Error(), "无效"),
+		strings.Contains(err.Error(), "未绑定"),
+		strings.Contains(err.Error(), "未满"):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
+	default:
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": msg})
+	}
 }
 
 // SendCode handles POST /api/auth/send-code.
@@ -674,11 +696,7 @@ func (h *AuthHandler) SendCode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
-		if strings.Contains(err.Error(), "频繁") {
-			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": sanitizeError(err)})
-		} else {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": sanitizeError(err)})
-		}
+		writeSendCodeError(w, err)
 		return
 	}
 
@@ -990,16 +1008,21 @@ func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// getOrigin extracts the origin (scheme + host) of a URI
+// getOrigin extracts the origin (scheme + host) of an HTTP(S) URI.
 func getOrigin(uriStr string) string {
 	u, err := url.Parse(uriStr)
 	if err != nil {
 		return ""
 	}
-	return fmt.Sprintf("%s://%s", u.Scheme, u.Host)
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.Host == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s://%s", scheme, strings.ToLower(u.Host))
 }
 
-// validatePostLogoutRedirectURI 校验登出回跳地址（支持 HTTP(S) Origin 匹配、精确匹配及自定义 App Scheme）。
+// validatePostLogoutRedirectURI 校验登出回跳地址（仅允许 HTTP(S) Origin 匹配、精确匹配及已登记自定义 App Scheme）。
+// 指定 clientID 时仅校验该应用与前端门户本身，不回落扫描全表，并排除动态注册客户端。
 func (h *AuthHandler) validatePostLogoutRedirectURI(uri string, clientID string) bool {
 	if uri == "" {
 		return false
@@ -1013,6 +1036,14 @@ func (h *AuthHandler) validatePostLogoutRedirectURI(uri string, clientID string)
 	isCustom := isCustomAppScheme(uri)
 	if !isCustom && targetOrigin == "" {
 		return false
+	}
+
+	// 允许跳回前端门户自身 Origin
+	if !isCustom && targetOrigin != "" {
+		frontendURL := database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL)
+		if frontendOrigin := getOrigin(frontendURL); frontendOrigin != "" && targetOrigin == frontendOrigin {
+			return true
+		}
 	}
 
 	matchesRegistered := func(urisJSON string) bool {
@@ -1040,14 +1071,13 @@ func (h *AuthHandler) validatePostLogoutRedirectURI(uri string, clientID string)
 	if clientID != "" {
 		var app database.Application
 		if err := h.db.Where("client_id = ?", clientID).First(&app).Error; err == nil {
-			if matchesRegistered(app.RedirectURIs) {
-				return true
-			}
+			return matchesRegistered(app.RedirectURIs)
 		}
+		return false
 	}
 
 	var apps []database.Application
-	if err := h.db.Find(&apps).Error; err == nil {
+	if err := h.db.Where("is_dynamic = ?", false).Find(&apps).Error; err == nil {
 		for _, app := range apps {
 			if matchesRegistered(app.RedirectURIs) {
 				return true
@@ -1278,7 +1308,7 @@ func (h *AuthHandler) RecoverAccount(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Generate JWT access token
-	accessToken, err := h.tokenService.GenerateAccessToken(user, session.TokenHash, "")
+	accessToken, err := h.tokenService.GenerateAccessToken(user, session.ID, "")
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "会话凭证生成失败"})
 		return
@@ -1437,7 +1467,7 @@ func (h *AuthHandler) SendForgotPasswordCode(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		if err := h.smsService.SendVerificationCode(user.Phone, "reset_sms"); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeError(err)})
+			writeSendCodeError(w, err)
 			return
 		}
 	} else if req.Method == "email" {
@@ -1450,7 +1480,7 @@ func (h *AuthHandler) SendForgotPasswordCode(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		if err := h.emailService.SendVerificationCode(user.Email, "reset_email"); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeError(err)})
+			writeSendCodeError(w, err)
 			return
 		}
 	} else {
@@ -1614,7 +1644,7 @@ func (h *AuthHandler) Verify2FA(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Generate JWT access token
-	accessToken, err := h.tokenService.GenerateAccessToken(user, session.TokenHash, "")
+	accessToken, err := h.tokenService.GenerateAccessToken(user, session.ID, "")
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "会话凭证生成失败"})
 		return
@@ -1775,7 +1805,7 @@ func (h *AuthHandler) Confirm2FASetup(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Generate JWT access token
-		accessToken, err := h.tokenService.GenerateAccessToken(user, session.TokenHash, "")
+		accessToken, err := h.tokenService.GenerateAccessToken(user, session.ID, "")
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "会话凭证生成失败"})
 			return
@@ -1889,7 +1919,7 @@ func (h *AuthHandler) ConfirmPhone2FASetup(w http.ResponseWriter, r *http.Reques
 			return
 		}
 
-		accessToken, err := h.tokenService.GenerateAccessToken(&user, session.TokenHash, "")
+		accessToken, err := h.tokenService.GenerateAccessToken(&user, session.ID, "")
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "会话凭证生成失败"})
 			return
@@ -2002,7 +2032,7 @@ func (h *AuthHandler) ConfirmEmail2FASetup(w http.ResponseWriter, r *http.Reques
 			return
 		}
 
-		accessToken, err := h.tokenService.GenerateAccessToken(&user, session.TokenHash, "")
+		accessToken, err := h.tokenService.GenerateAccessToken(&user, session.ID, "")
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "会话凭证生成失败"})
 			return
@@ -2198,7 +2228,7 @@ func (h *AuthHandler) Send2FACode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := h.smsService.SendVerificationCode(user.Phone, "2fa_sms"); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeError(err)})
+			writeSendCodeError(w, err)
 			return
 		}
 	} else if req.Method == "email" {
@@ -2211,7 +2241,7 @@ func (h *AuthHandler) Send2FACode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := h.emailService.SendVerificationCode(user.Email, "2fa_email"); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeError(err)})
+			writeSendCodeError(w, err)
 			return
 		}
 	} else {
@@ -2284,7 +2314,7 @@ func (h *AuthHandler) Enable2FA(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "会话创建失败"})
 			return
 		}
-		accessToken, err := h.tokenService.GenerateAccessToken(&user, session.TokenHash, "")
+		accessToken, err := h.tokenService.GenerateAccessToken(&user, session.ID, "")
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Token 生成失败"})
 			return

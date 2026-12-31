@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,6 +48,28 @@ func (h *AdminHandler) SetEmailService(s *service.EmailService) {
 	h.emailService = s
 }
 
+// Health 健康检查端点（带 2 秒真实数据库探活，用于及时暴露连接阻塞或死锁）。
+func (h *AdminHandler) Health(w http.ResponseWriter, r *http.Request) {
+	if h == nil || h.db == nil {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	var one int
+	if err := h.db.WithContext(ctx).Raw("SELECT 1").Scan(&one).Error; err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"status": "degraded",
+			"db":     "error",
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status": "ok",
+		"db":     "ok",
+	})
+}
+
 // NewAdminHandler creates a new AdminHandler.
 func NewAdminHandler(
 	userService *service.UserService,
@@ -78,8 +101,10 @@ func (h *AdminHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 		page = 1
 	}
 	pageSize, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
-	if pageSize < 1 || pageSize > 100 {
+	if pageSize < 1 {
 		pageSize = 20
+	} else if pageSize > 100 {
+		pageSize = 100
 	}
 
 	users, total, err := h.userService.ListUsers(search, page, pageSize)
@@ -368,6 +393,21 @@ func (h *AdminHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 		if err := tx.Where("user_id = ?", userID).Delete(&database.UserPasskey{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("user_id = ?", userID).Delete(&database.PasswordHistory{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", userID).Delete(&database.PasswordResetToken{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", userID).Delete(&database.DeviceCode{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", userID).Delete(&database.AgentDelegation{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", userID).Delete(&database.LoginRelay{}).Error; err != nil {
+			return err
+		}
 		// Finally delete the user
 		if err := tx.Delete(&user).Error; err != nil {
 			return err
@@ -559,8 +599,10 @@ func (h *AdminHandler) GetAuditLogs(w http.ResponseWriter, r *http.Request) {
 		page = 1
 	}
 	pageSize, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
-	if pageSize < 1 || pageSize > 100 {
+	if pageSize < 1 {
 		pageSize = 20
+	} else if pageSize > 100 {
+		pageSize = 100
 	}
 
 	logs, total, err := h.oauthService.GetAuditLogs(userID, action, page, pageSize)
@@ -579,21 +621,38 @@ func (h *AdminHandler) GetAuditLogs(w http.ResponseWriter, r *http.Request) {
 
 // GetStats handles GET /api/admin/stats.
 func (h *AdminHandler) GetStats(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+
 	var totalUsers int64
-	h.db.Model(&database.User{}).Count(&totalUsers)
+	if err := h.db.Model(&database.User{}).Count(&totalUsers).Error; err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "统计用户总数失败"})
+		return
+	}
 
 	var todayUsers int64
-	today := time.Now().Truncate(24 * time.Hour)
-	h.db.Model(&database.User{}).Where("created_at >= ?", today).Count(&todayUsers)
+	if err := h.db.Model(&database.User{}).Where("created_at >= ?", today).Count(&todayUsers).Error; err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "统计今日新增用户失败"})
+		return
+	}
 
 	var activeSessions int64
-	h.db.Model(&database.Session{}).Where("expires_at > ?", time.Now()).Count(&activeSessions)
+	if err := h.db.Model(&database.Session{}).Where("expires_at > ?", now).Count(&activeSessions).Error; err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "统计活跃会话失败"})
+		return
+	}
 
 	var totalApps int64
-	h.db.Model(&database.Application{}).Count(&totalApps)
+	if err := h.db.Model(&database.Application{}).Count(&totalApps).Error; err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "统计应用总数失败"})
+		return
+	}
 
 	var recentLogs []database.AuditLog
-	h.db.Order("created_at DESC").Limit(8).Find(&recentLogs)
+	if err := h.db.Order("created_at DESC").Limit(8).Find(&recentLogs).Error; err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "获取近期日志失败"})
+		return
+	}
 
 	// Enrich logs with user info
 	type enrichedLog struct {
@@ -640,10 +699,14 @@ func (h *AdminHandler) UploadXDB(w http.ResponseWriter, r *http.Request) {
 	_ = rc.SetWriteDeadline(uploadDeadline)
 
 	// Parse multipart form
-	// 官方 ip2region base_full_v4.xdb 已达 ~280MB，上限放宽到 512MB
-	err := r.ParseMultipartForm(512 << 20)
+	// 官方 ip2region base_full_v4.xdb 已达 ~280MB，外层已限 512MB，此处仅使用 32MB 内存缓冲防止 OOM
+	err := r.ParseMultipartForm(32 << 20)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "解析表单数据失败（文件不得超过 512MB）"})
+		if isMaxBytesError(err) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "文件大小超出 512MB 限制"})
+			return
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "解析表单数据失败，请检查上传文件"})
 		return
 	}
 
@@ -676,19 +739,39 @@ func (h *AdminHandler) UploadXDB(w http.ResponseWriter, r *http.Request) {
 	}
 
 	targetPath := filepath.Join(dir, "base_full_"+dbType+".xdb")
-
-	// Write the file
-	out, err := os.OpenFile(targetPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
+	tmpFile, err := os.CreateTemp(dir, "base_full_"+dbType+".*.tmp")
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存文件失败"})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "创建临时文件失败"})
 		return
 	}
-	defer out.Close()
+	tmpPath := tmpFile.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
 
-	_, err = io.Copy(out, file)
-	if err != nil {
+	if _, err := io.Copy(tmpFile, file); err != nil {
+		_ = tmpFile.Close()
+		if isMaxBytesError(err) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "文件大小超出 512MB 限制"})
+			return
+		}
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "写入文件内容失败"})
 		return
+	}
+	if err := tmpFile.Close(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存临时文件失败"})
+		return
+	}
+	if err := os.Rename(tmpPath, targetPath); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "替换 IP 数据库文件失败"})
+		return
+	}
+	cleanupTmp = false
+	if h.ipService != nil {
+		h.ipService.Reload()
 	}
 
 	// Log audit
@@ -1842,13 +1925,19 @@ func (h *AdminHandler) GetAppLogs(w http.ResponseWriter, r *http.Request) {
 		page = 1
 	}
 	pageSize, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
-	if pageSize < 1 || pageSize > 100 {
+	if pageSize < 1 {
 		pageSize = 10
+	} else if pageSize > 100 {
+		pageSize = 100
 	}
+	userIDFilter := strings.TrimSpace(r.URL.Query().Get("user_id"))
 
-	// Count total logs matching client_id
+	// Count total logs matching client_id（可选按 user_id 精准过滤，支撑「用户授权详情」独立审计轨迹）
 	var total int64
 	query := h.db.Model(&database.AuditLog{}).Where("metadata LIKE ?", "%\"client_id\":\""+app.ClientID+"\"%")
+	if userIDFilter != "" {
+		query = query.Where("user_id = ?", userIDFilter)
+	}
 	if err := query.Count(&total).Error; err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "统计日志数量失败"})
 		return
@@ -1953,19 +2042,30 @@ func (h *AdminHandler) UploadAppLogo(w http.ResponseWriter, r *http.Request) {
 	// Limit body size to 2MB
 	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 	if err := r.ParseMultipartForm(2 << 20); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "文件大小超出 2MB 限制"})
+		if isMaxBytesError(err) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "文件大小超出 2MB 限制"})
+			return
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "解析上传文件失败"})
 		return
 	}
 
-	file, header, err := r.FormFile("logo")
+	file, _, err := r.FormFile("logo")
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "未找到上传的文件"})
 		return
 	}
 	defer file.Close()
 
-	// Check content type
-	contentType := header.Header.Get("Content-Type")
+	// 读取文件头魔数校验真实图片类型，防伪造 Content-Type/后缀
+	buf := make([]byte, 512)
+	n, _ := file.Read(buf)
+	detectedType := http.DetectContentType(buf[:n])
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "读取上传文件失败"})
+		return
+	}
+
 	allowedTypes := map[string]string{
 		"image/jpeg": ".jpg",
 		"image/png":  ".png",
@@ -1973,21 +2073,10 @@ func (h *AdminHandler) UploadAppLogo(w http.ResponseWriter, r *http.Request) {
 		"image/webp": ".webp",
 	}
 
-	ext, ok := allowedTypes[contentType]
+	ext, ok := allowedTypes[detectedType]
 	if !ok {
-		origExt := filepath.Ext(header.Filename)
-		if origExt == ".jpg" || origExt == ".jpeg" {
-			ext = ".jpg"
-		} else if origExt == ".png" {
-			ext = ".png"
-		} else if origExt == ".gif" {
-			ext = ".gif"
-		} else if origExt == ".webp" {
-			ext = ".webp"
-		} else {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "仅支持 JPG, PNG, GIF, WEBP 格式图片"})
-			return
-		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "仅支持真实的 JPG、PNG、GIF、WebP 格式图片"})
+		return
 	}
 
 	// Generate filename using UUID

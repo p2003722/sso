@@ -17,5 +17,5 @@ export default function GlobalError({
     throw error;
   }
 
-  return <ErrorFallback error={error} reset={reset} title="出现了错误" />;
+  return <ErrorFallback error={error} reset={reset} title="出现了错误" homeHref="/" />;
 }

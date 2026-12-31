@@ -111,6 +111,14 @@ func remoteIP(r *http.Request) string {
 	return normalizeIP(r.RemoteAddr)
 }
 
+// IsTrustedProxy 判断直连 TCP 对端是否为配置中的可信反向代理。
+func IsTrustedProxy(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	return isTrustedProxy(remoteIP(r))
+}
+
 // isTrustedProxy 判断直连对端是否为可信代理。
 func isTrustedProxy(ipStr string) bool {
 	ip := net.ParseIP(normalizeIP(ipStr))

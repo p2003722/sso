@@ -31,13 +31,8 @@ export default function Toast({
   const mounted = useSyncExternalStore(subscribeNoop, getClientMounted, getServerMounted);
   const onCloseRef = useRef(onClose);
   const toastKey = `${message}::${type}`;
-  const [prevToastKey, setPrevToastKey] = useState(toastKey);
-  const [closing, setClosing] = useState(false);
-
-  if (toastKey !== prevToastKey) {
-    setPrevToastKey(toastKey);
-    setClosing(false);
-  }
+  const [closingKey, setClosingKey] = useState<string | null>(null);
+  const closing = closingKey === toastKey;
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -46,7 +41,7 @@ export default function Toast({
   useEffect(() => {
     if (!mounted || !message || closing || duration <= 0 || !Number.isFinite(duration)) return;
     const timer = window.setTimeout(() => {
-      setClosing(true);
+      setClosingKey(toastKey);
     }, duration);
     return () => {
       window.clearTimeout(timer);
@@ -100,7 +95,7 @@ export default function Toast({
         <button
           type="button"
           aria-label="关闭提示"
-          onClick={() => setClosing(true)}
+          onClick={() => setClosingKey(toastKey)}
           className="ml-1 inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-[var(--snackbar-ink)]/70 transition-colors hover:bg-white/15 hover:text-[var(--snackbar-ink)] dark:hover:bg-black/10"
         >
           <Icon icon="lucide:x" width={14} height={14} aria-hidden="true" />

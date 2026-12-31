@@ -42,6 +42,10 @@ const nextConfig: NextConfig = {
         source: '/:filename([a-zA-Z0-9_-]+\\.txt)',
         destination: `${BACKEND_ORIGIN}/:filename`,
       },
+      {
+        source: '/health',
+        destination: `${BACKEND_ORIGIN}/health`,
+      },
     ];
   },
   async headers() {

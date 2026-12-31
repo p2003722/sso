@@ -15,6 +15,8 @@ import Spinner from '@/components/ui/Spinner';
 import Toast from '@/components/ui/Toast';
 import ProfileSkeleton from '@/components/skeleton/ProfileSkeleton';
 import MobileBackButton from '@/components/layout/MobileBackButton';
+import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
+import { InfoModule, LinksModule } from '@/components/layout/modules';
 import SocialAuthFlowPanel from '@/components/auth/SocialAuthFlowPanel';
 import { GoogleMark, MicrosoftMark, XMark } from '@/components/icons/BrandMarks';
 import { useAuth } from '@/hooks/useAuth';
@@ -174,7 +176,6 @@ export default function ProfilePage() {
     try {
       const profileRes = await fetch('/api/user/profile', { credentials: 'include' });
       if (profileRes.status === 401) {
-        router.replace('/login?redirect=%2Fprofile');
         return;
       }
       if (!profileRes.ok) {
@@ -237,13 +238,23 @@ export default function ProfilePage() {
     } finally {
       setLoading(false);
     }
-  }, [router, userId, showToast]);
+  }, [userId, showToast]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void fetchData();
     }, 0);
     return () => window.clearTimeout(timer);
+  }, [fetchData]);
+
+  useEffect(() => {
+    const onPullRefresh = (event: Event) => {
+      event.preventDefault();
+      const done = (event as CustomEvent<{ done?: () => void }>).detail?.done;
+      void fetchData().finally(() => done?.());
+    };
+    window.addEventListener('sso:pull-refresh', onPullRefresh);
+    return () => window.removeEventListener('sso:pull-refresh', onPullRefresh);
   }, [fetchData]);
 
   // 兼容旧锚点 #sec-login：自动跳转至独立「安全性与登录」页
@@ -553,21 +564,56 @@ export default function ProfilePage() {
   }
 
   return (
-    <div className={initialCache ? 'mx-auto w-full max-w-[700px] pb-8 pt-2' : 'anim-content-reveal mx-auto w-full max-w-[700px] pb-8 pt-2'}>
+    <div className={initialCache ? 'flex w-full flex-col gap-5 pb-8' : 'anim-content-reveal flex w-full flex-col gap-5 pb-8'}>
       {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
 
-      <div className="flex items-center gap-2">
-        <MobileBackButton />
-        <h1 className="text-[clamp(24px,3vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
-          个人信息
-        </h1>
-      </div>
-      <p className="mt-1.5 hidden text-[14px] text-[var(--ink-2)] md:block">
-        管理你在各接入应用中展示的基本资料与联系方式
-      </p>
+      <PageHeadPortal>
+        <div className="pb-1">
+          <div className="flex items-center gap-2">
+            <MobileBackButton />
+            <h1 className="truncate text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
+              个人信息
+            </h1>
+          </div>
+          <p className="mt-1 hidden text-[14px] text-[var(--ink-2)] md:block">
+            管理你在各接入应用中展示的基本资料与联系方式
+          </p>
+        </div>
+      </PageHeadPortal>
+
+      <ModulesPortal>
+        <InfoModule
+          title="资料与隐私说明"
+          items={[
+            {
+              icon: 'lucide:user-check',
+              hue: 'accent',
+              text: <span>头像与昵称将同步展示给已授权的接入应用</span>,
+            },
+            {
+              icon: 'lucide:mail',
+              hue: 'accent',
+              text: <span>邮箱与手机号用于登录找回与安全告警通知</span>,
+            },
+            {
+              icon: 'lucide:link-2',
+              hue: 'warn',
+              text: <span>随时可在下方解绑第三方登录账号</span>,
+            },
+          ]}
+        />
+        <LinksModule
+          title="相关设置"
+          links={[
+            { href: '/security', icon: 'lucide:shield-check', hue: 'accent', label: <span>前往<strong>安全性与登录</strong></span> },
+            { href: '/orders', icon: 'lucide:wallet', hue: 'accent', label: <span>查看<strong>付款与订单</strong></span> },
+            { href: '/authorized-apps', icon: 'lucide:blocks', hue: 'accent', label: <span>管理<strong>关联的应用</strong></span> },
+          ]}
+        />
+      </ModulesPortal>
 
       {/* 分组 1：Google 2026 2px 微缝分段独立白卡（零裸露输入框） */}
-      <div className="m3-seg-list mt-4 md:mt-6">
+      <div className="m3-seg-list">
         {/* 个人资料照片 */}
         <button
           type="button"

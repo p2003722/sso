@@ -229,10 +229,27 @@ func sanitizeError(err error) string {
 	if knownErrors[errMsg] {
 		return errMsg
 	}
-	// Check if the error message contains Chinese characters (likely a predefined safe message)
-	for _, r := range errMsg {
-		if r >= 0x4e00 && r <= 0x9fff {
-			return errMsg
+	// 拦截含底层数据库/网络/上游堆栈特征的错误字符串，避免因附带中文前缀而穿透泄露
+	lower := strings.ToLower(errMsg)
+	unsafeMarkers := []string{
+		"sql logic error", "sqlite", "gorm:", "no such column", "constraint failed",
+		"unique constraint", "dial tcp", "tls:", "eof", "connection refused",
+		"connection reset", "i/o timeout", "context deadline exceeded",
+		"stack trace", "goroutine ", "panic:", "http://", "https://", "status 50",
+		"status 40", "smtp ", "x509:", "record not found",
+	}
+	for _, m := range unsafeMarkers {
+		if strings.Contains(lower, m) {
+			log.Printf("[ERROR] %v", err)
+			return "操作失败，请稍后重试"
+		}
+	}
+	// 仅对简洁、无换行且含中文的业务提示放行
+	if !strings.ContainsAny(errMsg, "\r\n") && len([]rune(errMsg)) <= 80 {
+		for _, r := range errMsg {
+			if r >= 0x4e00 && r <= 0x9fff {
+				return errMsg
+			}
 		}
 	}
 	// Unknown/unsafe error message — log it and return generic response

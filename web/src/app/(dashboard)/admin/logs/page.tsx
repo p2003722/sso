@@ -17,7 +17,7 @@ import Toast from '@/components/ui/Toast';
 import AuditLogDetailModal from '@/components/audit/AuditLogDetailModal';
 import { Icon } from '@iconify/react';
 import { formatProviderName } from '@/lib/utils';
-import { AUDIT_ACTION_LABELS, formatAuditActionLabel } from '@/lib/audit-labels';
+import { AUDIT_ACTION_LABELS, formatAuditActionLabel, getAuditActionBadge } from '@/lib/audit-labels';
 import { peekPrefetched } from '@/lib/prefetch-pool';
 
 interface LogEntry {
@@ -36,86 +36,6 @@ interface LogEntry {
   metadata: string;
   created_at: string;
 }
-
-const actionTypeBadge: Record<string, 'default' | 'success' | 'warning' | 'error' | 'primary'> = {
-  login: 'success',
-  login_failed: 'error',
-  login_code: 'success',
-  logout: 'default',
-  register: 'primary',
-  social_login: 'success',
-  social_link: 'primary',
-  social_unlink: 'warning',
-  app_create: 'primary',
-  app_update: 'default',
-  app_delete: 'error',
-  user_enable: 'success',
-  user_disable: 'error',
-  upload_ip2region_db: 'warning',
-  update_social_config: 'warning',
-  admin_test_sms: 'default',
-  admin_test_smtp: 'default',
-  bind_email: 'primary',
-  unbind_email: 'error',
-  bind_phone: 'primary',
-  unbind_phone: 'error',
-  update_password: 'warning',
-  cancel_account: 'error',
-  recover_account: 'success',
-  update_system_settings: 'warning',
-  admin_unbind_social: 'error',
-  admin_unbind_email: 'error',
-  admin_unbind_phone: 'error',
-  admin_delete_user: 'error',
-  admin_reset_2fa: 'error',
-  login_2fa: 'success',
-  login_2fa_failed: 'error',
-  enable_2fa: 'success',
-  disable_2fa: 'error',
-  update_2fa_mode: 'warning',
-  revoke_other_sessions: 'warning',
-  unbind_totp: 'error',
-  bind_passkey: 'primary',
-  login_passkey: 'success',
-  unbind_passkey: 'error',
-  security_verify_passkey: 'success',
-  login_2fa_passkey: 'success',
-  social_bind_passkey: 'success',
-  social_bind_exist: 'success',
-  social_bind_new: 'success',
-  app_authorize: 'primary',
-  app_login: 'success',
-  miniapp_auto_register: 'primary',
-  bind_phone_miniapp: 'primary',
-  update_app_miniapp_credentials: 'warning',
-  miniapp_login: 'success',
-  miniapp_authorize: 'primary',
-  app_unauthorize: 'warning',
-  admin_unbind_passkey: 'error',
-  admin_unbind_totp: 'error',
-  admin_revoke_session: 'error',
-  admin_revoke_app_sessions: 'error',
-  revoke_app_sessions: 'warning',
-  admin_generate_password_reset_code: 'warning',
-  reset_password_by_admin_code: 'warning',
-  relay_login: 'success',
-  relay_login_approve: 'warning',
-  relay_login_deny: 'warning',
-  session_auto_revoke: 'warning',
-  session_browser_changed: 'warning',
-  device_flow_approve: 'success',
-  device_flow_deny: 'warning',
-  device_flow_token: 'success',
-  agent_delegation_request: 'primary',
-  agent_delegation_approve: 'success',
-  agent_delegation_deny: 'warning',
-  agent_delegation_consume: 'success',
-  ai_assistant_chat: 'default',
-  ai_assistant_disable_user: 'error',
-  ai_assistant_enable_user: 'success',
-  ai_assistant_revoke_sessions: 'warning',
-  dynamic_client_register: 'primary',
-};
 
 function formatTime(iso: string) {
   if (!iso) return '—';
@@ -347,7 +267,7 @@ export default function AdminLogsPage() {
         setLogsTotal(data.total || 0);
         setLogsPage(page);
       } else if (res.status === 401) {
-        router.replace('/login?redirect=%2Fadmin%2Flogs');
+        return;
       } else if (res.status === 403) {
         setToast({ message: '无权限查看审计日志', type: 'error' });
         router.replace('/home');
@@ -371,6 +291,16 @@ export default function AdminLogsPage() {
       void fetchLogs(actionFilter, 1, pageSize);
     }, 0);
     return () => clearTimeout(timer);
+  }, [actionFilter, pageSize, fetchLogs]);
+
+  useEffect(() => {
+    const onPullRefresh = (e: Event) => {
+      const ce = e as CustomEvent<{ done?: () => void }>;
+      ce.preventDefault();
+      void fetchLogs(actionFilter, 1, pageSize).finally(() => ce.detail?.done?.());
+    };
+    window.addEventListener('sso:pull-refresh', onPullRefresh);
+    return () => window.removeEventListener('sso:pull-refresh', onPullRefresh);
   }, [actionFilter, pageSize, fetchLogs]);
 
   const handlePageChange = (page: number) => {
@@ -399,7 +329,7 @@ export default function AdminLogsPage() {
       <PageHeadPortal>
         <div className="pb-1">
           <div className="flex flex-wrap items-center gap-2">
-            <MobileBackButton />
+            <MobileBackButton href="/admin" />
             <h1 className="truncate text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
               SOC 安全审计与溯源中枢
             </h1>
@@ -527,7 +457,7 @@ export default function AdminLogsPage() {
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3.5 align-middle">
-                        <Badge variant={actionTypeBadge[log.action] || 'default'}>
+                        <Badge variant={getAuditActionBadge(log.action)}>
                           {formatAuditActionLabel(log.action, log.metadata)}
                         </Badge>
                       </td>
@@ -574,7 +504,7 @@ export default function AdminLogsPage() {
                       {log.user?.display_name || log.user?.username || '系统用户'}
                     </span>
                   </div>
-                  <Badge variant={actionTypeBadge[log.action] || 'default'}>
+                  <Badge variant={getAuditActionBadge(log.action)}>
                     {formatAuditActionLabel(log.action, log.metadata)}
                   </Badge>
                 </div>
@@ -616,7 +546,7 @@ export default function AdminLogsPage() {
           setSelectedLog(null);
         }}
         log={selectedLog}
-        badgeVariant={selectedLog ? actionTypeBadge[selectedLog.action] || 'default' : 'default'}
+        badgeVariant={selectedLog ? getAuditActionBadge(selectedLog.action) : 'default'}
         description={selectedLog ? getActionDescription(selectedLog) : undefined}
       />
     </div>

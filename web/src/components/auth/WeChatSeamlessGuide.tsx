@@ -44,8 +44,8 @@ export default function WeChatSeamlessGuide({
   useEffect(() => {
     if (!isWeChat) return;
     const timer = setTimeout(() => {
-      const targetRedirect = redirectUrl || window.location.href;
-      window.location.assign(
+      const targetRedirect = redirectUrl || '/home';
+      window.location.replace(
         `/api/social/wechat_mp/authorize?redirect=${encodeURIComponent(targetRedirect)}&seamless=1`,
       );
     }, 300);
@@ -109,8 +109,8 @@ export default function WeChatSeamlessGuide({
           variant="primary"
           className="mt-2 w-full max-w-[260px]"
           onClick={() => {
-            const targetRedirect = redirectUrl || window.location.href;
-            window.location.href = `/api/social/wechat_mp/authorize?redirect=${encodeURIComponent(targetRedirect)}&seamless=1`;
+            const targetRedirect = redirectUrl || '/home';
+            window.location.replace(`/api/social/wechat_mp/authorize?redirect=${encodeURIComponent(targetRedirect)}&seamless=1`);
           }}
         >
           如未自动跳转，点击直接进入
@@ -131,7 +131,7 @@ export default function WeChatSeamlessGuide({
             请在微信中打开此页面
           </h2>
           <p className="mx-auto mt-2 max-w-[320px] text-[14px] leading-relaxed text-[var(--ink-2)]">
-            当前活动支持微信免密无感登录，请复制下方链接并在微信内置浏览器中访问。
+            当前入口支持微信免密无感登录，请复制下方链接并在微信内置浏览器中访问。
           </p>
         </div>
 
@@ -144,7 +144,7 @@ export default function WeChatSeamlessGuide({
         <div className="flex w-full flex-col gap-2.5">
           <Button type="button" variant="primary" size="lg" fullWidth onClick={handleCopyLink}>
             <Icon icon={copied ? 'lucide:circle-check' : 'lucide:copy'} width={17} height={17} />
-            <span>{copied ? '链接已复制到剪贴板' : '一键复制活动链接'}</span>
+            <span>{copied ? '链接已复制到剪贴板' : '一键复制登录链接'}</span>
           </Button>
 
           {copied && (
@@ -178,10 +178,10 @@ export default function WeChatSeamlessGuide({
     <div className="flex w-full flex-col items-center gap-5 text-center">
       <div>
         <h2 className="text-[18px] font-semibold leading-[1.25] tracking-[-0.01em] text-[var(--ink-1)]">
-          微信扫一扫快速参与
+          微信扫一扫快速登录
         </h2>
         <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--ink-2)]">
-          请使用手机微信扫码，在微信内置浏览器中免密参与
+          请使用手机微信扫码，在微信内置浏览器中免密完成登录
         </p>
       </div>
 
@@ -199,7 +199,7 @@ export default function WeChatSeamlessGuide({
       <div className="flex w-full flex-col gap-2.5">
         <Button type="button" variant="primary" size="lg" fullWidth onClick={handleCopyLink}>
           <Icon icon={copied ? 'lucide:circle-check' : 'lucide:copy'} width={16} height={16} />
-          <span>{copied ? '已复制活动链接到剪贴板' : '复制活动链接'}</span>
+          <span>{copied ? '已复制登录链接到剪贴板' : '复制登录链接'}</span>
         </Button>
 
         {onSwitchToPasswordLogin && (

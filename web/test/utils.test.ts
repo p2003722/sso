@@ -7,6 +7,7 @@ import {
   isIMEComposingEvent,
   buildAuthQuerySuffix,
   buildLoginBackHref,
+  getSafeRedirectParam,
 } from '../src/lib/utils';
 import { formatAuditActionLabel, formatAuditMetadataEntries } from '../src/lib/audit-labels';
 
@@ -19,36 +20,44 @@ describe('parseUA 与 formatUA 浏览器识别', () => {
       os: 'Windows',
       device: '桌面设备',
     });
-    expect(formatUA(ua)).toBe('Edge on Windows');
+    expect(formatUA(ua)).toBe('Edge · Windows');
   });
 
   it('正确识别 Windows 上的 Chrome', () => {
     const ua =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
-    expect(formatUA(ua)).toBe('Chrome on Windows');
+    expect(formatUA(ua)).toBe('Chrome · Windows');
   });
 
   it('正确识别 macOS 上的 Safari', () => {
     const ua =
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15';
-    expect(formatUA(ua)).toBe('Safari on macOS');
+    expect(formatUA(ua)).toBe('Safari · macOS');
   });
 
   it('正确识别 Linux 上的 Firefox', () => {
     const ua =
       'Mozilla/5.0 (X11; Linux x86_64; rv:127.0) Gecko/20100101 Firefox/127.0';
-    expect(formatUA(ua)).toBe('Firefox on Linux');
+    expect(formatUA(ua)).toBe('Firefox · Linux');
   });
 
   it('正确识别 Windows 上的 Opera（不误判为 Chrome）', () => {
     const ua =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 OPR/112.0.0.0';
-    expect(formatUA(ua)).toBe('Opera on Windows');
+    expect(formatUA(ua)).toBe('Opera · Windows');
   });
 
   it('正确识别后端 HTTP 客户端（Go / Rust ureq）', () => {
     expect(formatUA('Go-http-client/1.1')).toBe('Go HTTP 客户端 (后端)');
     expect(formatUA('ureq/2.9.6')).toBe('Rust ureq 客户端 (后端)');
+  });
+
+  it('getSafeRedirectParam 保留合法站内相对路径并拦截外部跳转', () => {
+    expect(getSafeRedirectParam(new URLSearchParams('redirect=%2Forders%3Ftab%3Dpaid'))).toBe('/orders?tab=paid');
+    expect(getSafeRedirectParam(new URLSearchParams('return_to=%2Fsecurity'))).toBe('/security');
+    expect(getSafeRedirectParam(new URLSearchParams('redirect=https%3A%2F%2Fevil.example'))).toBe('');
+    expect(getSafeRedirectParam(new URLSearchParams('redirect=%2F%2Fevil.example'))).toBe('');
+    expect(getSafeRedirectParam(new URLSearchParams(''))).toBe('');
   });
 });
 

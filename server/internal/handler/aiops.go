@@ -506,7 +506,10 @@ func (h *AIHandler) Action(w http.ResponseWriter, r *http.Request) {
 		if cid != "" {
 			query = query.Where("session_type = ? AND client_id = ?", service.SessionTypeApp, cid)
 		}
-		query.Find(&sessions)
+		if err := query.Find(&sessions).Error; err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "查询目标用户会话失败"})
+			return
+		}
 		ids := make([]string, 0, len(sessions))
 		for _, s := range sessions {
 			ids = append(ids, s.ID)
@@ -517,7 +520,10 @@ func (h *AIHandler) Action(w http.ResponseWriter, r *http.Request) {
 			} else {
 				_ = h.db.Model(&database.RefreshToken{}).Where("session_id IN ?", ids).Update("is_revoked", true).Error
 			}
-			h.db.Where("id IN ?", ids).Delete(&database.Session{})
+			if err := h.db.Where("id IN ?", ids).Delete(&database.Session{}).Error; err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "强退目标会话失败，请稍后重试"})
+				return
+			}
 		}
 		meta := map[string]interface{}{
 			"target_user_id": target.ID,

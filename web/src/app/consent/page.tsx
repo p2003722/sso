@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, Suspense } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import Avatar from '@/components/ui/Avatar';
 import { BrandMark } from '@/components/ui/BrandMark';
@@ -41,6 +41,9 @@ const COPYRIGHT_TEXT = process.env.NEXT_PUBLIC_COPYRIGHT || '© 2026 SSO Portal'
 
 const GOOGLE_OUTLINE_PILL_CLASS =
   'inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-5 text-[14px] font-medium text-[var(--accent)] transition-[background-color,border-color,transform] duration-150 hover:bg-[var(--accent-soft)]/45 active:scale-[0.985] disabled:pointer-events-none disabled:opacity-50 dark:bg-transparent dark:hover:bg-[var(--accent-soft)]/30';
+
+const GOOGLE_PRIMARY_PILL_CLASS =
+  'inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-full border border-transparent bg-[var(--ink-btn)] px-5 text-[14px] font-medium text-[var(--on-ink-btn)] transition-[background-color,transform] duration-150 hover:bg-[var(--accent-hover)] active:scale-[0.985] disabled:pointer-events-none disabled:opacity-50';
 
 function delayMs(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
@@ -102,6 +105,7 @@ function buildScopeItems(scopes: string[], user: UserInfo | null) {
 }
 
 function ConsentContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const { user: authUser, accounts, maxAccounts, switchingAccount, switchAccount } = useAuth();
   const consentToken = searchParams.get('consent_token') || '';
@@ -237,14 +241,22 @@ function ConsentContent() {
     cleanParams.delete('step');
     cleanParams.delete('from_login');
     const authRedirect = `/api/oauth/authorize${cleanParams.toString() ? `?${cleanParams.toString()}` : ''}`;
-    window.location.href = `/login?add_account=1&redirect=${encodeURIComponent(authRedirect)}`;
+    router.push(`/login?add_account=1&redirect=${encodeURIComponent(authRedirect)}`);
+  };
+
+  const isSafeCallbackTarget = (raw: string): boolean => {
+    const trimmed = raw.trim();
+    if (!trimmed) return false;
+    if (/^(javascript|data|vbscript):/i.test(trimmed)) return false;
+    return true;
   };
 
   const handleApprove = async () => {
-    if (!consent) return;
+    if (!consent || loading) return;
     setLoading(true);
     setSubmittingAction('approve');
     setError(null);
+    let redirecting = false;
     try {
       const res = await fetch('/api/oauth/consent/approve', {
         method: 'POST',
@@ -263,6 +275,7 @@ function ConsentContent() {
       }
 
       if (isMiniapp) {
+        redirecting = true;
         setSuccess('授权成功，正在返回微信小程序…');
         setTimeout(() => {
           const wx = typeof window !== 'undefined' ? (window as WeChatMiniProgramWindow).wx : undefined;
@@ -272,25 +285,29 @@ function ConsentContent() {
         }, 500);
       } else {
         const targetUrl = data.data?.redirect_url as string | undefined;
-        if (targetUrl) {
+        if (targetUrl && isSafeCallbackTarget(targetUrl)) {
+          redirecting = true;
           setSuccess('授权成功，正在返回应用…');
           setHandoffUrl(targetUrl);
-          window.location.href = targetUrl;
+          window.location.replace(targetUrl);
         }
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : '确认授权失败，请重试');
     } finally {
-      setSubmittingAction(null);
-      setLoading(false);
+      if (!redirecting) {
+        setSubmittingAction(null);
+        setLoading(false);
+      }
     }
   };
 
   const handleDeny = async () => {
-    if (!consent) return;
+    if (!consent || loading) return;
     setLoading(true);
     setSubmittingAction('deny');
     setError(null);
+    let redirecting = false;
     try {
       const res = await fetch('/api/oauth/consent/deny', {
         method: 'POST',
@@ -308,6 +325,7 @@ function ConsentContent() {
       }
 
       if (isMiniapp) {
+        redirecting = true;
         setSuccess('已拒绝授权，正在返回微信小程序…');
         setTimeout(() => {
           const wx = typeof window !== 'undefined' ? (window as WeChatMiniProgramWindow).wx : undefined;
@@ -317,18 +335,21 @@ function ConsentContent() {
         }, 500);
       } else {
         const targetUrl = data.data?.redirect_url as string | undefined;
-        if (targetUrl) {
+        if (targetUrl && isSafeCallbackTarget(targetUrl)) {
+          redirecting = true;
           setSuccess('已拒绝授权，正在返回应用…');
           setHandoffUrl(targetUrl);
-          window.location.href = targetUrl;
+          window.location.replace(targetUrl);
         }
       }
     } catch (err: unknown) {
       devError('拒绝授权失败:', err);
       setError(err instanceof Error ? err.message : '操作失败');
     } finally {
-      setSubmittingAction(null);
-      setLoading(false);
+      if (!redirecting) {
+        setSubmittingAction(null);
+        setLoading(false);
+      }
     }
   };
 
@@ -387,13 +408,15 @@ function ConsentContent() {
         <GoogleProgressBar active={isBusy} label="正在处理授权" />
 
         {/* Google 顶部固定协议横线栏（两步共用） */}
-        <div className="flex items-center gap-2.5 border-b border-[var(--border-hairline)] px-6 py-3.5 sm:px-9">
+        <div className="flex items-center gap-2.5 border-b border-[var(--border-hairline)] px-6 pb-3.5 pt-[calc(14px+env(safe-area-inset-top,0px))] sm:px-9 sm:pt-3.5">
           <BrandMark size={20} />
           <span className="text-[14px] font-normal text-[var(--ink-2)]">使用 SSO 账号登录</span>
         </div>
 
         <div
           key={effectiveStep}
+          aria-busy={loading || stepBusy}
+          inert={loading || stepBusy || undefined}
           className={cn(
             'grid flex-1 grid-cols-1 items-stretch gap-8 p-6 transition-opacity duration-150 sm:p-9 lg:grid-cols-2 lg:gap-12',
             stepAnimClass,
@@ -666,7 +689,7 @@ function ConsentContent() {
                           <button
                             type="submit"
                             disabled={loading || !!success || !consent}
-                            className={GOOGLE_OUTLINE_PILL_CLASS}
+                            className={GOOGLE_PRIMARY_PILL_CLASS}
                           >
                             {submittingAction === 'approve' && <Spinner size="sm" />}
                             <span>继续</span>
@@ -688,7 +711,7 @@ function ConsentContent() {
                           type="button"
                           onClick={handleApprove}
                           disabled={loading || !!success || !consent}
-                          className={GOOGLE_OUTLINE_PILL_CLASS}
+                          className={GOOGLE_PRIMARY_PILL_CLASS}
                         >
                           {submittingAction === 'approve' && <Spinner size="sm" />}
                           <span>继续</span>

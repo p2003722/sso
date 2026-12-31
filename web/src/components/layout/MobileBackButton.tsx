@@ -3,13 +3,15 @@
 import { useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
 
+const NAV_DEPTH_KEY = 'sso_nav_depth';
+
 interface MobileBackButtonProps {
   href?: string;
   label?: string;
 }
 
 /**
- * 手机端二级页面返回按钮（有站内历史时返回上一页，无历史则回落至指定地址或 /home）。
+ * 手机端二级页面返回按钮（基于站内导航深度栈而非 SPA 下不更新的 document.referrer）。
  */
 export default function MobileBackButton({
   href = '/home',
@@ -18,13 +20,15 @@ export default function MobileBackButton({
   const router = useRouter();
 
   const handleBack = () => {
-    if (typeof window !== 'undefined' && window.history.length > 1) {
-      const sameOriginRef =
-        document.referrer &&
-        document.referrer.startsWith(window.location.origin);
-      if (sameOriginRef) {
-        router.back();
-        return;
+    if (typeof window !== 'undefined') {
+      try {
+        const depth = Number(window.sessionStorage.getItem(NAV_DEPTH_KEY) || '0');
+        if (depth > 1 && window.history.length > 1) {
+          router.back();
+          return;
+        }
+      } catch {
+        // 忽略受限存储
       }
     }
     router.push(href);

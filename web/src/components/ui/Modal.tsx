@@ -11,6 +11,7 @@ interface ModalProps {
   title?: string;
   description?: string;
   children: ReactNode;
+  footer?: ReactNode;
   size?: 'sm' | 'md' | 'lg';
   preventCloseOnOverlayClick?: boolean;
 }
@@ -37,6 +38,7 @@ export default function Modal({
   title,
   description,
   children,
+  footer,
   size = 'sm',
   preventCloseOnOverlayClick = false,
 }: ModalProps) {
@@ -154,12 +156,18 @@ export default function Modal({
 
             <div
               className={cn(
-                'min-h-0 flex-1 overflow-y-auto px-6 pb-[calc(24px+env(safe-area-inset-bottom,0px))] pt-4 sm:pb-6',
+                'min-h-0 flex-1 overflow-y-auto px-6 pt-4',
+                footer ? 'pb-4' : 'pb-[calc(24px+env(safe-area-inset-bottom,0px))] sm:pb-6',
                 !open && 'pointer-events-none',
               )}
             >
               {displayChildren}
             </div>
+            {footer && (
+              <div className="shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-6 pb-[calc(16px+env(safe-area-inset-bottom,0px))] pt-3 sm:pb-4">
+                {footer}
+              </div>
+            )}
           </div>
         </Dialog.Content>
       </Dialog.Portal>

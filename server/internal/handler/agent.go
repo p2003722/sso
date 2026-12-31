@@ -328,7 +328,7 @@ func (h *AgentHandler) CreateDelegation(w http.ResponseWriter, r *http.Request) 
 	var target database.User
 	q := h.db
 	if req.TargetEmail != "" {
-		q = q.Where("email = ?", req.TargetEmail)
+		q = q.Where("LOWER(email) = LOWER(?)", req.TargetEmail)
 	} else {
 		q = q.Where("phone = ?", req.TargetPhone)
 	}
@@ -341,7 +341,7 @@ func (h *AgentHandler) CreateDelegation(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	d, confirmCode, err := h.agentService.CreateDelegationRequest(app, req.TargetEmail, req.TargetPhone, req.Action, req.Scopes)
+	d, confirmCode, err := h.agentService.CreateDelegationRequest(app, target.ID, req.TargetEmail, req.TargetPhone, req.Action, req.Scopes)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error"})
 		return
@@ -368,7 +368,7 @@ func (h *AgentHandler) CreateDelegation(w http.ResponseWriter, r *http.Request) 
 // notifyDelegation 优先短信、其次邮件下发 6 位确认码。
 func (h *AgentHandler) notifyDelegation(user *database.User, appName, action, code string) {
 	if h.smsService != nil && user.Phone != "" && user.PhoneVerified {
-		if err := h.smsService.SendVerificationCode(user.Phone, "agent_delegation:"+code); err == nil {
+		if err := h.smsService.SendCustomCode(user.Phone, code, "agent_delegation"); err == nil {
 			return
 		}
 	}
@@ -416,7 +416,7 @@ func (h *AgentHandler) DenyDelegation(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "缺少 delegation_id"})
 		return
 	}
-	if err := h.agentService.DenyDelegation(req.DelegationID); err != nil {
+	if err := h.agentService.DenyDelegation(req.DelegationID, user.ID); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": mapAgentErr(err)})
 		return
 	}

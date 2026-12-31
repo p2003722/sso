@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -10,31 +11,32 @@ import (
 func CORSMiddleware(frontendURLFunc func() string, additionalOriginsFunc func() []string, isDev bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			origin := r.Header.Get("Origin")
-			frontendURL := frontendURLFunc()
+			origin := strings.TrimSpace(r.Header.Get("Origin"))
+			frontendURL := strings.TrimRight(frontendURLFunc(), "/")
 			additionalOrigins := additionalOriginsFunc()
 
-			allowedOrigin := frontendURL
+			w.Header().Add("Vary", "Origin")
+
+			originAllowed := false
 			if origin != "" {
-				allowed := origin == frontendURL
-				if !allowed {
+				originAllowed = origin == frontendURL
+				if !originAllowed {
 					for _, o := range additionalOrigins {
-						if o == origin {
-							allowed = true
+						if strings.TrimRight(strings.TrimSpace(o), "/") == origin {
+							originAllowed = true
 							break
 						}
 					}
 				}
-				if !allowed && isDev {
-					allowed = isLocalhostOrigin(origin)
-				}
-				if allowed {
-					allowedOrigin = origin
+				if !originAllowed && isDev {
+					originAllowed = isLocalhostOrigin(origin)
 				}
 			}
 
-			w.Header().Set("Access-Control-Allow-Origin", allowedOrigin)
-			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			if originAllowed {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Set("Access-Control-Allow-Credentials", "true")
+			}
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, PATCH")
 			w.Header().Set("Access-Control-Allow-Headers", "Accept, Authorization, Content-Type, X-Requested-With, X-Timestamp, X-Nonce, X-Signature, X-Body-Hash")
 			w.Header().Set("Access-Control-Max-Age", "86400")
@@ -51,17 +53,14 @@ func CORSMiddleware(frontendURLFunc func() string, additionalOriginsFunc func() 
 }
 
 func isLocalhostOrigin(origin string) bool {
-	for _, prefix := range []string{
-		"http://localhost:",
-		"http://localhost",
-		"http://127.0.0.1:",
-		"http://127.0.0.1",
-		"https://localhost:",
-		"https://localhost",
-	} {
-		if strings.HasPrefix(origin, prefix) {
-			return true
-		}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
 	}
-	return false
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "localhost" || host == "127.0.0.1"
 }

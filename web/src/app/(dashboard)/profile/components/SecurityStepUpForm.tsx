@@ -12,6 +12,7 @@ import {
   bufferToBase64Url,
   devError,
 } from '@/lib/utils';
+import { maskEmail, maskPhone } from '@/lib/masked-contact';
 
 export interface SecurityStepUpOptions {
   hasPassword: boolean;
@@ -116,19 +117,6 @@ export function isSecurityVerifyExpiredError(message: string): boolean {
     message.includes('已过期') ||
     message.includes('重新验证')
   );
-}
-
-function maskEmail(emailStr: string): string {
-  const parts = emailStr.split('@');
-  if (parts.length !== 2) return emailStr;
-  const [name, domain] = parts;
-  if (name.length <= 2) return `${name[0]}***@${domain}`;
-  return `${name.substring(0, 2)}***@${domain}`;
-}
-
-function maskPhone(phoneStr: string): string {
-  if (phoneStr.length < 7) return phoneStr;
-  return `${phoneStr.substring(0, 3)}****${phoneStr.substring(phoneStr.length - 4)}`;
 }
 
 interface SecurityStepUpFormProps {

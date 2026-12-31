@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -31,6 +32,8 @@ type SignatureManager struct {
 
 	nonceMu    sync.RWMutex
 	nonceCache map[string]int64 // nonce -> expireAt
+	stopCh     chan struct{}
+	stopOnce   sync.Once
 }
 
 // NewSignatureManager 创建接口安全签名管理器
@@ -51,6 +54,7 @@ func NewSignatureManager(signKey string, timestampTolerance, nonceTTL int64) *Si
 		nonceTTL:           nonceTTL,
 		nonceMaxEntries:    defaultNonceMaxEntries,
 		nonceCache:         make(map[string]int64),
+		stopCh:             make(chan struct{}),
 	}
 
 	// 定期清理过期 Nonce
@@ -68,12 +72,25 @@ func (sm *SignatureManager) sweepExpiredLocked(now int64) {
 	}
 }
 
+// Close 停止后台 Nonce 清理协程。
+func (sm *SignatureManager) Close() {
+	sm.stopOnce.Do(func() {
+		close(sm.stopCh)
+	})
+}
+
 func (sm *SignatureManager) cleanExpiredNonces() {
 	ticker := time.NewTicker(30 * time.Second)
-	for range ticker.C {
-		sm.nonceMu.Lock()
-		sm.sweepExpiredLocked(time.Now().Unix())
-		sm.nonceMu.Unlock()
+	defer ticker.Stop()
+	for {
+		select {
+		case <-sm.stopCh:
+			return
+		case <-ticker.C:
+			sm.nonceMu.Lock()
+			sm.sweepExpiredLocked(time.Now().Unix())
+			sm.nonceMu.Unlock()
+		}
 	}
 }
 
@@ -170,17 +187,16 @@ func (sm *SignatureManager) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
-		// 5. Nonce 防重放去重校验
-		if !sm.recordNonce(nonce) {
-			sm.sendError(w, http.StatusUnauthorized, "NONCE_REPLAY", "检测到重放请求 (Nonce 已被使用)")
-			return
-		}
-
-		// 6. 读取并计算 Body Hash（防篡改）
+		// 5. 先读取并校验请求体上限（防 OOM），再计算 Body Hash（防篡改）
 		var bodyBytes []byte
 		if r.Body != nil {
 			bodyBytes, err = io.ReadAll(r.Body)
 			if err != nil {
+				var maxBytesErr *http.MaxBytesError
+				if errors.As(err, &maxBytesErr) {
+					sm.sendError(w, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "请求体过大，超出大小限制")
+					return
+				}
 				sm.sendError(w, http.StatusBadRequest, "BODY_READ_ERROR", "读取请求体失败")
 				return
 			}
@@ -199,7 +215,7 @@ func (sm *SignatureManager) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
-		// 7. 提取 Token (剥离 Bearer 前缀，如未登录传空字符串)
+		// 6. 提取 Token (剥离 Bearer 前缀，如未登录传空字符串)
 		cleanToken := ""
 		authHeader := r.Header.Get("Authorization")
 		if authHeader != "" {
@@ -210,10 +226,10 @@ func (sm *SignatureManager) Middleware(next http.Handler) http.Handler {
 			}
 		}
 
-		// 8. 规范化 Query 参数 (按键名 ASCII 字典序升序拼接)
+		// 7. 规范化 Query 参数 (按键名 ASCII 字典序升序拼接)
 		sortedQuery := sm.buildSortedQuery(r.URL.Query())
 
-		// 9. 组装待签名串 Payload: timestamp|nonce|token|pathname|sortedQuery|bodyHash
+		// 8. 组装待签名串 Payload: timestamp|nonce|token|pathname|sortedQuery|bodyHash
 		payload := fmt.Sprintf("%s|%s|%s|%s|%s|%s",
 			tsStr,
 			nonce,
@@ -225,9 +241,15 @@ func (sm *SignatureManager) Middleware(next http.Handler) http.Handler {
 
 		expectedSignature := sm.computeHMAC(payload)
 
-		// 10. 常量时间安全比对防时序攻击
+		// 9. 常量时间安全比对防时序攻击
 		if !hmac.Equal([]byte(strings.ToLower(signature)), []byte(strings.ToLower(expectedSignature))) {
 			sm.sendError(w, http.StatusUnauthorized, "SIGNATURE_MISMATCH", "API 签名校验失败，拒绝未授权访问")
+			return
+		}
+
+		// 10. HMAC 验签通过后再记录 Nonce 防重放（防未授权流量打满缓存驱逐合法请求）
+		if !sm.recordNonce(nonce) {
+			sm.sendError(w, http.StatusUnauthorized, "NONCE_REPLAY", "检测到重放请求 (Nonce 已被使用)")
 			return
 		}
 
@@ -262,8 +284,8 @@ func (sm *SignatureManager) isWhitelisted(path string, r *http.Request) bool {
 	if strings.HasPrefix(path, "/api/agent-auth/") {
 		return true
 	}
-	// 第三方社交登录浏览器重定向授权、绑定与回调（来自微信/GitHub等第三方平台直接 302 跳转）
-	if strings.HasPrefix(path, "/api/social/") && (strings.HasSuffix(path, "/authorize") || strings.HasSuffix(path, "/callback") || strings.HasSuffix(path, "/link")) {
+	// 第三方社交登录浏览器重定向授权、绑定、回调与服务号 OAuth 中继（来自微信/GitHub等第三方平台直接 302 跳转）
+	if path == "/api/social/wechat-oa-relay" || (strings.HasPrefix(path, "/api/social/") && (strings.HasSuffix(path, "/authorize") || strings.HasSuffix(path, "/callback") || strings.HasSuffix(path, "/link"))) {
 		return true
 	}
 	// OIDC RP-Initiated 登出重定向端点

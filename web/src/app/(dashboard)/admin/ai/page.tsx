@@ -171,7 +171,16 @@ export default function AdminAIPage() {
   }, []);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const endEl = chatEndRef.current;
+    if (!endEl) return;
+    // 仅在滚轮接近底部（< 80px）时自动跟滚，避免流式输出劫持向上阅读
+    const scrollParent = endEl.parentElement;
+    if (scrollParent) {
+      const distanceToBottom =
+        scrollParent.scrollHeight - scrollParent.scrollTop - scrollParent.clientHeight;
+      if (distanceToBottom > 120) return;
+    }
+    endEl.scrollIntoView({ behavior: 'smooth' });
   }, [messages, chatting]);
 
   // ---- LLM 配置 ----
@@ -446,7 +455,7 @@ export default function AdminAIPage() {
       <PageHeadPortal>
         <div className="pb-1">
           <div className="flex items-center gap-2">
-            <MobileBackButton />
+            <MobileBackButton href="/admin" />
             <h1 className="truncate text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
               AI 安全运维
             </h1>

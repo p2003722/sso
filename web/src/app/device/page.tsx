@@ -366,14 +366,14 @@ function DeviceContent() {
         </div>
       </main>
 
-      <footer className="mt-4 flex w-full max-w-[1040px] flex-wrap items-center justify-between gap-3 px-4 text-[12px] text-[var(--ink-3)] sm:px-5">
+      <footer className="flex w-full max-w-[1040px] flex-wrap items-center justify-between gap-3 px-6 pb-[calc(20px+env(safe-area-inset-bottom,0px))] pt-2 text-[12px] text-[var(--ink-3)] sm:mt-4 sm:px-5 sm:pb-0 sm:pt-0">
         <ThemeToggle showLabel placement="top-start" />
 
         <div className="flex flex-wrap items-center gap-5">
           <a
             href="/.well-known/openid-configuration"
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className="transition-colors hover:text-[var(--ink-1)]"
           >
             OIDC 发现
@@ -381,7 +381,7 @@ function DeviceContent() {
           <a
             href="/api/docs/ai"
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className="transition-colors hover:text-[var(--ink-1)]"
           >
             接入文档

@@ -3,6 +3,7 @@ package router
 import (
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"sso-server/internal/handler"
@@ -42,6 +43,26 @@ func New(
 	r.Use(middleware.Logger)
 	r.Use(middleware.SecurityHeaders)
 	r.Use(middleware.CORSMiddleware(frontendURLFunc, additionalOriginsFunc, isDev))
+	// 先按路径施加请求体上限，再进入验签读取 Body，避免超大报文 OOM
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/api/") && r.Body != nil {
+				switch r.URL.Path {
+				case "/api/user/upload-avatar",
+					"/api/admin/apps/upload-logo":
+					r.Body = http.MaxBytesReader(w, r.Body, 4<<20)
+				case "/api/admin/ip2region/upload":
+					r.Body = http.MaxBytesReader(w, r.Body, 512<<20)
+				case "/api/auth/register",
+					"/api/social/bind-new":
+					r.Body = http.MaxBytesReader(w, r.Body, 3<<20)
+				default:
+					r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
 	if sigManager != nil {
 		r.Use(sigManager.Middleware)
 	}
@@ -50,9 +71,14 @@ func New(
 	authRateLimiter := middleware.NewRateLimiter(rateLimitAuth, 1*time.Minute)
 	codeRateLimiter := middleware.NewRateLimiter(rateLimitCode, 1*time.Minute)
 	generalRateLimiter := middleware.NewRateLimiter(rateLimitGeneral, 1*time.Minute)
+	lookupRateLimiter := middleware.NewRateLimiter(func() int { return 60 }, 1*time.Minute)
 
-	// Health check
+	// Health check（委托给 adminHandler 执行带 2 秒超时的真实数据库探活）
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
+		if adminHandler != nil {
+			adminHandler.Health(w, r)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"status":"ok"}`))
 	})
@@ -86,24 +112,6 @@ func New(
 
 	r.Route("/api", func(r chi.Router) {
 		r.Use(generalRateLimiter.Limit)
-		r.Use(func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				// 上传类端点在各自 handler 内有更精确的大小限制（头像 2MB / xdb 512MB），
-				// 此处不做 1MB 全局截断，否则大文件上传会被提前掐断。
-				switch r.URL.Path {
-				case "/api/user/upload-avatar",
-					"/api/admin/apps/upload-logo",
-					"/api/admin/ip2region/upload":
-				case "/api/auth/register",
-					"/api/social/bind-new":
-					// 允许注册请求携带裁剪后的 Base64 头像（原始图片上限 2MB）
-					r.Body = http.MaxBytesReader(w, r.Body, 3<<20)
-				default:
-					r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1MB
-				}
-				next.ServeHTTP(w, r)
-			})
-		})
 
 		// Auth routes (public)
 		r.Route("/auth", func(r chi.Router) {
@@ -113,8 +121,8 @@ func New(
 			r.With(authRateLimiter.Limit).Post("/login/code", authHandler.LoginWithCode)
 			r.With(codeRateLimiter.Limit, authMiddleware.OptionalAuth).Post("/send-code", authHandler.SendCode)
 			r.Get("/captcha-config", authHandler.GetCaptchaConfig)
-			r.With(authRateLimiter.Limit).Get("/check-username", authHandler.CheckUsername)
-			r.With(authRateLimiter.Limit).Get("/check-email", authHandler.CheckEmail)
+			r.With(lookupRateLimiter.Limit).Get("/check-username", authHandler.CheckUsername)
+			r.With(lookupRateLimiter.Limit).Get("/check-email", authHandler.CheckEmail)
 			r.With(authRateLimiter.Limit).Post("/recover-account", authHandler.RecoverAccount)
 			r.With(authRateLimiter.Limit).Post("/miniapp/exchange", socialHandler.MiniAppExchange)
 
@@ -126,9 +134,9 @@ func New(
 			// Password reset (item 11)
 			r.With(codeRateLimiter.Limit).Post("/forgot-password", authHandler.ForgotPassword)
 			r.Route("/forgot-password", func(r chi.Router) {
-				r.Post("/init", authHandler.InitForgotPassword)
+				r.With(authRateLimiter.Limit).Post("/init", authHandler.InitForgotPassword)
 				r.With(codeRateLimiter.Limit).Post("/send-code", authHandler.SendForgotPasswordCode)
-				r.Post("/verify", authHandler.VerifyForgotPasswordCode)
+				r.With(authRateLimiter.Limit).Post("/verify", authHandler.VerifyForgotPasswordCode)
 			})
 			r.With(authRateLimiter.Limit).Post("/reset-password", authHandler.ResetPassword)
 			r.With(authRateLimiter.Limit).Post("/reset-password/code", authHandler.ResetPasswordWithCode)
@@ -182,9 +190,10 @@ func New(
 		r.Route("/social", func(r chi.Router) {
 			r.Get("/providers", socialHandler.GetProviders)
 			r.Get("/temp-info", socialHandler.GetTempInfo)
-			r.Post("/bind-exist", socialHandler.BindExist)
-			r.Post("/bind-exist/passkey/confirm", passkeyHandler.BindSocialConfirm)
-			r.Post("/bind-new", socialHandler.BindNew)
+			r.Get("/wechat-oa-relay", socialHandler.WeChatOARelay)
+			r.With(authRateLimiter.Limit).Post("/bind-exist", socialHandler.BindExist)
+			r.With(authRateLimiter.Limit).Post("/bind-exist/passkey/confirm", passkeyHandler.BindSocialConfirm)
+			r.With(authRateLimiter.Limit).Post("/bind-new", socialHandler.BindNew)
 			r.Route("/{provider}", func(r chi.Router) {
 				r.Get("/authorize", socialHandler.Authorize)
 				r.Get("/callback", socialHandler.Callback)
@@ -256,7 +265,7 @@ func New(
 
 			// Device Authorization Grant (RFC 8628) —— 供无浏览器的 AI Agent / CLI / IoT 换取用户令牌
 			r.With(authRateLimiter.Limit).Post("/device_authorization", agentHandler.DeviceAuthorize)
-			r.Get("/device/verify", agentHandler.DeviceVerifyInfo)
+			r.With(lookupRateLimiter.Limit).Get("/device/verify", agentHandler.DeviceVerifyInfo)
 			r.Group(func(r chi.Router) {
 				r.Use(authMiddleware.Authenticate)
 				r.Post("/device/approve", agentHandler.DeviceApprove)

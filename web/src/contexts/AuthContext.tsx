@@ -7,9 +7,10 @@ import {
   useEffect,
   useCallback,
   useMemo,
+  useRef,
   type ReactNode,
 } from 'react';
-import type { User, AccountSlot, LoginRequest, RegisterRequest } from '@/types';
+import type { User, AccountSlot } from '@/types';
 import { devError } from '@/lib/utils';
 import { clearPageCache } from '@/lib/page-cache';
 import { clearPrefetchPool, setPrefetchUserId } from '@/lib/prefetch-pool';
@@ -28,10 +29,17 @@ const PUBLIC_AUTH_PATH_PREFIXES = [
   '/auth/relay',
   '/auth/callback',
   '/passkey-prompt',
+  '/device',
 ];
 
-function isPublicAuthPath(pathname: string): boolean {
+function isPublicAuthPath(pathname: string, search = ''): boolean {
   if (pathname === '/') return true;
+  if (pathname === '/consent') {
+    const params = new URLSearchParams(search);
+    if (params.has('consent_token') || params.get('from') === 'miniapp') {
+      return true;
+    }
+  }
   return PUBLIC_AUTH_PATH_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 
@@ -59,15 +67,12 @@ interface AuthContextValue {
   loading: boolean;
   isAuthenticated: boolean;
   isAdmin: boolean;
-  error: string | null;
-  login: (data: LoginRequest) => Promise<{ requires_2fa?: boolean; user_id?: string }>;
-  logout: () => Promise<void>;
   refreshUser: () => Promise<User | null>;
   refreshAccounts: () => Promise<AccountSlot[]>;
   switchAccount: (userId: string) => Promise<void>;
   logoutAccount: (userId?: string) => Promise<LogoutAccountResult>;
   logoutAllAccounts: () => Promise<void>;
-  register: (data: RegisterRequest) => Promise<void>;
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -78,7 +83,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [maxAccounts, setMaxAccounts] = useState(5);
   const [switchingAccount, setSwitchingAccount] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const lastUserIdRef = useRef<string | null>(null);
+  const redirectingLoginRef = useRef(false);
 
   const refreshAccounts = useCallback(async (): Promise<AccountSlot[]> => {
     try {
@@ -100,8 +106,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const fetchUser = useCallback(async (opts?: { silent?: boolean }): Promise<User | null> => {
+  const redirectToLoginOnce = useCallback(() => {
+    if (typeof window === 'undefined' || redirectingLoginRef.current) return;
+    const path = window.location.pathname;
+    const search = window.location.search;
+    if (isPublicAuthPath(path, search)) return;
+    redirectingLoginRef.current = true;
+    clearPageCache();
+    clearPrefetchPool();
+    setPrefetchUserId(null);
+    setUser(null);
+    lastUserIdRef.current = null;
+    window.location.replace(`/login?redirect=${encodeURIComponent(path + search)}`);
+  }, []);
+
+  const fetchUser = useCallback(async (opts?: { silent?: boolean; fromStorage?: boolean }): Promise<User | null> => {
     const isSilent = Boolean(opts?.silent);
+    const fromStorage = Boolean(opts?.fromStorage);
     try {
       if (!isSilent) {
         setLoading(true);
@@ -112,12 +133,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ]);
       if (meRes.ok) {
         const data = (await meRes.json()) as User;
-        setPrefetchUserId(data?.id || null);
+        const prevId = lastUserIdRef.current;
+        const nextId = data?.id || null;
+        lastUserIdRef.current = nextId;
+        setPrefetchUserId(nextId);
         setUser(data);
-        setError(null);
+        redirectingLoginRef.current = false;
+        // 真实登录/注册/2FA 仅调用 refreshUser，此处探测到身份变更时自动广播同步至其他标签页
+        if (!fromStorage && prevId !== nextId && nextId) {
+          broadcastAccountSync(nextId);
+        }
         return data;
       }
       if (meRes.status === 401 || meRes.status === 403 || !isSilent) {
+        lastUserIdRef.current = null;
         setPrefetchUserId(null);
         setUser(null);
       }
@@ -125,6 +154,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       devError('获取用户信息失败:', err);
       if (!isSilent) {
+        lastUserIdRef.current = null;
         setUser(null);
       }
       return null;
@@ -146,13 +176,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [fetchUser]);
 
+  // 全局单飞监听 401 会话过期事件
+  useEffect(() => {
+    const onSessionExpired = () => {
+      void refreshAccounts();
+      redirectToLoginOnce();
+    };
+    window.addEventListener('sso:session-expired', onSessionExpired);
+    return () => window.removeEventListener('sso:session-expired', onSessionExpired);
+  }, [redirectToLoginOnce, refreshAccounts]);
+
   // 跨标签页同步活跃账号切换 / 退出事件，同时清理旧账号页面与预取缓存
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.key !== ACCOUNT_SYNC_STORAGE_KEY) return;
       clearPageCache();
       clearPrefetchPool();
-      void fetchUser({ silent: true });
+      void fetchUser({ silent: true, fromStorage: true });
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
@@ -162,48 +202,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!user) return;
 
-    const redirectToLogin = () => {
-      if (typeof window === 'undefined') return;
-      const path = window.location.pathname;
-      if (!isPublicAuthPath(path)) {
-        window.location.href = `/login?redirect=${encodeURIComponent(path + window.location.search)}`;
-      }
-    };
-
     const checkSession = async () => {
       try {
         const res = await fetch('/api/auth/me', { credentials: 'include' });
         if (!res.ok) {
           if (res.status === 401 || res.status === 403) {
-            clearPageCache();
-            clearPrefetchPool();
-            setPrefetchUserId(null);
-            setUser(null);
             void refreshAccounts();
-            redirectToLogin();
+            redirectToLoginOnce();
           }
           return;
         }
         const data = (await res.json()) as User;
         if (!data || data.is_active === false || data.status === 'disabled') {
-          clearPageCache();
-          clearPrefetchPool();
-          setPrefetchUserId(null);
-          setUser(null);
           void refreshAccounts();
-          redirectToLogin();
+          redirectToLoginOnce();
           return;
         }
         if (data.id && data.id !== user.id) {
           clearPageCache();
           clearPrefetchPool();
+          lastUserIdRef.current = data.id;
           setPrefetchUserId(data.id);
           setUser(data);
           void refreshAccounts();
         }
       } catch (err) {
         devError('会话轮询失败:', err);
-        // 忽略短暂网络波动，避免误登出
       }
     };
 
@@ -237,62 +261,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       stopPolling();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [user, refreshAccounts]);
-
-  const login = useCallback(
-    async (data: LoginRequest): Promise<{ requires_2fa?: boolean; user_id?: string }> => {
-      setError(null);
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify(data),
-      });
-      const resData = await res.json();
-
-      if (!res.ok) {
-        const message = resData.error || resData.message || '登录失败';
-        setError(message);
-        throw new Error(message);
-      }
-
-      if (resData.requires_2fa) {
-        return { requires_2fa: true, user_id: resData.user_id };
-      }
-
-      const nextUser = await fetchUser();
-      if (nextUser) {
-        broadcastAccountSync(nextUser.id);
-      }
-      return {};
-    },
-    [fetchUser],
-  );
-
-  const register = useCallback(
-    async (data: RegisterRequest) => {
-      setError(null);
-      const res = await fetch('/api/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify(data),
-      });
-      const resData = await res.json();
-
-      if (!res.ok) {
-        const message = resData.error || resData.message || '注册失败';
-        setError(message);
-        throw new Error(message);
-      }
-
-      const nextUser = await fetchUser();
-      if (nextUser) {
-        broadcastAccountSync(nextUser.id);
-      }
-    },
-    [fetchUser],
-  );
+  }, [user, refreshAccounts, redirectToLoginOnce]);
 
   const switchAccount = useCallback(
     async (userId: string) => {
@@ -320,12 +289,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearPageCache();
         clearPrefetchPool();
         if (data.user) {
+          lastUserIdRef.current = data.user.id || null;
           setPrefetchUserId(data.user.id || null);
           setUser(data.user);
-          setError(null);
           broadcastAccountSync(data.user.id);
         } else {
-          const nextUser = await fetchUser({ silent: true });
+          const nextUser = await fetchUser({ silent: true, fromStorage: true });
           broadcastAccountSync(nextUser?.id ?? null);
         }
       } finally {
@@ -360,7 +329,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (data.switched_to_user_id) {
         clearPageCache();
         clearPrefetchPool();
-        const nextUser = await fetchUser({ silent: true });
+        const nextUser = await fetchUser({ silent: true, fromStorage: true });
         broadcastAccountSync(nextUser?.id ?? data.switched_to_user_id);
         return {
           remainingCount: remaining.length,
@@ -371,6 +340,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!data.active_user_id || remaining.length === 0) {
         clearPageCache();
         clearPrefetchPool();
+        lastUserIdRef.current = null;
         setPrefetchUserId(null);
         setUser(null);
         setAccounts([]);
@@ -381,7 +351,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!userId || user?.id === userId) {
         clearPageCache();
         clearPrefetchPool();
-        const nextUser = await fetchUser({ silent: true });
+        const nextUser = await fetchUser({ silent: true, fromStorage: true });
         broadcastAccountSync(nextUser?.id ?? null);
       }
       return { remainingCount: remaining.length };
@@ -398,6 +368,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       clearPageCache();
       clearPrefetchPool();
+      lastUserIdRef.current = null;
       setPrefetchUserId(null);
       setUser(null);
       setAccounts([]);
@@ -418,15 +389,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       isAuthenticated: !!user,
       isAdmin: user?.role === 'admin',
-      error,
-      login,
-      logout,
       refreshUser: refreshUserSilent,
       refreshAccounts,
       switchAccount,
       logoutAccount,
       logoutAllAccounts,
-      register,
+      logout,
     }),
     [
       user,
@@ -434,15 +402,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       maxAccounts,
       switchingAccount,
       loading,
-      error,
-      login,
-      logout,
       refreshUserSilent,
       refreshAccounts,
       switchAccount,
       logoutAccount,
       logoutAllAccounts,
-      register,
+      logout,
     ],
   );
 

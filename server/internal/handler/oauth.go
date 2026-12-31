@@ -97,6 +97,12 @@ func (h *OAuthHandler) authenticateClient(r *http.Request) (*database.Applicatio
 // Authorize handles GET /api/oauth/authorize.
 func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 	clientID := r.URL.Query().Get("client_id")
+	redirectURI := r.URL.Query().Get("redirect_uri")
+	responseType := r.URL.Query().Get("response_type")
+	scope := r.URL.Query().Get("scope")
+	state := r.URL.Query().Get("state")
+	codeChallenge := r.URL.Query().Get("code_challenge")
+	codeChallengeMethod := r.URL.Query().Get("code_challenge_method")
 	sessionScopeParam := r.URL.Query().Get("session_scope")
 	clientTypeParam := r.URL.Query().Get("client_type")
 	clientPlatformParam := r.URL.Query().Get("client_platform")
@@ -104,15 +110,68 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 		clientPlatformParam = r.URL.Query().Get("device_type")
 	}
 
-	var preloadedApp *database.Application
-	effectiveScope := service.SessionTypePortal
-	if clientID != "" {
-		if a, err := h.oauthService.GetApplicationByClientID(clientID); err == nil && a != nil {
-			preloadedApp = a
-			effectiveScope = resolveEffectiveSessionScope(a, sessionScopeParam, clientTypeParam)
+	frontendURL := strings.TrimRight(database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL), "/")
+
+	// 在引导用户登录前优先校验 response_type / client_id / redirect_uri，
+	// 避免用户登录+2FA 完回跳后才撞上参数错误白屏；同时按 Accept 协商 HTML/JSON 以兼容 API 客户端与既有测试。
+	htmlMode := wantsBrowserHTML(r)
+	if responseType != "code" {
+		if htmlMode {
+			renderBrowserErrorPage(w, http.StatusBadRequest, "不支持的授权类型", "当前授权请求缺少或包含不受支持的 response_type 参数（仅支持 code）。", frontendURL)
+		} else {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported_response_type"})
 		}
+		return
 	}
+	if clientID == "" {
+		if htmlMode {
+			renderBrowserErrorPage(w, http.StatusBadRequest, "缺少应用标识", "授权请求缺少 client_id 参数，请从应用入口重新发起登录。", frontendURL)
+		} else {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request: client_id required"})
+		}
+		return
+	}
+
+	app, err := h.oauthService.GetApplicationByClientID(clientID)
+	if err != nil || app == nil {
+		if htmlMode {
+			renderBrowserErrorPage(w, http.StatusBadRequest, "应用不存在", "未找到对应的接入应用，请核对 client_id 或联系管理员。", frontendURL)
+		} else {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_client"})
+		}
+		return
+	}
+	preloadedApp := app
+	effectiveScope := resolveEffectiveSessionScope(app, sessionScopeParam, clientTypeParam)
 	clientPlatform := service.NormalizeClientPlatform(clientPlatformParam, r.UserAgent())
+
+	// Adaptive HTTPS upgrade: 当且仅当设置里有同名 https 且没有同名 http 时才自动升级
+	if redirectURI != "" {
+		redirectURI = h.oauthService.AdaptiveUpgradeHTTPS(app, redirectURI)
+	}
+	if redirectURI == "" {
+		var uris []string
+		if err := json.Unmarshal([]byte(app.RedirectURIs), &uris); err == nil && len(uris) > 0 {
+			redirectURI = uris[0]
+		} else {
+			if htmlMode {
+				renderBrowserErrorPage(w, http.StatusBadRequest, "缺少回调地址", "应用尚未配置可用的回调地址 (redirect_uri)，请联系管理员。", frontendURL)
+			} else {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request: redirect_uri required"})
+			}
+			return
+		}
+	} else if !h.oauthService.ValidateRedirectURI(app, redirectURI) {
+		if htmlMode {
+			renderBrowserErrorPage(w, http.StatusBadRequest, "回调地址未授权", "当前回调地址（"+stripURLParams(redirectURI)+"）不在该应用的白名单内，已拦截跳转。", frontendURL)
+		} else {
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error":       "invalid redirect_uri",
+				"current_url": stripURLParams(redirectURI),
+			})
+		}
+		return
+	}
 
 	// 独立应用模式优先读取短时 sso_app_auth 流态 Cookie（防止覆写或误用门户会话）
 	user := middleware.UserFromContext(r.Context())
@@ -137,7 +196,6 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 
 		// Redirect user browser to login page instead of returning 401 JSON
 		authorizeURL := r.URL.String()
-		frontendURL := strings.TrimRight(database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL), "/")
 		loginURL := fmt.Sprintf("%s/login?redirect=%s", frontendURL, url.QueryEscape(authorizeURL))
 
 		// Check if client requested seamless mode or application has allow_auto_register
@@ -153,62 +211,6 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 
 		http.Redirect(w, r, loginURL, http.StatusFound)
 		return
-	}
-
-	redirectURI := r.URL.Query().Get("redirect_uri")
-	responseType := r.URL.Query().Get("response_type")
-	scope := r.URL.Query().Get("scope")
-	state := r.URL.Query().Get("state")
-	codeChallenge := r.URL.Query().Get("code_challenge")
-	codeChallengeMethod := r.URL.Query().Get("code_challenge_method")
-
-	if responseType != "code" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported_response_type"})
-		return
-	}
-
-	if clientID == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request: client_id required"})
-		return
-	}
-
-	// Validate client
-	app := preloadedApp
-	if app == nil {
-		var err error
-		app, err = h.oauthService.GetApplicationByClientID(clientID)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_client"})
-			return
-		}
-		effectiveScope = resolveEffectiveSessionScope(app, sessionScopeParam, clientTypeParam)
-	}
-
-	// Implement Adaptive HTTPS upgrade:
-	// https升级是当且仅当设置里有同名https且没有同名http时才自动升级
-	if redirectURI != "" {
-		redirectURI = h.oauthService.AdaptiveUpgradeHTTPS(app, redirectURI)
-	}
-
-	// Validate redirect URI
-	if redirectURI == "" {
-		var uris []string
-		if err := json.Unmarshal([]byte(app.RedirectURIs), &uris); err == nil && len(uris) > 0 {
-			redirectURI = uris[0]
-		} else {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request: redirect_uri required"})
-			return
-		}
-	} else {
-		if !h.oauthService.ValidateRedirectURI(app, redirectURI) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{
-				"error": "invalid redirect_uri",
-				// 打印出错的目标 URL（即非法回调地址本身）并剥离全部参数，
-				// 供调用方与注册列表比对/展示；不含 query 以免泄露/state 等
-				"current_url": stripURLParams(redirectURI),
-			})
-			return
-		}
 	}
 
 	// PKCE (RFC 7636 / OAuth 2.1) 参数校验：默认仅支持 S256，管理员可在系统设置中开启兼容 plain；
@@ -428,7 +430,7 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 	})
 
 	// Redirect to frontend consent screen
-	frontendURL := strings.TrimRight(database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL), "/")
+	frontendURL = strings.TrimRight(database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL), "/")
 	consentQuery := r.URL.Query()
 	if needAccountPicker {
 		consentQuery.Set("step", "select_account")
@@ -578,16 +580,39 @@ func (h *OAuthHandler) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	// 校验 refresh_token 归属应用及机密客户端凭证（RFC 6749 §6）
+	rt, err := h.tokenService.FindRefreshToken(refreshToken)
+	if err != nil || rt == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_grant", "error_description": "refresh_token 无效或已过期"})
+		return
+	}
+	var app database.Application
+	if err := h.db.First(&app, "id = ?", rt.AppID).Error; err == nil && app.IsConfidential {
+		authApp, authErr := h.authenticateClient(r)
+		if authErr != nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_client", "error_description": "机密客户端鉴权失败"})
+			return
+		}
+		if authApp.ID != rt.AppID {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_grant", "error_description": "refresh_token 不属于当前应用"})
+			return
+		}
+	}
+
 	accessToken, newRefreshToken, err := h.tokenService.RefreshAccessToken(refreshToken)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_grant", "error_description": err.Error()})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_grant", "error_description": "refresh_token 无效或已过期"})
 		return
 	}
 
+	expiresIn := int(h.tokenService.GetJWTExpiry().Seconds())
+	if expiresIn <= 0 {
+		expiresIn = 900
+	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"access_token":  accessToken,
 		"token_type":    "Bearer",
-		"expires_in":    900,
+		"expires_in":    expiresIn,
 		"refresh_token": newRefreshToken,
 	})
 }
@@ -675,6 +700,9 @@ func (h *OAuthHandler) UserInfoEndpoint(w http.ResponseWriter, r *http.Request) 
 		"nickname":           name,
 		"email":              user.Email,
 		"email_verified":     user.EmailVerified,
+		"phone_number":       user.Phone,
+		"phone":              user.Phone,
+		"phone_verified":     user.PhoneVerified,
 		"picture":            avatarURL,
 		"avatar":             avatarURL,
 		"avatar_url":         avatarURL,
@@ -1154,6 +1182,10 @@ func (h *OAuthHandler) ApproveConsent(w http.ResponseWriter, r *http.Request) {
 
 	target := redirectURL.String()
 	if !isJSON {
+		if shouldRenderAppHandoffPage(r, target) {
+			renderAppHandoffPage(w, app.Name, target, false)
+			return
+		}
 		http.Redirect(w, r, target, http.StatusFound)
 		return
 	}
@@ -1239,6 +1271,10 @@ func (h *OAuthHandler) DenyConsent(w http.ResponseWriter, r *http.Request) {
 
 	target := redirectURL.String()
 	if !isJSON {
+		if shouldRenderAppHandoffPage(r, target) {
+			renderAppHandoffPage(w, "应用", target, true)
+			return
+		}
 		http.Redirect(w, r, target, http.StatusFound)
 		return
 	}
@@ -1633,6 +1669,28 @@ var appHandoffTemplate = template.Must(template.New("app_handoff").Parse(`<!DOCT
       font-size: 12.5px;
       line-height: 1.5;
       color: #6B7280;
+    }
+    @media (prefers-color-scheme: dark) {
+      body {
+        background: #0F1115;
+        color: #E3E3E3;
+      }
+      .card {
+        background: #17191E;
+        border-color: rgba(255, 255, 255, 0.12);
+        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+      }
+      .badge {
+        background: rgba(61, 122, 90, 0.22);
+        color: #8FD1AC;
+      }
+      h1 {
+        color: #F3F4F6;
+      }
+      .desc,
+      .hint {
+        color: #A1A6AF;
+      }
     }
   </style>
 </head>

@@ -27,7 +27,7 @@ import { InfoModule, AdminActivityModule } from '@/components/layout/modules';
 import AuditLogDetailModal from '@/components/audit/AuditLogDetailModal';
 import SegmentedControl from '@/components/ui/SegmentedControl';
 import { useAuth } from '@/hooks/useAuth';
-import { AUDIT_ACTION_LABELS, formatAuditActionLabel } from '@/lib/audit-labels';
+import { AUDIT_ACTION_LABELS, formatAuditActionLabel, getAuditActionBadge } from '@/lib/audit-labels';
 import { pageAfterDelete } from '@/lib/pagination';
 import { peekPrefetched } from '@/lib/prefetch-pool';
 
@@ -92,85 +92,6 @@ interface UserSession {
   created_at: string;
   ip_history?: IPHistory[];
 }
-
-
-const actionTypeBadge: Record<string, 'default' | 'success' | 'warning' | 'error' | 'primary'> = {
-  login: 'success',
-  login_failed: 'error',
-  login_code: 'success',
-  logout: 'default',
-  register: 'primary',
-  social_login: 'success',
-  social_link: 'primary',
-  social_unlink: 'warning',
-  app_create: 'primary',
-  app_update: 'default',
-  app_delete: 'error',
-  user_enable: 'success',
-  user_disable: 'error',
-  upload_ip2region_db: 'warning',
-  update_social_config: 'warning',
-  admin_test_sms: 'default',
-  admin_test_smtp: 'default',
-  bind_email: 'primary',
-  unbind_email: 'error',
-  bind_phone: 'primary',
-  unbind_phone: 'error',
-  update_password: 'warning',
-  cancel_account: 'error',
-  recover_account: 'success',
-  update_system_settings: 'warning',
-  admin_unbind_social: 'error',
-  admin_unbind_email: 'error',
-  admin_unbind_phone: 'error',
-  admin_delete_user: 'error',
-  admin_reset_2fa: 'error',
-  admin_unbind_totp: 'error',
-  admin_revoke_session: 'error',
-  admin_revoke_app_sessions: 'error',
-  admin_generate_password_reset_code: 'warning',
-  reset_password_by_admin_code: 'warning',
-  relay_login: 'success',
-  relay_login_approve: 'warning',
-  relay_login_deny: 'warning',
-  login_2fa: 'success',
-  login_2fa_failed: 'error',
-  enable_2fa: 'success',
-  disable_2fa: 'error',
-  update_2fa_mode: 'warning',
-  revoke_other_sessions: 'warning',
-  revoke_app_sessions: 'warning',
-  unbind_totp: 'error',
-  bind_passkey: 'primary',
-  login_passkey: 'success',
-  unbind_passkey: 'error',
-  security_verify_passkey: 'success',
-  login_2fa_passkey: 'success',
-  social_bind_passkey: 'success',
-  social_bind_exist: 'success',
-  social_bind_new: 'success',
-  app_authorize: 'primary',
-  app_login: 'success',
-  miniapp_login: 'success',
-  miniapp_auto_register: 'primary',
-  bind_phone_miniapp: 'primary',
-  update_app_miniapp_credentials: 'warning',
-  app_unauthorize: 'warning',
-  admin_unbind_passkey: 'error',
-  session_auto_revoke: 'warning',
-  device_flow_approve: 'success',
-  device_flow_deny: 'warning',
-  device_flow_token: 'success',
-  agent_delegation_request: 'primary',
-  agent_delegation_approve: 'success',
-  agent_delegation_deny: 'warning',
-  agent_delegation_consume: 'success',
-  ai_assistant_chat: 'default',
-  ai_assistant_disable_user: 'error',
-  ai_assistant_enable_user: 'success',
-  ai_assistant_revoke_sessions: 'warning',
-  dynamic_client_register: 'primary',
-};
 
 function getActionDescription(log: LogEntry) {
   const name = log.user?.display_name || log.user?.username || `用户 (${log.user_id.slice(0, 8)})`;
@@ -982,7 +903,7 @@ export default function AdminUsersPage() {
         }
         setUsersPage(page);
       } else if (res.status === 401) {
-        router.replace('/login?redirect=%2Fadmin%2Fusers');
+        return;
       } else if (res.status === 403) {
         showToast('无权限访问用户管理', 'error');
         router.replace('/home');
@@ -1010,6 +931,16 @@ export default function AdminUsersPage() {
     }, delay);
     return () => clearTimeout(timer);
   }, [search, pageSize, fetchUsers]);
+
+  useEffect(() => {
+    const onPullRefresh = (event: Event) => {
+      event.preventDefault();
+      const done = (event as CustomEvent<{ done?: () => void }>).detail?.done;
+      void fetchUsers(search, usersPage, pageSize).finally(() => done?.());
+    };
+    window.addEventListener('sso:pull-refresh', onPullRefresh);
+    return () => window.removeEventListener('sso:pull-refresh', onPullRefresh);
+  }, [fetchUsers, search, usersPage, pageSize]);
 
   const handlePageChange = (page: number) => {
     fetchUsers(search, page, pageSize);
@@ -1185,7 +1116,7 @@ export default function AdminUsersPage() {
       <PageHeadPortal>
         <div className="pb-1">
           <div className="flex flex-wrap items-center gap-2">
-            <MobileBackButton />
+            <MobileBackButton href="/admin" />
             <h1 className="truncate text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
               用户资产与安全控制台
             </h1>
@@ -1961,7 +1892,7 @@ export default function AdminUsersPage() {
 
           {modalTab === 'loginLogs' && (() => {
             const filteredLogs = userLogs.filter((log) =>
-              ['login', 'login_2fa', 'login_code', 'logout', 'register', 'social_login'].includes(log.action),
+              ['login', 'login_failed', 'login_2fa', 'login_2fa_failed', 'login_code', 'login_passkey', 'login_2fa_passkey', 'logout', 'register', 'social_login', 'relay_login', 'miniapp_login', 'app_login'].includes(log.action),
             );
             const pageSizeVal = 10;
             const paginatedLogs = filteredLogs.slice((loginLogsPage - 1) * pageSizeVal, loginLogsPage * pageSizeVal);
@@ -1993,7 +1924,7 @@ export default function AdminUsersPage() {
                                 {formatDateTime(log.created_at)}
                               </td>
                               <td className="whitespace-nowrap px-3 py-2.5">
-                                <Badge variant={actionTypeBadge[log.action] || 'default'}>
+                                <Badge variant={getAuditActionBadge(log.action)}>
                                   {formatAuditActionLabel(log.action, log.metadata)}
                                 </Badge>
                               </td>
@@ -2039,7 +1970,7 @@ export default function AdminUsersPage() {
 
           {modalTab === 'operationLogs' && (() => {
             const filteredLogs = userLogs.filter(
-              (log) => !['login', 'login_2fa', 'login_code', 'logout', 'register', 'social_login'].includes(log.action),
+              (log) => !['login', 'login_failed', 'login_2fa', 'login_2fa_failed', 'login_code', 'login_passkey', 'login_2fa_passkey', 'logout', 'register', 'social_login', 'relay_login', 'miniapp_login', 'app_login'].includes(log.action),
             );
             const pageSizeVal = 10;
             const paginatedLogs = filteredLogs.slice((operationLogsPage - 1) * pageSizeVal, operationLogsPage * pageSizeVal);
@@ -2071,7 +2002,7 @@ export default function AdminUsersPage() {
                                 {formatDateTime(log.created_at)}
                               </td>
                               <td className="whitespace-nowrap px-3 py-2.5">
-                                <Badge variant={actionTypeBadge[log.action] || 'default'}>
+                                <Badge variant={getAuditActionBadge(log.action)}>
                                   {formatAuditActionLabel(log.action, log.metadata)}
                                 </Badge>
                               </td>
@@ -2457,7 +2388,7 @@ export default function AdminUsersPage() {
         open={Boolean(selectedSubLog)}
         onClose={() => setSelectedSubLog(null)}
         log={selectedSubLog}
-        badgeVariant={selectedSubLog ? actionTypeBadge[selectedSubLog.action] || 'default' : 'default'}
+        badgeVariant={selectedSubLog ? getAuditActionBadge(selectedSubLog.action) : 'default'}
         description={selectedSubLog ? getActionDescription(selectedSubLog) : undefined}
       />
 

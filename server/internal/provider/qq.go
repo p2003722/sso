@@ -63,7 +63,7 @@ func (p *QQProvider) ExchangeCode(ctx context.Context, code, redirectURI string)
 
 	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("execute token request: %w", err)
+		return nil, fmt.Errorf("execute token request: %w", redactErr(err))
 	}
 	defer resp.Body.Close()
 
@@ -137,12 +137,12 @@ func (p *QQProvider) getOpenID(ctx context.Context, accessToken string) (string,
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, qqOpenIDURL+"?"+params.Encode(), nil)
 	if err != nil {
-		return "", err
+		return "", redactErr(err)
 	}
 
 	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
-		return "", err
+		return "", redactErr(err)
 	}
 	defer resp.Body.Close()
 
@@ -191,7 +191,7 @@ func (p *QQProvider) GetUserInfo(ctx context.Context, token *TokenResponse) (*Us
 
 	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("execute userinfo request: %w", err)
+		return nil, fmt.Errorf("execute userinfo request: %w", redactErr(err))
 	}
 	defer resp.Body.Close()
 

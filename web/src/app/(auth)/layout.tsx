@@ -78,11 +78,13 @@ function AuthCardShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-[100dvh] w-full flex-col items-center justify-between bg-[var(--bg-surface)] px-0 py-0 sm:justify-center sm:bg-[var(--bg-canvas)] sm:px-6 sm:py-8">
-      <main className="anim-page-in relative flex w-full max-w-[1040px] flex-1 flex-col overflow-hidden bg-[var(--bg-surface)] px-6 pb-6 pt-6 sm:flex-initial sm:rounded-[28px] sm:p-9 lg:min-h-[416px] sm:dark:ring-1 sm:dark:ring-white/[0.06]">
+      <main className="anim-page-in relative flex w-full max-w-[1040px] flex-1 flex-col overflow-hidden bg-[var(--bg-surface)] px-6 pb-6 pt-[calc(24px+env(safe-area-inset-top,0px))] sm:flex-initial sm:rounded-[28px] sm:p-9 lg:min-h-[416px] sm:dark:ring-1 sm:dark:ring-white/[0.06]">
         {/* Google 原版顶部 4px 双层不确定蓝进度条（结束时继续滑行并在 250ms 内平滑渐隐） */}
         <GoogleProgressBar active={busy} label="正在处理" />
 
         <div
+          aria-busy={busy}
+          inert={busy || undefined}
           className={cn(
             'flex flex-1 flex-col transition-opacity duration-150',
             busy && 'pointer-events-none select-none opacity-45',
@@ -159,7 +161,7 @@ function AuthCardShell({ children }: { children: React.ReactNode }) {
         </div>
       </main>
 
-      <footer className="flex w-full max-w-[1040px] flex-wrap items-center justify-between gap-3 px-6 pb-5 pt-2 text-[12px] text-[var(--ink-3)] sm:mt-4 sm:px-5 sm:pb-0 sm:pt-0">
+      <footer className="flex w-full max-w-[1040px] flex-wrap items-center justify-between gap-3 px-6 pb-[calc(20px+env(safe-area-inset-bottom,0px))] pt-2 text-[12px] text-[var(--ink-3)] sm:mt-4 sm:px-5 sm:pb-0 sm:pt-0">
         <ThemeToggle showLabel placement="top-start" />
 
         <div className="flex flex-wrap items-center gap-5">

@@ -7,18 +7,18 @@ import Button from '@/components/ui/Button';
 export default function NotFound() {
   const handleGoBack = () => {
     if (typeof window !== 'undefined') {
-      const originalPath = window.location.pathname;
-      window.history.back();
-      setTimeout(() => {
-        if (window.location.pathname === originalPath) {
-          window.location.href = '/';
-        }
-      }, 150);
+      const hasSameOriginRef =
+        Boolean(document.referrer) && document.referrer.startsWith(window.location.origin);
+      if (hasSameOriginRef && window.history.length > 1) {
+        window.history.back();
+        return;
+      }
+      window.location.assign('/');
     }
   };
 
   return (
-    <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[var(--bg-canvas)] px-6 py-12 text-center">
+    <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[var(--bg-canvas)] px-6 pb-[calc(48px+env(safe-area-inset-bottom,0px))] pt-[calc(48px+env(safe-area-inset-top,0px))] text-center">
       <BrandMark size={40} className="mb-6" />
 
       <div className="tnum font-mono-cn text-[clamp(4rem,10vw,6.5rem)] font-bold leading-none tracking-[-0.04em] text-[var(--ink-1)]">
@@ -34,15 +34,15 @@ export default function NotFound() {
       </p>
 
       <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
-        <Button variant="primary" size="lg" onClick={handleGoBack}>
-          返回上个页面
-        </Button>
         <Link
           href="/"
-          className="inline-flex h-11 shrink-0 items-center justify-center rounded-[var(--rad-pill)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-6 text-[15px] font-medium text-[var(--ink-1)] transition-colors hover:border-[var(--border-default)] hover:bg-[var(--bg-sunken)]"
+          className="inline-flex h-11 shrink-0 items-center justify-center rounded-[var(--rad-pill)] bg-[var(--ink-btn)] px-6 text-[15px] font-medium text-[var(--on-ink-btn)] transition-colors hover:bg-[var(--accent-hover)]"
         >
           返回账号中心
         </Link>
+        <Button type="button" variant="secondary" size="lg" onClick={handleGoBack}>
+          返回上个页面
+        </Button>
       </div>
     </div>
   );

@@ -12,7 +12,7 @@ import Toast from '@/components/ui/Toast';
 import { Icon } from '@iconify/react';
 import AdminDashboardSkeleton from '@/components/skeleton/AdminDashboardSkeleton';
 import { formatProviderName } from '@/lib/utils';
-import { AUDIT_ACTION_LABELS, formatAuditActionLabel } from '@/lib/audit-labels';
+import { AUDIT_ACTION_LABELS, formatAuditActionLabel, getAuditActionBadge } from '@/lib/audit-labels';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import MobileBackButton from '@/components/layout/MobileBackButton';
 import { LinksModule, AdminActivityModule } from '@/components/layout/modules';
@@ -37,81 +37,6 @@ interface StatsData {
     };
   }[];
 }
-
-const actionBadge: Record<string, 'default' | 'success' | 'warning' | 'error' | 'primary'> = {
-  login: 'success',
-  login_failed: 'error',
-  login_code: 'success',
-  logout: 'default',
-  register: 'primary',
-  social_login: 'success',
-  social_link: 'primary',
-  social_unlink: 'warning',
-  app_create: 'primary',
-  app_update: 'default',
-  app_delete: 'error',
-  user_enable: 'success',
-  user_disable: 'error',
-  upload_ip2region_db: 'warning',
-  update_social_config: 'warning',
-  admin_test_sms: 'default',
-  admin_test_smtp: 'default',
-  bind_email: 'primary',
-  unbind_email: 'error',
-  bind_phone: 'primary',
-  unbind_phone: 'error',
-  update_password: 'warning',
-  cancel_account: 'error',
-  recover_account: 'success',
-  update_system_settings: 'warning',
-  admin_unbind_social: 'error',
-  admin_unbind_email: 'error',
-  admin_unbind_phone: 'error',
-  admin_delete_user: 'error',
-  admin_reset_2fa: 'error',
-  login_2fa: 'success',
-  login_2fa_failed: 'error',
-  enable_2fa: 'success',
-  disable_2fa: 'error',
-  update_2fa_mode: 'warning',
-  revoke_other_sessions: 'warning',
-  unbind_totp: 'error',
-  bind_passkey: 'primary',
-  login_passkey: 'success',
-  unbind_passkey: 'error',
-  security_verify_passkey: 'success',
-  login_2fa_passkey: 'success',
-  social_bind_passkey: 'success',
-  social_bind_exist: 'success',
-  social_bind_new: 'success',
-  app_authorize: 'primary',
-  app_login: 'success',
-  miniapp_login: 'success',
-  miniapp_auto_register: 'primary',
-  bind_phone_miniapp: 'primary',
-  update_app_miniapp_credentials: 'warning',
-  app_unauthorize: 'warning',
-  admin_unbind_passkey: 'error',
-  admin_generate_password_reset_code: 'warning',
-  reset_password_by_admin_code: 'warning',
-  relay_login: 'success',
-  relay_login_approve: 'warning',
-  relay_login_deny: 'warning',
-  session_auto_revoke: 'warning',
-  session_browser_changed: 'warning',
-  device_flow_approve: 'success',
-  device_flow_deny: 'warning',
-  device_flow_token: 'success',
-  agent_delegation_request: 'primary',
-  agent_delegation_approve: 'success',
-  agent_delegation_deny: 'warning',
-  agent_delegation_consume: 'success',
-  ai_assistant_chat: 'default',
-  ai_assistant_disable_user: 'error',
-  ai_assistant_enable_user: 'success',
-  ai_assistant_revoke_sessions: 'warning',
-  dynamic_client_register: 'primary',
-};
 
 function formatTime(iso: string) {
   if (!iso) return '—';
@@ -346,35 +271,50 @@ export default function AdminDashboardPage() {
   const [loadedAt, setLoadedAt] = useState<Date | null>(() => (initialStats ? new Date() : null));
   const [loading, setLoading] = useState(() => !initialStats);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
   const fetchStats = useCallback(async (manual = false) => {
     if (manual) setRefreshing(true);
+    setLoadError(null);
     try {
       const res = await fetch('/api/admin/stats', { credentials: 'include' });
       if (res.status === 401) {
-        router.replace('/login?redirect=%2Fadmin');
         return;
       }
       if (res.status === 403) {
-        setToast({ message: '无权限访问管理控制台，正在返回首页', type: 'error' });
+        window.dispatchEvent(new CustomEvent('sso:toast', { detail: { message: '无权限访问管理控制台，正在返回首页', type: 'error' } }));
         router.replace('/home');
         return;
       }
       if (!res.ok) {
-        if (manual) setToast({ message: '刷新控制面板数据失败', type: 'error' });
+        const msg = '读取控制面板统计失败，请稍后重试';
+        setLoadError(msg);
+        if (manual) setToast({ message: msg, type: 'error' });
         return;
       }
       const data = (await res.json()) as StatsData;
       setStats(data);
       setLoadedAt(new Date());
     } catch {
-      if (manual) setToast({ message: '网络异常，无法读取控制面板数据', type: 'error' });
+      const msg = '网络异常，无法读取控制面板数据';
+      setLoadError(msg);
+      if (manual) setToast({ message: msg, type: 'error' });
     } finally {
       setLoading(false);
       if (manual) setRefreshing(false);
     }
   }, [router]);
+
+  useEffect(() => {
+    const onPullRefresh = (e: Event) => {
+      const ce = e as CustomEvent<{ done?: () => void }>;
+      ce.preventDefault();
+      void fetchStats(true).finally(() => ce.detail?.done?.());
+    };
+    window.addEventListener('sso:pull-refresh', onPullRefresh);
+    return () => window.removeEventListener('sso:pull-refresh', onPullRefresh);
+  }, [fetchStats]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -390,6 +330,21 @@ export default function AdminDashboardPage() {
   return (
     <div className="flex flex-col gap-5">
       {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
+
+      {loadError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-[var(--err)]/25 bg-[var(--err-soft)] px-4 py-3 text-[13.5px] text-[var(--err)]"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Icon icon="lucide:alert-circle" width={16} height={16} className="shrink-0" />
+            {loadError}
+          </span>
+          <Button type="button" variant="secondary" size="sm" onClick={() => void fetchStats(true)} loading={refreshing}>
+            重新加载
+          </Button>
+        </div>
+      )}
 
       <ModulesPortal>
         <AdminActivityModule />
@@ -559,7 +514,7 @@ export default function AdminDashboardPage() {
                     size="sm"
                   />
                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                    <Badge variant={actionBadge[log.action] || 'default'}>
+                    <Badge variant={getAuditActionBadge(log.action)}>
                       {formatAuditActionLabel(log.action, log.metadata)}
                     </Badge>
                     <span className="truncate text-[13px] text-[var(--ink-1)]">

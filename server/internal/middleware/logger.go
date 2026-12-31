@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"runtime/debug"
+	"strings"
 	"time"
 )
 
@@ -103,7 +105,40 @@ func init() {
 	slog.SetDefault(logger)
 }
 
-// Logger 输出结构化 JSON 访问日志：request_id、method、path、query、
+// redactQuery 对访问日志中的敏感 query 参数统一打码，防止令牌明文落盘。
+func redactQuery(rawQuery string) string {
+	if rawQuery == "" {
+		return ""
+	}
+	vals, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return "[redacted]"
+	}
+	changed := false
+	for k := range vals {
+		switch strings.ToLower(k) {
+		case "token", "access_token", "id_token", "id_token_hint", "refresh_token",
+			"temp_token", "consent_token", "code", "secret", "client_secret",
+			"password", "verify_token", "ticket", "state":
+			vals.Set(k, "***")
+			changed = true
+		}
+	}
+	if !changed {
+		return rawQuery
+	}
+	return vals.Encode()
+}
+
+// writeJSONError 输出标准 application/json 中文错误响应。
+func writeJSONError(w http.ResponseWriter, status int, body string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(body))
+}
+
+// Logger 输出结构化 JSON 访问日志：request_id、method、path、query（已脱敏）、
 // status、耗时、响应字节数与真实客户端 IP（可信代理感知）。
 func Logger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -116,7 +151,7 @@ func Logger(next http.Handler) http.Handler {
 			slog.String("request_id", GetRequestID(r.Context())),
 			slog.String("method", r.Method),
 			slog.String("path", r.URL.Path),
-			slog.String("query", r.URL.RawQuery),
+			slog.String("query", redactQuery(r.URL.RawQuery)),
 			slog.Int("status", rw.statusCode),
 			slog.Int("bytes", rw.bytes),
 			slog.String("ip", ClientIP(r)),
@@ -137,7 +172,7 @@ func Recoverer(next http.Handler) http.Handler {
 					slog.Any("error", err),
 					slog.String("stack", string(debug.Stack())),
 				)
-				http.Error(w, `{"error":"internal server error"}`, http.StatusInternalServerError)
+				writeJSONError(w, http.StatusInternalServerError, `{"error":"服务器内部错误，请稍后重试"}`)
 			}
 		}()
 		next.ServeHTTP(w, r)

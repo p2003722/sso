@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import Modal from '@/components/ui/Modal';
 import Input from '@/components/ui/Input';
@@ -47,7 +46,6 @@ function formatTime(iso: string) {
 }
 
 export default function AgentDelegationsPage() {
-  const router = useRouter();
   const [initialItems] = useState<AgentDelegation[] | null>(() =>
     peekPrefetched<AgentDelegation[]>('/api/user/agent-delegations'),
   );
@@ -55,6 +53,7 @@ export default function AgentDelegationsPage() {
     Array.isArray(initialItems) ? initialItems : [],
   );
   const [loading, setLoading] = useState(() => !initialItems);
+  const [loadError, setLoadError] = useState('');
   const [page, setPage] = useState(1);
   const pageSize = 5;
 
@@ -62,26 +61,28 @@ export default function AgentDelegationsPage() {
   const [confirmTarget, setConfirmTarget] = useState<AgentDelegation | null>(null);
   const [denyTarget, setDenyTarget] = useState<AgentDelegation | null>(null);
   const [displayTarget, setDisplayTarget] = useState<AgentDelegation | null>(null);
-  if (confirmTarget && confirmTarget !== displayTarget) {
-    setDisplayTarget(confirmTarget);
-  }
   const [code, setCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const fetchData = async (manual = false) => {
     if (manual) setRefreshing(true);
+    setLoadError('');
     try {
       const res = await fetch('/api/user/agent-delegations', { credentials: 'include' });
       if (res.ok) {
         const data = await res.json();
         setItems(Array.isArray(data) ? data : []);
       } else if (res.status === 401) {
-        router.replace('/login?redirect=%2Fagent-delegations');
-      } else if (manual) {
-        setToast({ message: '刷新委托记录失败', type: 'error' });
+        return;
+      } else {
+        setLoadError('加载委托记录失败，请稍后重试');
+        if (manual) {
+          setToast({ message: '刷新委托记录失败', type: 'error' });
+        }
       }
     } catch {
+      setLoadError('网络异常，无法加载委托记录');
       if (manual) {
         setToast({ message: '网络异常，刷新失败', type: 'error' });
       }
@@ -96,10 +97,20 @@ export default function AgentDelegationsPage() {
       void fetchData();
     }, 0);
     return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router]);
+  }, []);
+
+  useEffect(() => {
+    const onPullRefresh = (event: Event) => {
+      event.preventDefault();
+      const done = (event as CustomEvent<{ done?: () => void }>).detail?.done;
+      void fetchData(false).finally(() => done?.());
+    };
+    window.addEventListener('sso:pull-refresh', onPullRefresh);
+    return () => window.removeEventListener('sso:pull-refresh', onPullRefresh);
+  });
 
   const openConfirm = (d: AgentDelegation) => {
+    setDisplayTarget(d);
     setConfirmTarget(d);
     setCode('');
   };
@@ -200,6 +211,19 @@ export default function AgentDelegationsPage() {
 
       {loading ? (
         <AppCardsSkeleton rows={3} />
+      ) : loadError && items.length === 0 ? (
+        <Card padding="lg" className="anim-content-reveal">
+          <EmptyState
+            size="lg"
+            title="加载失败"
+            description={loadError}
+            action={
+              <Button variant="secondary" size="sm" onClick={() => void fetchData(true)}>
+                重试
+              </Button>
+            }
+          />
+        </Card>
       ) : items.length === 0 ? (
         <Card padding="lg" className="anim-content-reveal">
           <EmptyState

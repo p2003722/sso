@@ -7,7 +7,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -18,6 +21,7 @@ import (
 
 	"sso-server/internal/config"
 	"sso-server/internal/database"
+	"sso-server/internal/netutil"
 
 	"gorm.io/gorm"
 )
@@ -76,11 +80,14 @@ type UserOrder struct {
 	Scene            string  `json:"scene"`
 	TransactionID    string  `json:"transaction_id,omitempty"`
 	RefundedAmount   int64   `json:"refunded_amount"`
+	RefundingAmount  int64   `json:"refunding_amount,omitempty"`
+	RefundStatus     string  `json:"refund_status,omitempty"`
 	ExpireAt         string  `json:"expire_at"`
 	PaidAt           *string `json:"paid_at"`
 	ClosedAt         *string `json:"closed_at"`
 	CreatedAt        string  `json:"created_at"`
 	CanContinuePay   bool    `json:"can_continue_pay"`
+	CashierToken     string  `json:"cashier_token,omitempty"`
 	CashierURL       string  `json:"cashier_url,omitempty"`
 	MerchantOrderURL string  `json:"merchant_order_url,omitempty"`
 }
@@ -129,17 +136,16 @@ type PayGateService struct {
 	httpCli *http.Client
 }
 
-// NewPayGateService 创建 PayGate 代理服务实例。
+// NewPayGateService 创建 PayGate 代理服务实例（复用韧性 HTTP 客户端并禁用重定向防止签名泄露）。
 func NewPayGateService(db *gorm.DB, cfg *config.Config) *PayGateService {
+	cli := netutil.NewResilientHTTPClient(10 * time.Second)
+	cli.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
 	return &PayGateService{
-		db:  db,
-		cfg: cfg,
-		httpCli: &http.Client{
-			Timeout: 10 * time.Second,
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		db:      db,
+		cfg:     cfg,
+		httpCli: cli,
 	}
 }
 
@@ -284,6 +290,22 @@ func (s *PayGateService) signedGet(ctx context.Context, pathname string, query u
 
 	resp, err := s.httpCli.Do(req)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return &PayGateError{
+				Status:  http.StatusGatewayTimeout,
+				Code:    "PAYGATE_TIMEOUT",
+				Message: "查询支付网关超时，请稍后重试",
+			}
+		}
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return &PayGateError{
+				Status:  http.StatusGatewayTimeout,
+				Code:    "PAYGATE_TIMEOUT",
+				Message: "查询支付网关超时，请稍后重试",
+			}
+		}
+		log.Printf("[PAYGATE] 连接支付网关失败: %v", err)
 		return &PayGateError{
 			Status:  http.StatusBadGateway,
 			Code:    "PAYGATE_UNREACHABLE",
@@ -332,6 +354,19 @@ func (s *PayGateService) signedGet(ctx context.Context, pathname string, query u
 				Status:  http.StatusBadRequest,
 				Code:    "VALIDATION",
 				Message: msg,
+			}
+		case http.StatusUnauthorized:
+			log.Printf("[PAYGATE] 上游返回 401（请检查签名密钥或服务器时钟同步）")
+			return &PayGateError{
+				Status:  http.StatusBadGateway,
+				Code:    "PAYGATE_AUTH_FAILED",
+				Message: "支付网关鉴权失败，请联系管理员检查配置",
+			}
+		case http.StatusTooManyRequests:
+			return &PayGateError{
+				Status:  http.StatusTooManyRequests,
+				Code:    "PAYGATE_RATE_LIMITED",
+				Message: "订单查询过于频繁，请稍后重试",
 			}
 		case http.StatusServiceUnavailable:
 			return &PayGateError{

@@ -4,6 +4,7 @@ import {
   type ReactNode,
   type CSSProperties,
   useRef,
+  useState,
   useEffect,
   useLayoutEffect,
   useCallback,
@@ -27,13 +28,14 @@ interface SegmentedControlProps<T extends string = string> {
   size?: 'sm' | 'md' | 'lg';
   wrap?: boolean;
   style?: CSSProperties;
+  ariaLabel?: string;
 }
 
 /**
  * 分段切换器（基于 Radix Tabs Primitives + 共享 GPU 滑动拨片）：
  * - 对齐规范：--bg-sunken 槽 + 3px 内距 + 浮起拨片（--shadow-control）
  * - 首次挂载同步落位零飞入，切换时以 translate3d 220ms M3 曲线滑行
- * - 支持键盘左右键切换；超宽横滑仅滚动容器自身 scrollLeft，绝不触发页面垂直滚动
+ * - 横向溢出时自动展示左右边缘渐隐提示（fade mask）
  */
 export default function SegmentedControl<T extends string = string>({
   options,
@@ -43,11 +45,24 @@ export default function SegmentedControl<T extends string = string>({
   size = 'md',
   wrap = false,
   style,
+  ariaLabel,
 }: SegmentedControlProps<T>) {
   const listRef = useRef<HTMLDivElement>(null);
   const indicatorRef = useRef<HTMLSpanElement>(null);
   const hasAnimatedRef = useRef(false);
   const rafRef = useRef<number | null>(null);
+  const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
+
+  const updateScrollEdges = useCallback(() => {
+    const list = listRef.current;
+    if (!list || wrap) {
+      setScrollEdges((prev) => (prev.left || prev.right ? { left: false, right: false } : prev));
+      return;
+    }
+    const left = list.scrollLeft > 2;
+    const right = list.scrollLeft + list.clientWidth < list.scrollWidth - 2;
+    setScrollEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, [wrap]);
 
   const syncIndicator = useCallback((immediate: boolean) => {
     const list = listRef.current;
@@ -99,13 +114,21 @@ export default function SegmentedControl<T extends string = string>({
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => {
-      syncIndicator(true);
-    });
-    ro.observe(list);
-    return () => ro.disconnect();
-  }, [syncIndicator]);
+    updateScrollEdges();
+    list.addEventListener('scroll', updateScrollEdges, { passive: true });
+    const ro =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            syncIndicator(true);
+            updateScrollEdges();
+          })
+        : null;
+    ro?.observe(list);
+    return () => {
+      list.removeEventListener('scroll', updateScrollEdges);
+      ro?.disconnect();
+    };
+  }, [syncIndicator, updateScrollEdges]);
 
   useEffect(() => {
     if (wrap) return;
@@ -128,6 +151,11 @@ export default function SegmentedControl<T extends string = string>({
     lg: 'px-4 py-2 text-[14px]',
   };
 
+  const maskImage =
+    !wrap && (scrollEdges.left || scrollEdges.right)
+      ? `linear-gradient(to right, ${scrollEdges.left ? 'transparent 0%, black 22px' : 'black 0%'}, ${scrollEdges.right ? 'black calc(100% - 22px), transparent 100%' : 'black 100%'})`
+      : undefined;
+
   return (
     <TabsPrimitive.Root
       value={value}
@@ -137,6 +165,8 @@ export default function SegmentedControl<T extends string = string>({
     >
       <TabsPrimitive.List
         ref={listRef}
+        aria-label={ariaLabel}
+        style={maskImage ? { maskImage, WebkitMaskImage: maskImage } : undefined}
         className={cn(
           'relative flex w-full items-center gap-0.5 bg-[var(--bg-sunken)] p-[3px]',
           wrap

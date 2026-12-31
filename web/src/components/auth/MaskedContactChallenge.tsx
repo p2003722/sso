@@ -83,11 +83,8 @@ export default function MaskedContactChallenge({
   const isComplete = useMemo(() => {
     if (mode === 'email') {
       if (!resolvedEmailMask.suffix) return false;
-      // 允许 1 位及以上前缀已存在的邮箱用户直接补全（含极罕见刚好 2 位名或正常 3 位以上名）
-      if (resolvedEmailMask.prefix.length >= 2) {
-        return emailMiddle.length >= 1;
-      }
-      return emailMiddle.length >= 1;
+      // 极短邮箱（前缀已含 2 位字符时允许不填中间段直接校验）或至少输入 1 位中间字符
+      return resolvedEmailMask.prefix.length >= 2 || emailMiddle.length >= 1;
     }
     return (
       phoneDigits.length === resolvedPhoneMask.missing_len &&

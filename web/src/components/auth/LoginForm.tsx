@@ -113,6 +113,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
   const [countdown, setCountdown] = useState(0);
 
   const [loading, setLoading] = useState(false);
+  const [sendingCode, setSendingCode] = useState(false);
   const [error, setError] = useState(() => searchParams.get('error') || '');
   const [codeFieldErrors, setCodeFieldErrors] = useState<{ otp?: string }>({});
   const [contactChallengeStep, setContactChallengeStep] = useState<'complete' | 'otp'>('complete');
@@ -708,6 +709,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
     const identifier = identified?.identifier || identified?.display_label || identifierInput.trim();
 
     sendingCodeRef.current = true;
+    setSendingCode(true);
     try {
       let resolvedCaptchaToken = codeTurnstileToken;
       if (captcha.enabled) {
@@ -782,6 +784,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
       }
     } finally {
       sendingCodeRef.current = false;
+      setSendingCode(false);
       if (advanceToOtp) {
         setLoading(false);
       }
@@ -793,6 +796,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
   const handleAuthSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     abortWebOtp();
     setError('');
     setCodeFieldErrors({});
@@ -818,17 +822,18 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
     const needLoginCaptcha =
       step === 'password' && captcha.enabled && (captcha.mode === 'always' || loginCaptchaRequired);
+    setLoading(true);
+    setBusy(true);
     let resolvedLoginCaptchaToken = loginTurnstileToken;
     if (needLoginCaptcha) {
       resolvedLoginCaptchaToken = (await loginTurnstileRef.current?.ensureToken()) || '';
       if (!resolvedLoginCaptchaToken) {
         setError('请先完成人机安全验证后再继续登录');
+        setLoading(false);
+        setBusy(false);
         return;
       }
     }
-
-    setLoading(true);
-    setBusy(true);
 
     try {
       let endpoint = '/api/auth/login';
@@ -1118,8 +1123,8 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
               {isAddAccount && user && !embedded ? (
                 <button
                   type="button"
-                  onClick={() => router.replace(getRedirectUrl() || '/home')}
-                  className="-ml-3.5 cursor-pointer rounded-full px-3.5 py-2 text-[13.5px] font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
+                  onClick={() => navigateAfterAuth(router, getRedirectUrl() || '/home', { fromLogin: false })}
+                  className="-ml-3.5 inline-flex h-10 cursor-pointer items-center rounded-full px-4 text-[14px] font-medium text-[var(--ink-2)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
                 >
                   返回当前账号
                 </button>
@@ -1491,7 +1496,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                         maxLength={6}
                         enterKeyHint="done"
                         value={code}
-                        error={codeFieldErrors.otp || error || undefined}
+                        error={codeFieldErrors.otp || undefined}
                         onChange={(e) => {
                           setCode(e.target.value.replace(/\D/g, '').slice(0, 6));
                           if (codeFieldErrors.otp) {
@@ -1506,10 +1511,10 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
                       type="button"
                       variant="secondary"
                       onClick={() => void sendCode(verifiedContactTarget, false)}
-                      disabled={countdown > 0}
+                      disabled={countdown > 0 || sendingCode}
                       className="tnum h-14 min-w-[100px] shrink-0 rounded-[4px]"
                     >
-                      {countdown > 0 ? `${countdown}s` : '重新获取'}
+                      {sendingCode ? '发送中…' : countdown > 0 ? `${countdown}s` : '重新获取'}
                     </Button>
                   </div>
 

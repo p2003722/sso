@@ -63,24 +63,7 @@
   /* 6. 门户通透表面与 Vercel 级多层细边阴影 Token */
   --portal-bg: #ffffff;
   --portal-band: #f7f9fc;
-  --portal-grid: rgb(15 23 42 / 0.045);
-  --shadow-card-crisp: 0 0 0 1px rgb(15 23 42 / 0.06), 0 1px 2px rgb(15 23 42 / 0.04), 0 12px 32px -12px rgb(15 23 42 / 0.08);
   --shadow-card-float: 0 0 0 1px rgb(15 23 42 / 0.07), 0 20px 50px -16px rgb(15 23 42 / 0.14);
-
-  /* 门户冷浅蓝灰画布与暗夜舞台 Token */
-  --labs-paper: #f0f4f9;
-  --labs-paper-soft: #e9eef6;
-  --labs-pill: #dde3ea;
-  --labs-text: #1f1f1f;
-  --labs-muted: #444746;
-  --labs-border: #dadce0;
-  --labs-stage: radial-gradient(68% 62% at 50% 44%, #1a3a6c 0%, #0d1b2f 58%, #070d17 100%);
-
-  /* 7. 高光点缀色（仅用于宣言高亮、小舞台与贴纸） */
-  --pop-mint: #48f08b;
-  --pop-blue: #5e9bff;
-  --pop-amber: #fcc934;
-  --pop-pink: #ffbdf9;
 
   /* 8. 认证品牌面板、头像裁剪槽与第三方社交图标专色 */
   --brand-panel-bg: #070b12;
@@ -209,16 +192,7 @@
 
   --portal-bg: #0b0d11;
   --portal-band: #11141a;
-  --portal-grid: rgb(255 255 255 / 0.045);
-  --shadow-card-crisp: 0 0 0 1px rgb(255 255 255 / 0.07), 0 12px 32px -12px rgb(0 0 0 / 0.45);
   --shadow-card-float: 0 0 0 1px rgb(255 255 255 / 0.09), 0 24px 60px -16px rgb(0 0 0 / 0.65);
-
-  --labs-paper: #0f1012;
-  --labs-paper-soft: #191a1c;
-  --labs-pill: #222428;
-  --labs-text: #e3e3e3;
-  --labs-muted: #c4c7c5;
-  --labs-border: #282a2e;
 
   --brand-github: #fafafa;
   --brand-apple: #fafafa;
@@ -282,6 +256,9 @@
     scroll-padding-top: 3.5rem;
     overflow-x: clip;
     overscroll-behavior: none;
+    touch-action: pan-x pan-y;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
     accent-color: var(--accent);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -293,6 +270,7 @@
     overflow-x: clip;
     overflow-wrap: break-word;
     overscroll-behavior: none;
+    touch-action: pan-x pan-y;
     background-color: var(--bg-canvas);
     color: var(--ink-2);
     font-family: var(--app-font-sans);
@@ -333,6 +311,15 @@
     outline-offset: 1px;
   }
 
+  /* 触屏设备强制输入控件最小 16px，彻底杜绝 iOS 聚焦自动放大 */
+  @media (hover: none) and (pointer: coarse) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']),
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
+  }
+
   /* 仅在不支持标准 scrollbar-color 的旧内核浏览器启用 WebKit 私有滚动条伪元素 */
   @supports not (scrollbar-color: auto) {
     ::-webkit-scrollbar {
@@ -367,135 +354,13 @@
     font-family: var(--font-mono-cn);
   }
 
-  .no-scrollbar,
-  .labs-no-scrollbar {
+  .no-scrollbar {
     -ms-overflow-style: none;
     scrollbar-width: none;
   }
 
-  .no-scrollbar::-webkit-scrollbar,
-  .labs-no-scrollbar::-webkit-scrollbar {
+  .no-scrollbar::-webkit-scrollbar {
     display: none;
-  }
-}
-
-/* =========================================================
- * 暗夜舞台背景点阵与 Labs 关键帧（1.24s 抛物线擦拭主时钟）
- * ========================================================= */
-
-.labs-stage-dots {
-  background-image: radial-gradient(rgb(255 255 255 / 0.14) 1px, transparent 1px);
-  background-size: 28px 28px;
-}
-
-@keyframes labs-split-wipe-in {
-  from {
-    clip-path: inset(0 100% 0 0);
-  }
-  to {
-    clip-path: inset(-6px -14px -6px -6px);
-  }
-}
-
-@keyframes labs-split-wipe-out {
-  from {
-    clip-path: inset(0 0 0 0%);
-  }
-  to {
-    clip-path: inset(0 0 0 100%);
-  }
-}
-
-@keyframes labs-cta-rise-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 18px, 0) scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes labs-cta-drop-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(0.96);
-  }
-}
-
-@keyframes labs-tag-fly-in {
-  from {
-    opacity: 0;
-    transform: translate3d(var(--fly-x, -120px), var(--fly-y, -40px), 0)
-      rotate(calc(var(--tilt, 0deg) + var(--fly-rot, -26deg))) scale(0.84);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) rotate(var(--tilt, 0deg)) scale(1);
-  }
-}
-
-@keyframes labs-tag-fly-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) rotate(var(--tilt, 0deg)) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(var(--fly-x, -120px), var(--fly-y, -40px), 0)
-      rotate(calc(var(--tilt, 0deg) + var(--fly-rot, -26deg))) scale(0.82);
-  }
-}
-
-@keyframes labs-float-bob {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0);
-  }
-  50% {
-    transform: translate3d(0, -8px, 0);
-  }
-}
-
-@keyframes labs-progress-fill {
-  from {
-    transform: scaleX(0);
-  }
-  to {
-    transform: scaleX(1);
-  }
-}
-
-@keyframes labs-scan-bar {
-  0% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(220%);
-  }
-}
-
-@keyframes labs-ticker-flow {
-  0% {
-    stroke-dashoffset: 48;
-  }
-  100% {
-    stroke-dashoffset: 0;
-  }
-}
-
-@keyframes labs-sticker-sway {
-  0%,
-  100% {
-    transform: rotate(calc(var(--tilt, 0deg) - 1.3deg));
-  }
-  50% {
-    transform: rotate(calc(var(--tilt, 0deg) + 1.3deg));
   }
 }
 
@@ -552,22 +417,6 @@
   @keyframes overlayFadeOut {
     from { opacity: 1; }
     to { opacity: 0; }
-  }
-  @keyframes drawerIn {
-    from { transform: translateX(100%); }
-    to { transform: translateX(0); }
-  }
-  @keyframes drawerOut {
-    from { transform: translateX(0); }
-    to { transform: translateX(100%); }
-  }
-  @keyframes drawerInLeft {
-    from { transform: translateX(-100%); }
-    to { transform: translateX(0); }
-  }
-  @keyframes drawerOutLeft {
-    from { transform: translateX(0); }
-    to { transform: translateX(-100%); }
   }
   @keyframes pageFadeUp {
     from { opacity: 0; transform: translateY(6px); }
@@ -637,10 +486,8 @@
   .anim-overlay[data-state="closed"] { animation: overlayFadeOut 150ms cubic-bezier(0.4, 0, 1, 1) forwards; }
   .anim-modal[data-state="open"] { animation: modalIn 220ms cubic-bezier(0.2, 0, 0, 1) forwards; }
   .anim-modal[data-state="closed"] { animation: modalOut 160ms cubic-bezier(0.4, 0, 1, 1) forwards; }
-  .anim-drawer-right[data-state="open"] { animation: drawerIn 260ms var(--ease-drawer) forwards; }
-  .anim-drawer-right[data-state="closed"] { animation: drawerOut 200ms var(--ease-drawer) forwards; }
-  .anim-drawer-left[data-state="open"] { animation: drawerInLeft 260ms var(--ease-drawer) forwards; }
-  .anim-drawer-left[data-state="closed"] { animation: drawerOutLeft 200ms var(--ease-drawer) forwards; }
+  .anim-modal-center[data-state="open"] { animation: modalIn 220ms cubic-bezier(0.2, 0, 0, 1) forwards; }
+  .anim-modal-center[data-state="closed"] { animation: modalOut 160ms cubic-bezier(0.4, 0, 1, 1) forwards; }
 
   @media (max-width: 639.98px) {
     .anim-modal[data-state="open"] { animation: sheetUp 240ms var(--ease-drawer) forwards; }
@@ -723,342 +570,6 @@
     overflow-x: clip !important;
     overflow-y: visible !important;
     margin: 0 !important;
-  }
-
-  /* Labs 首屏幕间动效 */
-  .labs-hero-bg-layer {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-    transition: opacity 1.24s cubic-bezier(0.65, 0, 0.35, 1);
-    will-change: opacity;
-  }
-
-  .labs-hero-bg-layer[data-active="true"] {
-    opacity: 1;
-  }
-
-  .labs-split-wipe[data-motion="static"] {
-    clip-path: none;
-    opacity: 1;
-  }
-
-  .labs-split-wipe[data-motion="entering"] {
-    animation: labs-split-wipe-in 1.24s cubic-bezier(0.65, 0, 0.35, 1) both;
-    will-change: clip-path;
-  }
-
-  .labs-split-wipe[data-motion="leaving"] {
-    animation: labs-split-wipe-out 1.24s cubic-bezier(0.65, 0, 0.35, 1) both;
-    pointer-events: none;
-    will-change: clip-path;
-  }
-
-  .labs-cta-motion[data-motion="static"] {
-    opacity: 1;
-    transform: none;
-  }
-
-  .labs-cta-motion[data-motion="entering"] {
-    animation: labs-cta-rise-in calc(var(--enter-dur, 700) * 1ms) cubic-bezier(0.16, 1, 0.3, 1) both;
-    animation-delay: calc(var(--enter-delay, 540) * 1ms);
-  }
-
-  .labs-cta-motion[data-motion="leaving"] {
-    animation: labs-cta-drop-out 0.54s cubic-bezier(0.55, 0, 1, 0.65) both;
-    pointer-events: none;
-  }
-
-  .labs-tilt-tag {
-    transform: translate3d(0, 0, 0) rotate(var(--tilt, 0deg)) scale(1);
-    will-change: transform, opacity;
-  }
-
-  .labs-tilt-tag[data-motion="static"] {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) rotate(var(--tilt, 0deg)) scale(1);
-  }
-
-  .labs-tilt-tag[data-motion="entering"] {
-    animation: labs-tag-fly-in 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
-    animation-delay: calc(450ms + var(--tag-i, 0) * 30ms);
-  }
-
-  .labs-tilt-tag[data-motion="leaving"] {
-    animation: labs-tag-fly-out 0.58s cubic-bezier(0.55, 0, 1, 0.65) both;
-    animation-delay: calc(var(--tag-i, 0) * 22ms);
-    pointer-events: none;
-  }
-
-  .labs-float-bob {
-    animation: labs-float-bob var(--bob-dur, 5.4s) ease-in-out infinite;
-    will-change: transform;
-  }
-
-  .labs-sticker-sway {
-    animation: labs-sticker-sway var(--sway-dur, 5.2s) ease-in-out infinite;
-    animation-delay: calc(var(--i, 0) * -0.7s);
-  }
-
-  .labs-progress-bar {
-    transform-origin: left center;
-    animation: labs-progress-fill 7.6s linear forwards;
-  }
-
-  /* 整屏吸附轨道（祖先严禁 overflow: hidden，仅允许 overflow-x: clip） */
-  .labs-pin-track {
-    position: relative;
-    height: var(--pin-h, 190vh);
-  }
-
-  .labs-pin-sticky {
-    position: sticky;
-    top: 0;
-    height: 100dvh;
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-  }
-
-  @media (max-width: 899px) {
-    .labs-pin-track[data-mobile-pin="true"] {
-      height: var(--mobile-pin-h, 155svh);
-    }
-
-    .labs-pin-track[data-mobile-pin="true"] > .labs-pin-sticky {
-      position: sticky;
-      top: 0;
-      height: 100svh;
-      overflow: hidden;
-    }
-
-    .labs-pin-track[data-mobile-flow="true"] {
-      height: auto !important;
-    }
-
-    .labs-pin-track[data-mobile-flow="true"] > .labs-pin-sticky {
-      position: relative !important;
-      height: auto !important;
-      min-height: auto;
-    }
-  }
-
-  /* 顶栏极速颜色切换（禁子元素穿透） */
-  .labs-topbar {
-    transition:
-      background-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-      border-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-      color 0.1s linear;
-  }
-
-  .labs-topbar-glass {
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-  }
-
-  /* 5 套整页动态画布主题（使用 overflow-x: clip 保护 sticky 吸附有效） */
-  .labs-canvas {
-    position: relative;
-    overflow-x: clip;
-    background-color: var(--labs-bg);
-    color: var(--labs-text);
-    transition:
-      background-color 0.55s cubic-bezier(0.19, 1, 0.22, 1),
-      color 0.4s cubic-bezier(0.19, 1, 0.22, 1);
-  }
-
-  .labs-theme-all {
-    --labs-bg: #f0f4f9;
-    --labs-surface: #ffffff;
-    --labs-surface-soft: #e9eef6;
-    --labs-text: #1f1f1f;
-    --labs-muted: #444746;
-    --labs-border: #dadce0;
-    --labs-accent: #0b57d0;
-    --labs-pill-bg: #e1e8f2;
-    --labs-pill-text: #444746;
-    --labs-pill-active-bg: #c2e7ff;
-    --labs-pill-active-text: #001d35;
-    --labs-topbar-bg: rgb(255 255 255 / 0.92);
-  }
-
-  .dark .labs-theme-all,
-  [data-theme="dark"] .labs-theme-all {
-    --labs-bg: #131314;
-    --labs-surface: #1e1f20;
-    --labs-surface-soft: #282a2c;
-    --labs-text: #e3e3e3;
-    --labs-muted: #c4c7c5;
-    --labs-border: #3c4043;
-    --labs-accent: #a8c7fa;
-    --labs-pill-bg: #282a2c;
-    --labs-pill-text: #c4c7c5;
-    --labs-pill-active-bg: #004a77;
-    --labs-pill-active-text: #c2e7ff;
-    --labs-topbar-bg: rgb(19 19 20 / 0.9);
-  }
-
-  .labs-theme-create {
-    --labs-bg: #fff4fe;
-    --labs-surface: #ffffff;
-    --labs-surface-soft: #ffe7fd;
-    --labs-text: #261626;
-    --labs-muted: rgb(38 22 38 / 0.7);
-    --labs-border: rgb(242 103 235 / 0.24);
-    --labs-accent: #c825c2;
-    --labs-pill-bg: #ffddfd;
-    --labs-pill-text: #3a123a;
-    --labs-pill-active-bg: #f267eb;
-    --labs-pill-active-text: #1a061a;
-    --labs-topbar-bg: rgb(255 244 254 / 0.86);
-  }
-
-  .dark .labs-theme-create,
-  [data-theme="dark"] .labs-theme-create {
-    --labs-bg: #1d1421;
-    --labs-surface: #291d2e;
-    --labs-surface-soft: #332539;
-    --labs-text: #fff0fe;
-    --labs-muted: rgb(255 240 254 / 0.72);
-    --labs-border: rgb(255 189 249 / 0.22);
-    --labs-accent: #ffbdf9;
-    --labs-pill-bg: #322438;
-    --labs-pill-text: #ffd4fb;
-    --labs-pill-active-bg: #ffbdf9;
-    --labs-pill-active-text: #210820;
-    --labs-topbar-bg: rgb(29 20 33 / 0.86);
-  }
-
-  /* 开发者 / 协议主题：深炭黑 + 荧光薄荷 */
-  .labs-theme-develop {
-    --labs-bg: #151617;
-    --labs-surface: #1f2123;
-    --labs-surface-soft: #272a2d;
-    --labs-text: #f3efea;
-    --labs-muted: rgb(243 239 234 / 0.7);
-    --labs-border: rgb(255 255 255 / 0.14);
-    --labs-accent: #48f08b;
-    --labs-pill-bg: #26292c;
-    --labs-pill-text: #d7ffe7;
-    --labs-pill-active-bg: #48f08b;
-    --labs-pill-active-text: #0f2116;
-    --labs-topbar-bg: rgb(21 22 23 / 0.88);
-  }
-
-  /* 探索 / 风控审计主题：暖琥珀展纸 */
-  .labs-theme-explore {
-    --labs-bg: #fef7e0;
-    --labs-surface: #ffffff;
-    --labs-surface-soft: #fcedbe;
-    --labs-text: #262112;
-    --labs-muted: rgb(38 33 18 / 0.72);
-    --labs-border: rgb(217 146 0 / 0.24);
-    --labs-accent: #b87800;
-    --labs-pill-bg: #ffeaa8;
-    --labs-pill-text: #2d2100;
-    --labs-pill-active-bg: #fcc934;
-    --labs-pill-active-text: #1c1500;
-    --labs-topbar-bg: rgb(254 247 224 / 0.88);
-  }
-
-  .dark .labs-theme-explore,
-  [data-theme="dark"] .labs-theme-explore {
-    --labs-bg: #1d1810;
-    --labs-surface: #282217;
-    --labs-surface-soft: #332b1c;
-    --labs-text: #fef7e0;
-    --labs-muted: rgb(254 247 224 / 0.72);
-    --labs-border: rgb(252 201 52 / 0.22);
-    --labs-accent: #fcc934;
-    --labs-pill-bg: #352d1a;
-    --labs-pill-text: #ffe599;
-    --labs-pill-active-bg: #fcc934;
-    --labs-pill-active-text: #1c1500;
-    --labs-topbar-bg: rgb(29 24 16 / 0.88);
-  }
-
-  /* 认证 / 协议核心主题：晴蓝白 */
-  .labs-theme-billing {
-    --labs-bg: #eff5ff;
-    --labs-surface: #ffffff;
-    --labs-surface-soft: #dde9ff;
-    --labs-text: #13223b;
-    --labs-muted: rgb(19 34 59 / 0.7);
-    --labs-border: rgb(66 133 244 / 0.24);
-    --labs-accent: #1a73e8;
-    --labs-pill-bg: #d8e6ff;
-    --labs-pill-text: #103269;
-    --labs-pill-active-bg: #5e9bff;
-    --labs-pill-active-text: #081b3a;
-    --labs-topbar-bg: rgb(239 245 255 / 0.88);
-  }
-
-  .dark .labs-theme-billing,
-  [data-theme="dark"] .labs-theme-billing {
-    --labs-bg: #101824;
-    --labs-surface: #182334;
-    --labs-surface-soft: #212e43;
-    --labs-text: #e8f0fe;
-    --labs-muted: rgb(232 240 254 / 0.72);
-    --labs-border: rgb(94 155 255 / 0.24);
-    --labs-accent: #5e9bff;
-    --labs-pill-bg: #22304a;
-    --labs-pill-text: #c2d7ff;
-    --labs-pill-active-bg: #5e9bff;
-    --labs-pill-active-text: #071631;
-    --labs-topbar-bg: rgb(16 24 36 / 0.88);
-  }
-
-  /* 液态逐字波浪胶囊按钮 */
-  .labs-liquid-btn {
-    position: relative;
-    overflow: hidden;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.45rem;
-    border-radius: 9999px;
-    transition:
-      transform 0.3s cubic-bezier(0.19, 1, 0.22, 1),
-      box-shadow 0.3s ease,
-      background-color 0.25s ease,
-      color 0.25s ease,
-      border-color 0.25s ease;
-  }
-
-  .labs-liquid-btn::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(110deg, transparent 22%, rgb(255 255 255 / 0.22) 50%, transparent 78%);
-    transform: translateX(-115%);
-    transition: transform 0.6s cubic-bezier(0.19, 1, 0.22, 1);
-    pointer-events: none;
-  }
-
-  .labs-liquid-btn:hover,
-  .labs-liquid-btn:focus-visible {
-    transform: scale(1.03);
-  }
-
-  .labs-liquid-btn:active {
-    transform: scale(0.98);
-  }
-
-  .labs-liquid-btn:hover::before,
-  .labs-liquid-btn:focus-visible::before {
-    transform: translateX(115%);
-  }
-
-  .labs-char {
-    display: inline-block;
-    transition: transform 0.26s cubic-bezier(0.19, 1, 0.22, 1);
-    transition-delay: calc(var(--i, 0) * 9ms);
-  }
-
-  .labs-liquid-btn:hover .labs-char,
-  .labs-liquid-btn:focus-visible .labs-char {
-    transform: translateY(-2px);
   }
 
   /* Markdown 渲染样式（全部精确类名化，零裸标签后代选择器） */
@@ -1448,38 +959,31 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
 
-  .labs-pin-track {
-    height: auto !important;
+/* 移动端极简 M3 悬浮圆球下拉刷新加载环 */
+@keyframes ptr-ring-spin {
+  100% {
+    transform: rotate(360deg);
   }
-
-  .labs-pin-sticky {
-    position: relative !important;
-    height: auto !important;
-    min-height: 75vh;
+}
+@keyframes ptr-ring-dash {
+  0% {
+    stroke-dasharray: 2, 50;
+    stroke-dashoffset: 0;
   }
-
-  .labs-progress-bar,
-  .labs-float-bob,
-  .labs-sticker-sway {
-    animation: none !important;
+  50% {
+    stroke-dasharray: 32, 50;
+    stroke-dashoffset: -10;
   }
-
-  .labs-split-wipe[data-motion="leaving"],
-  .labs-cta-motion[data-motion="leaving"],
-  .labs-tilt-tag[data-motion="leaving"] {
-    display: none !important;
+  100% {
+    stroke-dasharray: 32, 50;
+    stroke-dashoffset: -44;
   }
-
-  .labs-split-wipe[data-motion],
-  .labs-cta-motion[data-motion],
-  .labs-tilt-tag[data-motion] {
-    animation: none !important;
-    clip-path: none !important;
-  }
-
-  .labs-liquid-btn:hover .labs-char,
-  .labs-liquid-btn:focus-visible .labs-char {
-    transform: none !important;
-  }
+}
+.ptr-spinner {
+  animation: ptr-ring-spin 1.15s linear infinite;
+}
+.ptr-spinner-arc {
+  animation: ptr-ring-dash 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }

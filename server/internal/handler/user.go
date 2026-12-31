@@ -603,6 +603,14 @@ func (h *UserHandler) RevokeAppSessions(w http.ResponseWriter, r *http.Request) 
 }
 
 var sudoHMACKey = func() []byte {
+	seed := strings.TrimSpace(os.Getenv("ENCRYPTION_KEY"))
+	if seed == "" {
+		seed = strings.TrimSpace(os.Getenv("API_SIGN_KEY"))
+	}
+	if seed != "" {
+		sum := sha256.Sum256([]byte("sso-sudo-hmac:" + seed))
+		return sum[:]
+	}
 	b := make([]byte, 32)
 	_, _ = rand.Read(b)
 	return b
@@ -702,7 +710,11 @@ func (h *UserHandler) RevokeOtherSessions(w http.ResponseWriter, r *http.Request
 
 	scope := strings.ToLower(strings.TrimSpace(reqBody.Scope))
 	if scope == service.SessionTypeApp && strings.TrimSpace(reqBody.ClientID) != "" {
-		appSessions, _ := h.sessionService.GetUserAppSessions(user.ID, strings.TrimSpace(reqBody.ClientID))
+		appSessions, qErr := h.sessionService.GetUserAppSessions(user.ID, strings.TrimSpace(reqBody.ClientID))
+		if qErr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "查询应用会话失败"})
+			return
+		}
 		var ids []string
 		for _, s := range appSessions {
 			if s.ID != currentSession.ID {
@@ -1176,7 +1188,11 @@ func (h *UserHandler) UploadAvatar(w http.ResponseWriter, r *http.Request) {
 	// Limit body size to 2MB
 	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 	if err := r.ParseMultipartForm(2 << 20); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "文件大小超出 2MB 限制"})
+		if isMaxBytesError(err) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "文件大小超出 2MB 限制"})
+			return
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "解析上传文件失败"})
 		return
 	}
 
@@ -1447,8 +1463,10 @@ func (h *UserHandler) GetAuditLogs(w http.ResponseWriter, r *http.Request) {
 		page = 1
 	}
 	pageSize, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
-	if pageSize < 1 || pageSize > 100 {
+	if pageSize < 1 {
 		pageSize = 10
+	} else if pageSize > 100 {
+		pageSize = 100
 	}
 
 	logs, total, err := h.userService.GetAuditLogs(user.ID, page, pageSize)
@@ -1464,10 +1482,11 @@ func (h *UserHandler) GetAuditLogs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"logs":  logs,
-		"total": total,
-		"page":  page,
-		"size":  pageSize,
+		"logs":      logs,
+		"total":     total,
+		"page":      page,
+		"page_size": pageSize,
+		"size":      pageSize,
 	})
 }
 

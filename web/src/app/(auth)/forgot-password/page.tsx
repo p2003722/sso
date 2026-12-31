@@ -295,6 +295,7 @@ function ForgotPasswordContent() {
   }, []);
 
   const handleSendCode = async (targetOverride?: string, advanceToOtp = false) => {
+    if (sendingCode) return;
     const target = (targetOverride ?? (advanceToOtp ? challengeTarget : verifiedTarget)).trim();
     if (advanceToOtp && (!challengeReady || !target)) {
       setError(selectedMethod === 'phone' ? '请先补全完整的手机号码' : '请先补全完整的邮箱地址');
@@ -305,19 +306,21 @@ function ForgotPasswordContent() {
       return;
     }
 
+    setError('');
+    setSendingCode(true);
+    if (advanceToOtp) {
+      setBusy(true);
+    }
+
     let resolvedCaptchaToken = turnstileToken;
     if (captcha.enabled) {
       resolvedCaptchaToken = (await turnstileRef.current?.ensureToken()) || '';
       if (!resolvedCaptchaToken) {
         setError('请先完成人机安全验证后再获取验证码');
+        setSendingCode(false);
+        if (advanceToOtp) setBusy(false);
         return;
       }
-    }
-
-    setError('');
-    setSendingCode(true);
-    if (advanceToOtp) {
-      setBusy(true);
     }
 
     try {

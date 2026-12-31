@@ -39,6 +39,7 @@ func TestSignatureMiddleware(t *testing.T) {
 			"/api/social/github/callback",
 			"/api/social/wechat/authorize",
 			"/api/social/wechat/link",
+			"/api/social/wechat-oa-relay",
 			"/api/auth/logout",
 			"/api/user/upload-avatar",
 			"/api/admin/apps/upload-logo",

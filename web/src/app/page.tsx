@@ -88,7 +88,7 @@ export default function IntroHomePage() {
               }}
               className="inline-flex shrink-0 items-center gap-2.5 text-[17px] font-medium tracking-[-0.01em] text-[var(--ink-1)]"
             >
-              <BrandMark size={26} />
+              <BrandMark size={32} />
               <span>SSO 账号</span>
             </Link>
 

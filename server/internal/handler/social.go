@@ -106,19 +106,21 @@ func buildSocialAuthorizePayload(providerName, clientID, redirectURI, state, aut
 }
 
 func (h *SocialHandler) resolveFrontendBaseURL(r *http.Request) string {
-	frontendURL := database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL)
-	if !isLocalhost(r) {
-		scheme := "http"
-		if r.Header.Get("X-Forwarded-Proto") == "https" || r.TLS != nil {
-			scheme = "https"
+	frontendURL := strings.TrimRight(strings.TrimSpace(database.GetSetting(h.db, "frontend_url", h.cfg.FrontendURL)), "/")
+	if middleware.IsTrustedProxy(r) {
+		xfh := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0])
+		if xfh != "" {
+			scheme := "http"
+			if r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
+				scheme = "https"
+			}
+			candidate := scheme + "://" + xfh
+			if u, err := url.Parse(frontendURL); err == nil && strings.EqualFold(u.Host, xfh) {
+				return strings.TrimRight(candidate, "/")
+			}
 		}
-		host := r.Header.Get("X-Forwarded-Host")
-		if host == "" {
-			host = r.Host
-		}
-		frontendURL = scheme + "://" + host
 	}
-	return strings.TrimRight(frontendURL, "/")
+	return frontendURL
 }
 
 func (h *SocialHandler) redirectToRelayPage(w http.ResponseWriter, r *http.Request, relayID, errMsg string) {
@@ -241,7 +243,11 @@ func (h *SocialHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 
 	p, sc, err := h.getProvider(r.Context(), providerName)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeError(err)})
+		if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "json") {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeError(err)})
+			return
+		}
+		renderBrowserErrorPage(w, http.StatusBadRequest, "登录通道不可用", sanitizeError(err), h.resolveFrontendBaseURL(r)+"/login")
 		return
 	}
 
@@ -292,12 +298,12 @@ func (h *SocialHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 	uiMode := normalizeSocialUIMode(r.URL.Query().Get("ui_mode"))
 	setOrClearSocialUIModeCookie(w, uiMode, cookieSameSite, cookieSecure)
 
-	// Store original client application redirect URL if present
+	// Store original client application redirect URL if present (仅允许站内相对路径并编码写入)
 	redirectParam := r.URL.Query().Get("redirect")
-	if redirectParam != "" {
+	if redirectParam != "" && isSafeLocalRedirectPath(redirectParam) {
 		http.SetCookie(w, &http.Cookie{
 			Name:     "social_redirect",
-			Value:    redirectParam,
+			Value:    url.QueryEscape(redirectParam),
 			Path:     "/",
 			MaxAge:   600, // 10 minutes
 			HttpOnly: true,
@@ -316,6 +322,8 @@ func (h *SocialHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 			Path:     "/",
 			MaxAge:   -1,
 			HttpOnly: true,
+			SameSite: cookieSameSite,
+			Secure:   cookieSecure,
 		})
 	}
 
@@ -407,7 +415,11 @@ func (h *SocialHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 
 	redirectURI := sc.RedirectURL
 	if redirectURI == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "未配置重定向回调地址"})
+		if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "json") {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "未配置重定向回调地址"})
+			return
+		}
+		renderBrowserErrorPage(w, http.StatusBadRequest, "登录通道配置缺失", "未配置重定向回调地址，请联系管理员。", h.resolveFrontendBaseURL(r)+"/login")
 		return
 	}
 
@@ -433,7 +445,7 @@ func (h *SocialHandler) Callback(w http.ResponseWriter, r *http.Request) {
 	if errMsg := r.FormValue("error"); errMsg != "" {
 		errDesc := r.FormValue("error_description")
 		log.Printf("[SOCIAL] Provider %s returned error: %s - %s", providerName, errMsg, errDesc)
-		h.redirectToFrontend(w, r, "", "第三方登录渠道返回错误："+errMsg)
+		h.redirectToFrontend(w, r, "", mapSocialOAuthError(errMsg))
 		return
 	}
 
@@ -756,7 +768,11 @@ func (h *SocialHandler) LinkAccount(w http.ResponseWriter, r *http.Request) {
 	providerName := chi.URLParam(r, "provider")
 	p, sc, err := h.getProvider(r.Context(), providerName)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeError(err)})
+		if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "json") {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeError(err)})
+			return
+		}
+		renderBrowserErrorPage(w, http.StatusBadRequest, "绑定通道不可用", sanitizeError(err), h.resolveFrontendBaseURL(r)+"/profile")
 		return
 	}
 
@@ -790,7 +806,11 @@ func (h *SocialHandler) LinkAccount(w http.ResponseWriter, r *http.Request) {
 
 	redirectURI := sc.RedirectURL
 	if redirectURI == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "未配置重定向回调地址"})
+		if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "json") {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "未配置重定向回调地址"})
+			return
+		}
+		renderBrowserErrorPage(w, http.StatusBadRequest, "绑定通道配置缺失", "未配置重定向回调地址，请联系管理员。", h.resolveFrontendBaseURL(r)+"/profile")
 		return
 	}
 
@@ -807,10 +827,14 @@ func (h *SocialHandler) redirectToFrontend(w http.ResponseWriter, r *http.Reques
 	
 	params := url.Values{}
 
-	// Read and clear the social_redirect cookie
+	// Read and clear the social_redirect cookie (兼容已编码与旧明文值)
 	redirectParam := ""
 	if redirectCookie, err := r.Cookie("social_redirect"); err == nil && redirectCookie.Value != "" {
-		redirectParam = redirectCookie.Value
+		if unesc, err := url.QueryUnescape(redirectCookie.Value); err == nil && isSafeLocalRedirectPath(unesc) {
+			redirectParam = unesc
+		} else if isSafeLocalRedirectPath(redirectCookie.Value) {
+			redirectParam = redirectCookie.Value
+		}
 	}
 
 	// 读取并清除本次授权 UI 模式 Cookie，避免跨站 COOP 清空 window.opener 导致小窗失联
@@ -819,41 +843,34 @@ func (h *SocialHandler) redirectToFrontend(w http.ResponseWriter, r *http.Reques
 		uiModeParam = normalizeSocialUIMode(uiModeCookie.Value)
 	}
 
-	// Always clear the cookies
-	http.SetCookie(w, &http.Cookie{
-		Name:     "social_redirect",
-		Value:    "",
-		Path:     "/",
-		MaxAge:   -1,
-		HttpOnly: true,
-	})
-	http.SetCookie(w, &http.Cookie{
-		Name:     socialUIModeCookieName,
-		Value:    "",
-		Path:     "/",
-		MaxAge:   -1,
-		HttpOnly: true,
-	})
-	http.SetCookie(w, &http.Cookie{
-		Name:     "social_seamless",
-		Value:    "",
-		Path:     "/",
-		MaxAge:   -1,
-		HttpOnly: true,
-	})
+	// 统一 Cookie 安全属性清除全部临时社交 Cookie
+	clearSameSite := http.SameSiteNoneMode
+	clearSecure := true
+	if isLocalhost(r) {
+		clearSameSite = http.SameSiteLaxMode
+		clearSecure = false
+	}
+	clearTemp := func(name string) {
+		http.SetCookie(w, &http.Cookie{
+			Name:     name,
+			Value:    "",
+			Path:     "/",
+			MaxAge:   -1,
+			HttpOnly: true,
+			SameSite: clearSameSite,
+			Secure:   clearSecure,
+		})
+	}
+	clearTemp("social_redirect")
+	clearTemp(socialUIModeCookieName)
+	clearTemp("social_seamless")
+
 	// 读取并清除多账号追加标记，确保整页回跳前端时保留 add_account=1 上下文
 	addAccountParam := ""
 	if addCookie, err := r.Cookie("social_add_account"); err == nil && addCookie.Value == "1" {
 		addAccountParam = "1"
 	}
-
-	http.SetCookie(w, &http.Cookie{
-		Name:     "social_add_account",
-		Value:    "",
-		Path:     "/",
-		MaxAge:   -1,
-		HttpOnly: true,
-	})
+	clearTemp("social_add_account")
 
 	if addAccountParam == "1" {
 		params.Set("add_account", "1")
@@ -921,16 +938,20 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, expi
 
 // isLocalhost checks if the request is to localhost or a private LAN IP on a non-secure connection.
 func isLocalhost(r *http.Request) bool {
-	host := r.Header.Get("X-Forwarded-Host")
-	if host == "" {
-		host = r.Host
+	trusted := middleware.IsTrustedProxy(r)
+	host := r.Host
+	if trusted {
+		if xfh := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); xfh != "" {
+			host = strings.TrimSpace(strings.Split(xfh, ",")[0])
+		}
 	}
 	if shost, _, err := net.SplitHostPort(host); err == nil {
 		host = shost
 	}
+	host = strings.Trim(strings.ToLower(host), "[]")
 
 	// 1. If localhost/loopback
-	for _, prefix := range []string{"localhost", "127.0.0.1", "[::1]"} {
+	for _, prefix := range []string{"localhost", "127.0.0.1", "::1"} {
 		if host == prefix {
 			return true
 		}
@@ -938,7 +959,10 @@ func isLocalhost(r *http.Request) bool {
 
 	// 2. If it's a private LAN IP and the request is not HTTPS
 	if ip := net.ParseIP(host); ip != nil {
-		isHTTPS := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+		isHTTPS := r.TLS != nil
+		if !isHTTPS && trusted {
+			isHTTPS = strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
+		}
 		if !isHTTPS && isPrivateIP(ip) {
 			return true
 		}
@@ -1095,7 +1119,7 @@ func (h *SocialHandler) BindExist(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Generate JWT access token
-	accessToken, err := h.tokenService.GenerateAccessToken(user, session.TokenHash, targetClientID)
+	accessToken, err := h.tokenService.GenerateAccessToken(user, session.ID, targetClientID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "会话凭证生成失败"})
 		return
@@ -1190,7 +1214,7 @@ func (h *SocialHandler) BindNew(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Generate JWT access token
-	accessToken, err := h.tokenService.GenerateAccessToken(user, session.TokenHash, targetClientID)
+	accessToken, err := h.tokenService.GenerateAccessToken(user, session.ID, targetClientID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "会话凭证生成失败"})
 		return

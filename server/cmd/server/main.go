@@ -201,6 +201,22 @@ func main() {
 	cleanupService := service.NewCleanupService(db, sessionService)
 	cleanupService.SetAgentService(agentService)
 	go func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("[CLEANUP] 后台清理协程异常恢复: %v", rec)
+			}
+		}()
+		// 启动后异步跑首轮清理（避免频繁重启实例长期不清理）
+		runCleanupSafely := func() {
+			defer func() {
+				if rec := recover(); rec != nil {
+					log.Printf("[CLEANUP] 单轮清理异常: %v", rec)
+				}
+			}()
+			cleanupService.RunWithContext(ctx)
+		}
+		runCleanupSafely()
+
 		ticker := time.NewTicker(1 * time.Hour)
 		defer ticker.Stop()
 		for {
@@ -208,7 +224,7 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				cleanupService.Run()
+				runCleanupSafely()
 			}
 		}
 	}()
@@ -234,6 +250,9 @@ func main() {
 
 		log.Println("Shutting down server...")
 		cancel() // Stop cleanup goroutine
+		if sigManager != nil {
+			sigManager.Close()
+		}
 
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer shutdownCancel()

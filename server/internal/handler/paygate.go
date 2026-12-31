@@ -56,8 +56,24 @@ func (h *PayGateHandler) ListOrders(w http.ResponseWriter, r *http.Request) {
 	}
 
 	qp := r.URL.Query()
-	page, _ := strconv.Atoi(qp.Get("page"))
-	pageSize, _ := strconv.Atoi(qp.Get("page_size"))
+	page := 1
+	if rawPage := qp.Get("page"); rawPage != "" {
+		v, err := strconv.Atoi(rawPage)
+		if err != nil || v < 1 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"code": "VALIDATION", "error": "page 参数必须为正整数"})
+			return
+		}
+		page = v
+	}
+	pageSize := 20
+	if rawSize := qp.Get("page_size"); rawSize != "" {
+		v, err := strconv.Atoi(rawSize)
+		if err != nil || v < 1 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"code": "VALIDATION", "error": "page_size 参数必须为正整数"})
+			return
+		}
+		pageSize = v
+	}
 
 	resp, err := h.paygateService.ListUserOrders(r.Context(), user.ID, service.UserOrderQuery{
 		Page:     page,

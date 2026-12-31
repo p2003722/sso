@@ -157,7 +157,7 @@ func TestLoginRelay_CooldownAndSecurityGuards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("消费已批准授权单失败: %v", err)
 	}
-	if gotUser.ID != user.ID || sess == nil || sess.TokenHash == "" {
+	if gotUser.ID != user.ID || sess == nil || sess.RawToken == "" {
 		t.Fatalf("未正确签发用户会话: user=%+v, sess=%+v", gotUser, sess)
 	}
 

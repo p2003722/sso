@@ -60,8 +60,8 @@ func setupLoginCodeGuardTestEnv(t *testing.T) (*AuthHandler, *gorm.DB) {
 	ipSvc := service.NewIPService("", "")
 	authSvc := service.NewAuthService(db, time.Hour, ipSvc)
 	tokenSvc := service.NewTokenService(db, cfg)
-	emailSvc := service.NewEmailService(db, config.SMTPConfig{})
-	smsSvc := service.NewSMSService(db, config.SMSConfig{})
+	emailSvc := service.NewEmailService(db, newMockSMTPConfig(t))
+	smsSvc := newMockSMSService(t, db)
 	h := NewAuthHandler(authSvc, tokenSvc, emailSvc, smsSvc, db, cfg)
 	return h, db
 }

@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { Icon } from '@iconify/react';
 import Button from '@/components/ui/Button';
 import { useAuthCard } from '@/contexts/AuthCardContext';
-import { devError } from '@/lib/utils';
+import { buildLoginBackHref, devError, getSafeRedirectParam } from '@/lib/utils';
 
 export default function AuthErrorBoundary({
   error,
@@ -15,6 +15,14 @@ export default function AuthErrorBoundary({
 }) {
   const { setBusy, setHeaderOverride } = useAuthCard();
 
+  if (
+    error.message?.includes('NEXT_NOT_FOUND') ||
+    error.digest === 'NEXT_NOT_FOUND' ||
+    error.message?.includes('NEXT_REDIRECT')
+  ) {
+    throw error;
+  }
+
   useEffect(() => {
     setBusy(false);
     setHeaderOverride({
@@ -22,7 +30,17 @@ export default function AuthErrorBoundary({
       subtitle: '请重新加载当前页面或返回登录起点重试',
     });
     devError('认证页面捕获未处理错误:', error);
+    return () => {
+      setHeaderOverride(null);
+    };
   }, [error, setBusy, setHeaderOverride]);
+
+  const backHref =
+    typeof window !== 'undefined'
+      ? buildLoginBackHref({
+          redirect: getSafeRedirectParam(new URLSearchParams(window.location.search)),
+        })
+      : '/login';
 
   return (
     <div className="flex flex-1 flex-col justify-between gap-6">
@@ -38,7 +56,7 @@ export default function AuthErrorBoundary({
 
       <div className="mt-auto flex flex-wrap items-center justify-end gap-3 pt-4">
         <a
-          href="/login"
+          href={backHref}
           className="inline-flex h-10 items-center rounded-full px-4 text-[14px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]/55"
         >
           返回登录

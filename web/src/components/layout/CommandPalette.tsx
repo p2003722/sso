@@ -29,7 +29,7 @@ interface CommandPaletteProps {
 export default function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const router = useRouter();
   const pathname = usePathname() || '/home';
-  const { user, accounts, maxAccounts, isAdmin, switchAccount, logoutAccount } = useAuth();
+  const { user, accounts, maxAccounts, isAdmin, logoutAccount } = useAuth();
   const [query, setQuery] = useState('');
   const [sel, setSel] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -80,6 +80,14 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
         run: go('/authorized-apps'),
       },
       {
+        id: 'agent-delegations',
+        label: '前往：Agent 委托授权',
+        hint: '个人',
+        keywords: 'agent ai 委托 确认 授权 代理',
+        icon: 'lucide:bot',
+        run: go('/agent-delegations'),
+      },
+      {
         id: 'sessions',
         label: '前往：会话管理',
         hint: '个人',
@@ -108,11 +116,11 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
     if (isAdmin) {
       list.push(
         { id: 'admin', label: '前往：控制面板', hint: '管理', icon: 'lucide:layout-dashboard', run: go('/admin') },
-        { id: 'admin-users', label: '前往：用户管理', hint: '管理', icon: 'lucide:users', run: go('/admin/users') },
-        { id: 'admin-apps', label: '前往：应用管理', hint: '管理', icon: 'lucide:layout-grid', run: go('/admin/apps') },
-        { id: 'admin-logs', label: '前往：审计日志', hint: '管理', icon: 'lucide:scroll-text', run: go('/admin/logs') },
-        { id: 'admin-ai', label: '前往：AI 运维', hint: '管理', icon: 'lucide:sparkles', run: go('/admin/ai') },
-        { id: 'admin-settings', label: '前往：系统设置', hint: '管理', icon: 'lucide:settings', run: go('/admin/settings') },
+        { id: 'admin-users', label: '前往：用户管理', hint: '管理', keywords: '用户 禁用 重置 密码 账号', icon: 'lucide:users', run: go('/admin/users') },
+        { id: 'admin-apps', label: '前往：应用管理', hint: '管理', keywords: '应用 oauth oidc 客户端 密钥', icon: 'lucide:layout-grid', run: go('/admin/apps') },
+        { id: 'admin-logs', label: '前往：审计日志', hint: '管理', keywords: '审计 日志 安全 记录', icon: 'lucide:scroll-text', run: go('/admin/logs') },
+        { id: 'admin-ai', label: '前往：AI 运维', hint: '管理', keywords: 'ai 巡检 运维 助手', icon: 'lucide:sparkles', run: go('/admin/ai') },
+        { id: 'admin-settings', label: '前往：系统设置', hint: '管理', keywords: '邮件 smtp 短信 sms 支付 paygate 社交 设置', icon: 'lucide:settings', run: go('/admin/settings') },
       );
     }
     const otherAccounts = accounts.filter((acc) => acc.user_id !== user?.id && !acc.is_active);
@@ -125,7 +133,7 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
         keywords: `切换 账号 ${accName} ${acc.username} ${acc.email || ''}`,
         icon: 'lucide:user-round',
         run: () => {
-          void switchAccount(acc.user_id);
+          window.dispatchEvent(new CustomEvent('sso:switch-account', { detail: { userId: acc.user_id } }));
         },
       });
     }
@@ -153,7 +161,7 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
       },
     });
     return list;
-  }, [router, pathname, user?.id, accounts, maxAccounts, isAdmin, switchAccount, logoutAccount]);
+  }, [router, pathname, user?.id, accounts, maxAccounts, isAdmin, logoutAccount]);
 
   const view = useMemo(() => {
     const q = query.trim().toLowerCase();

@@ -20,6 +20,8 @@ type RateLimiter struct {
 	visitors map[string]*visitor
 	rateFunc func() int    // dynamic max requests
 	window   time.Duration // per window
+	stopCh   chan struct{}
+	stopOnce sync.Once
 }
 
 type visitor struct {
@@ -35,6 +37,7 @@ func NewRateLimiter(rateFunc func() int, window time.Duration) *RateLimiter {
 		visitors: make(map[string]*visitor),
 		rateFunc: rateFunc,
 		window:   window,
+		stopCh:   make(chan struct{}),
 	}
 
 	// Background cleanup every minute
@@ -86,7 +89,7 @@ func (rl *RateLimiter) Limit(next http.Handler) http.Handler {
 
 		if estimated >= float64(limit) {
 			rl.mu.Unlock()
-			http.Error(w, `{"error":"请求过于频繁，请稍后再试"}`, http.StatusTooManyRequests)
+			writeJSONError(w, http.StatusTooManyRequests, `{"code":"RATE_LIMITED","error":"请求过于频繁，请稍后再试"}`)
 			return
 		}
 
@@ -96,19 +99,31 @@ func (rl *RateLimiter) Limit(next http.Handler) http.Handler {
 	})
 }
 
+// Close 停止后台清理协程，避免长期泄露。
+func (rl *RateLimiter) Close() {
+	rl.stopOnce.Do(func() {
+		close(rl.stopCh)
+	})
+}
+
 func (rl *RateLimiter) cleanup() {
 	ticker := time.NewTicker(1 * time.Minute)
 	defer ticker.Stop()
-	for range ticker.C {
-		rl.mu.Lock()
-		now := time.Now()
-		for ip, v := range rl.visitors {
-			// 保留两个窗口内的记录（prev 计数仍有贡献），过期两个窗口才删除
-			if now.Sub(v.resetAt) > rl.window {
-				delete(rl.visitors, ip)
+	for {
+		select {
+		case <-rl.stopCh:
+			return
+		case <-ticker.C:
+			rl.mu.Lock()
+			now := time.Now()
+			for ip, v := range rl.visitors {
+				// 保留两个窗口内的记录（prev 计数仍有贡献），过期两个窗口才删除
+				if now.Sub(v.resetAt) > rl.window {
+					delete(rl.visitors, ip)
+				}
 			}
+			rl.mu.Unlock()
 		}
-		rl.mu.Unlock()
 	}
 }
 

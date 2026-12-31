@@ -44,7 +44,7 @@ func (m *AuthMiddleware) Authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, session := m.extractAuth(w, r)
 		if user == nil {
-			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			writeJSONError(w, http.StatusUnauthorized, `{"code":"UNAUTHORIZED","error":"未授权或会话已过期"}`)
 			return
 		}
 
@@ -76,7 +76,7 @@ func (m *AuthMiddleware) AdminOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user := UserFromContext(r.Context())
 		if user == nil || user.Role != "admin" {
-			http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+			writeJSONError(w, http.StatusForbidden, `{"code":"FORBIDDEN","error":"无权访问此资源"}`)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -216,16 +216,20 @@ func (m *AuthMiddleware) setSessionCookie(w http.ResponseWriter, r *http.Request
 
 // isLocalhost checks if the request is to localhost or a private LAN IP on a non-secure connection.
 func (m *AuthMiddleware) isLocalhost(r *http.Request) bool {
-	host := r.Header.Get("X-Forwarded-Host")
-	if host == "" {
-		host = r.Host
+	trusted := IsTrustedProxy(r)
+	host := r.Host
+	if trusted {
+		if xfh := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); xfh != "" {
+			host = strings.TrimSpace(strings.Split(xfh, ",")[0])
+		}
 	}
 	if shost, _, err := net.SplitHostPort(host); err == nil {
 		host = shost
 	}
+	host = strings.Trim(strings.ToLower(host), "[]")
 
 	// 1. If localhost/loopback
-	for _, prefix := range []string{"localhost", "127.0.0.1", "[::1]"} {
+	for _, prefix := range []string{"localhost", "127.0.0.1", "::1"} {
 		if host == prefix {
 			return true
 		}
@@ -233,7 +237,10 @@ func (m *AuthMiddleware) isLocalhost(r *http.Request) bool {
 
 	// 2. If it's a private LAN IP and the request is not HTTPS
 	if ip := net.ParseIP(host); ip != nil {
-		isHTTPS := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+		isHTTPS := r.TLS != nil
+		if !isHTTPS && trusted {
+			isHTTPS = strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
+		}
 		if !isHTTPS && isPrivateIP(ip) {
 			return true
 		}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"log"
 	"math/big"
 	"mime"
 	"mime/multipart"
@@ -33,6 +34,37 @@ const (
 	// DefaultMailSiteDomain 默认可核验服务域名兜底值。
 	DefaultMailSiteDomain = "sso.pengyg.top"
 )
+
+var (
+	// ErrEmailNotConfigured 表示系统尚未配置可用的 SMTP 邮件通道，严禁静默假报发送成功。
+	ErrEmailNotConfigured = errors.New("系统尚未配置可用的邮件（SMTP）通道，暂无法发送邮件，请联系管理员在系统设置中配置 SMTP 服务")
+	// ErrInvalidEmailTarget 表示目标邮箱地址格式非法。
+	ErrInvalidEmailTarget = errors.New("邮箱地址格式无效")
+)
+
+func validateSMTPConfig(cfg config.SMTPConfig) error {
+	if strings.TrimSpace(cfg.Host) == "" || strings.TrimSpace(cfg.Username) == "" || strings.TrimSpace(cfg.Password) == "" {
+		return ErrEmailNotConfigured
+	}
+	return nil
+}
+
+func validateTargetEmail(raw string) (string, error) {
+	trimmed := sanitizeHeaderToken(raw)
+	if trimmed == "" || !strings.Contains(trimmed, "@") {
+		return "", ErrInvalidEmailTarget
+	}
+	parsed, err := mail.ParseAddress(trimmed)
+	if err != nil || !strings.Contains(parsed.Address, "@") || !strings.EqualFold(parsed.Address, trimmed) {
+		return "", ErrInvalidEmailTarget
+	}
+	return parsed.Address, nil
+}
+
+// IsConfigured 判断当前是否已完整配置可用的真实 SMTP 邮件通道。
+func (s *EmailService) IsConfigured() bool {
+	return validateSMTPConfig(s.getSMTPConfig()) == nil
+}
 
 // EmailService handles email verification code generation and sending.
 type EmailService struct {
@@ -62,7 +94,14 @@ func (s *EmailService) SetDefaultFrontendURL(rawURL string) {
 }
 
 // SendVerificationCode generates a 6-digit code, stores it, and sends it via email.
+// 未配置 SMTP 通道、邮箱格式非法或真实发送失败时均如实返回错误，并回滚刚写入的记录。
 func (s *EmailService) SendVerificationCode(email, codeType string) error {
+	cleanEmail, err := validateTargetEmail(email)
+	if err != nil {
+		return err
+	}
+	email = cleanEmail
+
 	if codeType == "email_cancel" {
 		var user database.User
 		err := s.db.Where("email = ? AND email_verified = ?", email, true).First(&user).Error
@@ -80,6 +119,11 @@ func (s *EmailService) SendVerificationCode(email, codeType string) error {
 		if time.Since(checkTime) < 3*24*time.Hour {
 			return errors.New("安全校验失败：该邮箱绑定时间未满 3 天")
 		}
+	}
+
+	smtpCfg := s.getSMTPConfig()
+	if err := validateSMTPConfig(smtpCfg); err != nil {
+		return err
 	}
 
 	// Rate limit: don't allow more than 1 code per minute to the same target
@@ -102,12 +146,17 @@ func (s *EmailService) SendVerificationCode(email, codeType string) error {
 		ExpiresAt: time.Now().Add(10 * time.Minute),
 	}
 	if err := s.db.Create(vc).Error; err != nil {
-		return fmt.Errorf("store verification code: %w", err)
+		return fmt.Errorf("保存验证码失败: %w", err)
 	}
 
-	// Send email
+	// Send email; 回滚失败记录避免用户被 60 秒频控误锁
 	if err := s.sendEmail(email, code, codeType); err != nil {
-		return fmt.Errorf("send email: %w", err)
+		_ = s.db.Delete(vc).Error
+		if errors.Is(err, ErrEmailNotConfigured) {
+			return ErrEmailNotConfigured
+		}
+		log.Printf("[EMAIL] 发送验证码失败（type=%s）: %v", codeType, err)
+		return errors.New("发送验证邮件失败，请稍后重试或联系管理员检查 SMTP 服务")
 	}
 
 	return nil
@@ -526,7 +575,7 @@ func renderMinimalEmailHTML(pageTitle, preheader, brandName, logoURL, contentHTM
 			`<table role="presentation" width="100%%" cellspacing="0" cellpadding="0" border="0" style="max-width:520px;margin:0 auto;text-align:left;">`+
 			`<tr><td style="padding:0;">`+
 			`<table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>`+
-			`<td valign="middle"><img src="%s" width="36" height="36" alt="%s" style="display:block;width:36px;height:36px;border-radius:8px;border:0;outline:none;text-decoration:none;"></td>`+
+			`<td valign="middle"><img src="%s" width="36" height="36" alt="%s" style="display:block;width:36px;height:36px;border-radius:9px;object-fit:cover;border:0;outline:none;text-decoration:none;"></td>`+
 			`<td class="mail-ink-1" valign="middle" style="padding-left:12px;font-size:15px;font-weight:600;color:#1d1d1f;letter-spacing:-0.01em;line-height:1.25;">%s</td>`+
 			`</tr></table>`+
 			`</td></tr>`+
@@ -723,45 +772,47 @@ func (s *EmailService) buildNotificationEmailMessageWithLogo(smtpCfg config.SMTP
 
 func (s *EmailService) sendEmail(to, code, codeType string) error {
 	smtpCfg := s.getSMTPConfig()
-	if smtpCfg.Host == "" || smtpCfg.Username == "" {
-		// SMTP not configured; log the code instead of failing
-		fmt.Printf("[EMAIL] Verification code for %s (%s): %s\n", to, codeType, code)
-		return nil
+	if err := validateSMTPConfig(smtpCfg); err != nil {
+		return err
 	}
 
 	msg, envelopeFrom, envelopeTo, ehloHost, err := s.BuildVerificationEmailMessage(smtpCfg, to, code, codeType, time.Now())
 	if err != nil {
-		return fmt.Errorf("build verification email: %w", err)
+		return fmt.Errorf("构造验证邮件失败: %w", err)
 	}
 
 	auth := smtp.PlainAuth("", smtpCfg.Username, smtpCfg.Password, smtpCfg.Host)
 	addr := net.JoinHostPort(smtpCfg.Host, smtpCfg.Port)
 
 	if err := s.sendSMTPMail(addr, auth, envelopeFrom, []string{envelopeTo}, msg, smtpCfg.Host, smtpCfg.Port, ehloHost); err != nil {
-		return fmt.Errorf("smtp send: %w", err)
+		return fmt.Errorf("SMTP 发送失败: %w", err)
 	}
 
 	return nil
 }
 
 // SendRawEmail 发送系统通知邮件（自定义主题与正文，自动封装为合规 multipart/alternative）。
-// 供 Agent 委托确认等无固定模板的场景使用；SMTP 未配置时降级为日志输出。
+// 未配置 SMTP 时明确返回 ErrEmailNotConfigured，不再静默假报成功。
 func (s *EmailService) SendRawEmail(to, subject, body string) error {
+	cleanEmail, err := validateTargetEmail(to)
+	if err != nil {
+		return err
+	}
 	smtpCfg := s.getSMTPConfig()
-	if smtpCfg.Host == "" || smtpCfg.Username == "" {
-		fmt.Printf("[EMAIL] Raw mail to %s | subject=%s\n%s\n", to, subject, body)
-		return nil
+	if err := validateSMTPConfig(smtpCfg); err != nil {
+		return err
 	}
 
-	msg, envelopeFrom, envelopeTo, ehloHost, err := s.BuildNotificationEmailMessage(smtpCfg, to, subject, body, time.Now())
+	msg, envelopeFrom, envelopeTo, ehloHost, err := s.BuildNotificationEmailMessage(smtpCfg, cleanEmail, subject, body, time.Now())
 	if err != nil {
-		return fmt.Errorf("build raw email: %w", err)
+		return fmt.Errorf("构造通知邮件失败: %w", err)
 	}
 
 	auth := smtp.PlainAuth("", smtpCfg.Username, smtpCfg.Password, smtpCfg.Host)
 	addr := net.JoinHostPort(smtpCfg.Host, smtpCfg.Port)
 	if err := s.sendSMTPMail(addr, auth, envelopeFrom, []string{envelopeTo}, msg, smtpCfg.Host, smtpCfg.Port, ehloHost); err != nil {
-		return fmt.Errorf("smtp send raw email: %w", err)
+		log.Printf("[EMAIL] 发送通知邮件失败: %v", err)
+		return errors.New("发送通知邮件失败，请稍后重试或联系管理员检查 SMTP 服务")
 	}
 	return nil
 }
@@ -778,24 +829,27 @@ func generateNumericCode(length int) string {
 
 // SendPasswordResetEmail sends a password reset link via email.
 func (s *EmailService) SendPasswordResetEmail(email, resetToken, frontendURL string) error {
+	cleanEmail, err := validateTargetEmail(email)
+	if err != nil {
+		return err
+	}
 	resetLink := strings.TrimRight(frontendURL, "/") + "/reset-password?token=" + resetToken
 	smtpCfg := s.getSMTPConfig()
-
-	if smtpCfg.Host == "" || smtpCfg.Username == "" {
-		fmt.Printf("[EMAIL] Password reset link for %s: %s\n", email, resetLink)
-		return nil
+	if err := validateSMTPConfig(smtpCfg); err != nil {
+		return err
 	}
 
-	msg, envelopeFrom, envelopeTo, ehloHost, err := s.BuildPasswordResetEmailMessage(smtpCfg, email, resetLink, time.Now())
+	msg, envelopeFrom, envelopeTo, ehloHost, err := s.BuildPasswordResetEmailMessage(smtpCfg, cleanEmail, resetLink, time.Now())
 	if err != nil {
-		return fmt.Errorf("build reset email: %w", err)
+		return fmt.Errorf("构造密码重置邮件失败: %w", err)
 	}
 
 	auth := smtp.PlainAuth("", smtpCfg.Username, smtpCfg.Password, smtpCfg.Host)
 	addr := net.JoinHostPort(smtpCfg.Host, smtpCfg.Port)
 
 	if err := s.sendSMTPMail(addr, auth, envelopeFrom, []string{envelopeTo}, msg, smtpCfg.Host, smtpCfg.Port, ehloHost); err != nil {
-		return fmt.Errorf("smtp send reset email: %w", err)
+		log.Printf("[EMAIL] 发送密码重置邮件失败: %v", err)
+		return errors.New("发送密码重置邮件失败，请稍后重试或联系管理员检查 SMTP 服务")
 	}
 
 	return nil

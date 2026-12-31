@@ -222,8 +222,8 @@ func (s *AuthService) createSessionWithOptions(userID, ip, userAgent, deviceID s
 		fmt.Printf("[AUTH] Failed to create initial IP history for session %s: %v\n", session.ID, err)
 	}
 
-	// 暂存原始 token 以便 handler 写入对应作用域的 Cookie
-	session.TokenHash = sessionToken
+	// 暂存原始 token 到非持久化字段，避免误写入数据库或 JWT sid
+	session.RawToken = sessionToken
 	return session, nil
 }
 

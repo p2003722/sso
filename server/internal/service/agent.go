@@ -192,10 +192,13 @@ func (s *AgentService) PollDeviceToken(deviceCode string) (*DeviceTokenResult, e
 	case "denied":
 		return nil, ErrAccessDenied
 	case "approved":
-		// 原子消费：仅当 consumed 仍为 false 时更新成功，杜绝并发双花
+		// 原子消费：仅当 consumed 仍为 false 时更新成功，并同步 status='consumed' 以便周期清理回收
 		res := s.db.Model(&database.DeviceCode{}).
 			Where("id = ? AND consumed = ?", dc.ID, false).
-			Update("consumed", true)
+			Updates(map[string]interface{}{
+				"consumed": true,
+				"status":   "consumed",
+			})
 		if res.Error != nil {
 			return nil, res.Error
 		}
@@ -229,19 +232,21 @@ func (s *AgentService) PollDeviceToken(deviceCode string) (*DeviceTokenResult, e
 // ---------- Agent 委托授权（Phase C） ----------
 
 // CreateDelegationRequest 由 Agent（持 client 凭证）发起，请求代表某用户执行动作。
-// targetEmail / targetPhone 二者至少其一，用于定位用户并发送确认码。
-func (s *AgentService) CreateDelegationRequest(app *database.Application, targetEmail, targetPhone, action, scopes string) (*database.AgentDelegation, string, error) {
+// targetUserID 用于将待审记录直接绑定至目标用户以便用户在「Agent 授权」页查看；
+// 确认码仅保存 SHA-256 哈希，不落库明文。
+func (s *AgentService) CreateDelegationRequest(app *database.Application, targetUserID, targetEmail, targetPhone, action, scopes string) (*database.AgentDelegation, string, error) {
 	confirmCode := generateNumericCode(6)
 	d := &database.AgentDelegation{
 		ID:              uuid.New().String(),
 		ClientID:        app.ClientID,
 		AppID:           app.ID,
+		UserID:          strings.TrimSpace(targetUserID),
 		TargetEmail:     strings.TrimSpace(targetEmail),
 		TargetPhone:     strings.TrimSpace(targetPhone),
 		Action:          strings.TrimSpace(action),
 		Scopes:          scopes,
 		Status:          "pending",
-		ConfirmCode:     confirmCode, // 明文仅为通过通知下发，库内以 hash 校验
+		ConfirmCode:     "",
 		ConfirmCodeHash: hashSHA256(confirmCode),
 		IntervalSec:     defaultIntervalSec,
 		ExpiresAt:       time.Now().Add(delegationTTL),
@@ -253,10 +258,13 @@ func (s *AgentService) CreateDelegationRequest(app *database.Application, target
 	return d, confirmCode, nil
 }
 
-// ConfirmDelegation 由目标用户凭收到的确认码批准委托。
+// ConfirmDelegation 由目标用户凭收到的确认码批准委托（强制校验归属与 pending 状态）。
 func (s *AgentService) ConfirmDelegation(delegationID, userID, code string) error {
 	var d database.AgentDelegation
 	if err := s.db.First(&d, "id = ?", delegationID).Error; err != nil {
+		return ErrDelegationNotFound
+	}
+	if d.UserID != "" && d.UserID != userID {
 		return ErrDelegationNotFound
 	}
 	if time.Now().After(d.ExpiresAt) || d.Status == "expired" {
@@ -283,10 +291,24 @@ func (s *AgentService) ConfirmDelegation(delegationID, userID, code string) erro
 	}).Error
 }
 
-// DenyDelegation 用户拒绝委托。
-func (s *AgentService) DenyDelegation(delegationID string) error {
+// DenyDelegation 用户拒绝委托（强制校验归属当前用户且处于 pending 状态，防越权作废）。
+func (s *AgentService) DenyDelegation(delegationID, userID string) error {
+	var d database.AgentDelegation
+	if err := s.db.First(&d, "id = ?", delegationID).Error; err != nil {
+		return ErrDelegationNotFound
+	}
+	if d.UserID != "" && d.UserID != userID {
+		return ErrDelegationNotFound
+	}
+	if time.Now().After(d.ExpiresAt) || d.Status == "expired" {
+		s.db.Model(&d).Update("status", "expired")
+		return ErrExpiredToken
+	}
+	if d.Status != "pending" {
+		return ErrDelegationDenied
+	}
 	return s.db.Model(&database.AgentDelegation{}).
-		Where("id = ?", delegationID).
+		Where("id = ? AND status = ?", delegationID, "pending").
 		Update("status", "denied").Error
 }
 
@@ -356,19 +378,27 @@ func (s *AgentService) PollDelegationToken(delegationID string) (*DelegationToke
 // CleanupExpiredAgentRecords 清理过期的设备码与委托记录，由 CleanupService 周期调用。
 func (s *AgentService) CleanupExpiredAgentRecords() {
 	cutoff := time.Now()
-	s.db.Model(&database.DeviceCode{}).
-		Where("expires_at < ? AND status = ?", cutoff, "pending").
-		Update("status", "expired")
-	s.db.Model(&database.AgentDelegation{}).
+	if err := s.db.Model(&database.DeviceCode{}).
 		Where("expires_at < ? AND status IN ?", cutoff, []string{"pending", "approved"}).
-		Update("status", "expired")
-	// 物理删除已终结且超过一天的记录，避免无限增长
-	s.db.Where("created_at < ?", cutoff.Add(-24*time.Hour)).
+		Update("status", "expired").Error; err != nil {
+		fmt.Printf("[AGENT] 清理过期设备码状态失败: %v\n", err)
+	}
+	if err := s.db.Model(&database.AgentDelegation{}).
+		Where("expires_at < ? AND status IN ?", cutoff, []string{"pending", "approved"}).
+		Update("status", "expired").Error; err != nil {
+		fmt.Printf("[AGENT] 清理过期委托状态失败: %v\n", err)
+	}
+	// 物理删除已终结（含历史已消费 consumed=true）且超过一天的记录，避免无限增长
+	if err := s.db.Where("created_at < ?", cutoff.Add(-24*time.Hour)).
+		Where("status IN ? OR consumed = ?", []string{"expired", "consumed", "denied"}, true).
+		Delete(&database.DeviceCode{}).Error; err != nil {
+		fmt.Printf("[AGENT] 物理删除终结设备码失败: %v\n", err)
+	}
+	if err := s.db.Where("created_at < ?", cutoff.Add(-24*time.Hour)).
 		Where("status IN ?", []string{"expired", "consumed", "denied"}).
-		Delete(&database.DeviceCode{})
-	s.db.Where("created_at < ?", cutoff.Add(-24*time.Hour)).
-		Where("status IN ?", []string{"expired", "consumed", "denied"}).
-		Delete(&database.AgentDelegation{})
+		Delete(&database.AgentDelegation{}).Error; err != nil {
+		fmt.Printf("[AGENT] 物理删除终结委托失败: %v\n", err)
+	}
 }
 
 // ListUserDelegations 返回某用户的委托授权记录（用户中心「Agent 授权」页）。

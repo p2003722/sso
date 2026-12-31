@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"log"
 	"time"
 
@@ -9,8 +10,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// CleanupService 负责周期性清理任务：过期会话、注销账号的到期物理删除、过期重置令牌。
-// 从 main.go 下沉至此，使其可被单元测试覆盖。
+// CleanupService 负责周期性清理任务：过期会话、注销账号的到期物理删除、过期重置令牌与高频临时表。
 type CleanupService struct {
 	db             *gorm.DB
 	sessionService *SessionService
@@ -39,8 +39,16 @@ func (s *CleanupService) DeleteCancelledUser(u *database.User) error {
 			{&database.AuthorizationCode{}, "user_id = ?"},
 			{&database.Consent{}, "user_id = ?"},
 			{&database.UserPasskey{}, "user_id = ?"},
+			{&database.PasswordHistory{}, "user_id = ?"},
+			{&database.PasswordResetToken{}, "user_id = ?"},
+			{&database.DeviceCode{}, "user_id = ?"},
+			{&database.AgentDelegation{}, "user_id = ?"},
+			{&database.LoginRelay{}, "user_id = ?"},
 		}
 		for _, rel := range related {
+			if !tx.Migrator().HasTable(rel.model) {
+				continue
+			}
 			if err := tx.Where(rel.cond, u.ID).Delete(rel.model).Error; err != nil {
 				return err
 			}
@@ -50,7 +58,6 @@ func (s *CleanupService) DeleteCancelledUser(u *database.User) error {
 }
 
 // PurgeExpiredCancelledUsers 删除所有 deletion_scheduled_at 已到期的注销账号。
-// 返回成功删除的数量；单个用户失败只记录日志，不中断整体清理。
 func (s *CleanupService) PurgeExpiredCancelledUsers() int {
 	var expiredUsers []database.User
 	if err := s.db.Where("deletion_scheduled_at IS NOT NULL AND deletion_scheduled_at <= ?", time.Now()).Find(&expiredUsers).Error; err != nil {
@@ -70,23 +77,48 @@ func (s *CleanupService) PurgeExpiredCancelledUsers() int {
 	return deleted
 }
 
-// Run 执行一轮完整清理（会话 + 注销账号 + 过期重置令牌）。
+// Run 执行一轮完整清理（兼容无参数调用，内部自带 2 分钟超时上下文）。
 func (s *CleanupService) Run() {
+	s.RunWithContext(context.Background())
+}
+
+// RunWithContext 在受控超时上下文内执行一轮完整清理（含高频临时表与过期/吊销令牌）。
+func (s *CleanupService) RunWithContext(parent context.Context) {
+	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
+	defer cancel()
+	db := s.db.WithContext(ctx)
+	now := time.Now()
+
 	if s.sessionService != nil {
 		if err := s.sessionService.CleanExpiredSessions(); err != nil {
 			log.Printf("Failed to clean expired sessions: %v", err)
 		}
 	}
+	if ctx.Err() != nil {
+		return
+	}
 	s.PurgeExpiredCancelledUsers()
-	// Clean up expired / used password reset tokens
-	if err := s.db.Where("expires_at < ? OR used = ?", time.Now(), true).Delete(&database.PasswordResetToken{}).Error; err != nil {
+
+	// 清理过期或已使用的临时凭据表
+	if err := db.Where("expires_at < ? OR used = ?", now, true).Delete(&database.PasswordResetToken{}).Error; err != nil {
 		log.Printf("Failed to clean expired password reset tokens: %v", err)
 	}
-	// 清理过期的跨端链接授权记录
-	if err := s.db.Where("expires_at < ?", time.Now()).Delete(&database.LoginRelay{}).Error; err != nil {
+	if err := db.Where("expires_at < ?", now).Delete(&database.LoginRelay{}).Error; err != nil {
 		log.Printf("Failed to clean expired login relays: %v", err)
 	}
-	// 过期设备码与 Agent 委托记录
+	if err := db.Where("expires_at < ? OR used = ?", now, true).Delete(&database.VerificationCode{}).Error; err != nil {
+		log.Printf("Failed to clean expired verification codes: %v", err)
+	}
+	if err := db.Where("expires_at < ? OR used = ?", now, true).Delete(&database.AuthorizationCode{}).Error; err != nil {
+		log.Printf("Failed to clean expired authorization codes: %v", err)
+	}
+	if err := db.Where("expires_at < ?", now).Delete(&database.TempSocialLogin{}).Error; err != nil {
+		log.Printf("Failed to clean expired temp social logins: %v", err)
+	}
+	if err := db.Where("expires_at < ? OR (is_revoked = ? AND created_at < ?)", now, true, now.Add(-24*time.Hour)).Delete(&database.RefreshToken{}).Error; err != nil {
+		log.Printf("Failed to clean expired refresh tokens: %v", err)
+	}
+
 	if s.agentService != nil {
 		s.agentService.CleanupExpiredAgentRecords()
 	}

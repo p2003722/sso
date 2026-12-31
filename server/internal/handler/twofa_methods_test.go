@@ -47,8 +47,8 @@ func setupTwoFAMethodsTestEnv(t *testing.T) (*AuthHandler, *service.AuthService,
 
 	ipSvc := service.NewIPService("", "")
 	authSvc := service.NewAuthService(db, time.Hour, ipSvc)
-	emailSvc := service.NewEmailService(db, config.SMTPConfig{})
-	smsSvc := service.NewSMSService(db, config.SMSConfig{})
+	emailSvc := service.NewEmailService(db, newMockSMTPConfig(t))
+	smsSvc := newMockSMSService(t, db)
 	h := NewAuthHandler(authSvc, nil, emailSvc, smsSvc, db, &config.Config{})
 	return h, authSvc, db
 }

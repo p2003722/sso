@@ -60,9 +60,9 @@ func setupReviewFixesEnv(t *testing.T) (*AuthHandler, *AdminHandler, *service.Au
 	ipSvc := service.NewIPService("", "")
 	authSvc := service.NewAuthService(db, time.Hour, ipSvc)
 	userSvc := service.NewUserService(db, ipSvc)
-	emailSvc := service.NewEmailService(db, config.SMTPConfig{})
+	emailSvc := service.NewEmailService(db, newMockSMTPConfig(t))
 	emailSvc.SetEncryptionKey(cfg.EncryptionKey)
-	smsSvc := service.NewSMSService(db, config.SMSConfig{})
+	smsSvc := newMockSMSService(t, db)
 	smsSvc.SetEncryptionKey(cfg.EncryptionKey)
 
 	authHandler := NewAuthHandler(authSvc, nil, emailSvc, smsSvc, db, cfg)

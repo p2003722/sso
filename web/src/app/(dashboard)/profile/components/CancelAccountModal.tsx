@@ -296,6 +296,7 @@ export default function CancelAccountModal({
             icon={<Icon icon="lucide:key-round" width={15} height={15} />}
             onClick={handlePasskeyVerifyForCancelAccount}
             loading={cancelSubmitting}
+            disabled={!emailValid && !phoneValid && !totpValid}
           >
             使用通行密钥快速验证
           </Button>

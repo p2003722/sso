@@ -572,6 +572,7 @@ SSO 用户中心提供「付款与订单」（` + "`/orders`" + `）页面，可
 	doc := strings.ReplaceAll(docTemplate, "{BASE_URL}", baseURL)
 
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	w.Header().Del("Access-Control-Allow-Credentials")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte(doc))

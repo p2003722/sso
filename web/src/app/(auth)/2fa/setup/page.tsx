@@ -304,7 +304,7 @@ function Forced2FASetupForm() {
   };
 
   const handleDownloadBackupCodes = () => {
-    const content = `SSO Two-Factor Authentication Backup Recovery Codes\nGenerated: ${new Date().toLocaleString()}\n\nKeep these codes in a safe place. Each code can be used only once.\n\n${backupCodes.join('\n')}`;
+    const content = `SSO 账号两步验证备用恢复码\n生成时间：${new Date().toLocaleString('zh-CN')}\n\n请将以下恢复码妥善保存在安全位置，每个恢复码仅可使用一次。\n\n${backupCodes.join('\n')}`;
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');

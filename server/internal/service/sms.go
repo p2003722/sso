@@ -49,9 +49,41 @@ const (
 )
 
 var (
+	// ErrSMSNotConfigured 表示系统尚未完成可用短信通道配置，严禁静默假报发送成功。
+	ErrSMSNotConfigured = errors.New("系统尚未配置可用的短信通道，暂无法发送短信验证码，请联系管理员在系统设置中配置短信服务")
+
 	smsTemplateKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	cnMobilePattern       = regexp.MustCompile(`^1[0-9]{10}$`)
 )
+
+func validateSMSConfig(cfg config.SMSConfig) error {
+	provider := NormalizeSMSProvider(cfg.Provider)
+	if provider != SMSProviderAliyunSMS && provider != SMSProviderAliyunPNVS {
+		return ErrSMSNotConfigured
+	}
+	if strings.TrimSpace(cfg.AccessKey) == "" ||
+		strings.TrimSpace(cfg.AccessSecret) == "" ||
+		strings.TrimSpace(cfg.SignName) == "" ||
+		strings.TrimSpace(cfg.TemplateCode) == "" {
+		return ErrSMSNotConfigured
+	}
+	return nil
+}
+
+// IsConfigured 判断当前是否已完整配置可用的真实短信发送通道。
+func (s *SMSService) IsConfigured() bool {
+	return validateSMSConfig(s.resolveConfig()) == nil
+}
+
+// SetEndpoints 覆盖阿里云短信与 PNVS 接口地址（供单元测试指向本地 mock 网关使用）。
+func (s *SMSService) SetEndpoints(smsEndpoint, pnvsEndpoint string) {
+	if strings.TrimSpace(smsEndpoint) != "" {
+		s.smsEndpoint = strings.TrimSpace(smsEndpoint)
+	}
+	if strings.TrimSpace(pnvsEndpoint) != "" {
+		s.pnvsEndpoint = strings.TrimSpace(pnvsEndpoint)
+	}
+}
 
 // NormalizeSMSProvider 将配置中的短信服务商值归一化为标准常量。
 // 空值与 "none" 归一化为 "none"；历史值 "aliyun" 与 "aliyun_sms" 归一化为 "aliyun_sms"；
@@ -247,9 +279,15 @@ func (s *SMSService) buildProvider(cfg config.SMSConfig) SMSProvider {
 	return &LogSMSProvider{}
 }
 
-// SendVerificationCode 生成随机 6 位验证码写入数据库，并通过当前激活的短信通道下发。
-// 若真实短信网关返回失败，会立即回滚删除刚写入的记录，避免误触发 60 秒频控锁死用户。
+// SendVerificationCode 生成随机 6 位验证码写入数据库，并通过当前激活的真实短信通道下发。
+// 未配置短信通道、手机号非法或网关返回失败时均如实返回错误，并回滚刚写入的记录。
 func (s *SMSService) SendVerificationCode(phone, codeType string) error {
+	normPhone, err := NormalizeCNPhone(phone)
+	if err != nil {
+		return err
+	}
+	phone = normPhone
+
 	if codeType == "sms_cancel" {
 		var user database.User
 		err := s.db.Where("phone = ? AND phone_verified = ?", phone, true).First(&user).Error
@@ -269,6 +307,11 @@ func (s *SMSService) SendVerificationCode(phone, codeType string) error {
 		}
 	}
 
+	cfg := s.resolveConfig()
+	if err := validateSMSConfig(cfg); err != nil {
+		return err
+	}
+
 	// 单手机号同一场景每分钟最多发送 1 条验证码
 	var recentCount int64
 	s.db.Model(&database.VerificationCode{}).
@@ -278,7 +321,6 @@ func (s *SMSService) SendVerificationCode(phone, codeType string) error {
 		return errors.New("验证码发送过于频繁，请稍后再试")
 	}
 
-	cfg := s.resolveConfig()
 	code := generateNumericCode(6)
 
 	vc := &database.VerificationCode{
@@ -303,9 +345,35 @@ func (s *SMSService) SendVerificationCode(phone, codeType string) error {
 			return errors.New(pe.UserSafeMessage())
 		}
 		log.Printf("[SMS] 通道 %s 发送异常（目标尾号 %s）: %v", cfg.Provider, maskPhoneTail(phone), err)
-		return fmt.Errorf("发送短信失败: %w", err)
+		return fmt.Errorf("短信发送失败，请稍后重试或联系管理员检查短信通道")
 	}
 
+	return nil
+}
+
+// SendCustomCode 使用调用方指定的验证码直接通过当前激活的真实短信通道发送（用于 Agent 委托确认等场景）。
+// 该方法不会重新生成随机码，也不依赖 verification_codes 表校验。
+func (s *SMSService) SendCustomCode(phone, code, codeType string) error {
+	normPhone, err := NormalizeCNPhone(phone)
+	if err != nil {
+		return err
+	}
+	cfg := s.resolveConfig()
+	if err := validateSMSConfig(cfg); err != nil {
+		return err
+	}
+	if strings.TrimSpace(code) == "" {
+		return errors.New("验证码不能为空")
+	}
+	if err := s.buildProvider(cfg).Send(normPhone, code); err != nil {
+		var pe *SMSProviderError
+		if errors.As(err, &pe) {
+			log.Printf("[SMS] 通道 %s 发送自定义码(%s)失败（尾号 %s）: %s", cfg.Provider, codeType, maskPhoneTail(normPhone), pe.Error())
+			return errors.New(pe.UserSafeMessage())
+		}
+		log.Printf("[SMS] 通道 %s 发送自定义码(%s)异常（尾号 %s）: %v", cfg.Provider, codeType, maskPhoneTail(normPhone), err)
+		return fmt.Errorf("短信发送失败，请稍后重试")
+	}
 	return nil
 }
 
@@ -595,8 +663,11 @@ func NewAliyunSMSProvider(cfg config.SMSConfig) *AliyunSMSProvider {
 
 // Send 调用统一的阿里云标准短信发送逻辑。
 func (p *AliyunSMSProvider) Send(phone, code string) error {
-	if p.accessKey == "" || p.accessSecret == "" {
-		return (&LogSMSProvider{}).Send(phone, code)
+	if strings.TrimSpace(p.accessKey) == "" ||
+		strings.TrimSpace(p.accessSecret) == "" ||
+		strings.TrimSpace(p.signName) == "" ||
+		strings.TrimSpace(p.templateCode) == "" {
+		return ErrSMSNotConfigured
 	}
 	u := &AliyunUnifiedSMSProvider{
 		provider:     SMSProviderAliyunSMS,

@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
@@ -117,7 +116,6 @@ function formatQuotaLabel(active: number, maxLimit: number): string {
 }
 
 export default function SessionsPage() {
-  const router = useRouter();
   const { user } = useAuth();
   const [initialSessionsResp] = useState<{
     sessions?: Session[];
@@ -147,6 +145,7 @@ export default function SessionsPage() {
       : [],
   );
   const [loading, setLoading] = useState(() => !initialSessionsResp);
+  const [loadError, setLoadError] = useState('');
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [confirmModal, setConfirmModal] = useState<{
     open: boolean;
@@ -215,6 +214,7 @@ export default function SessionsPage() {
   };
 
   const fetchSessions = async () => {
+    setLoadError('');
     try {
       const res = await fetch('/api/user/sessions', { credentials: 'include' });
       if (res.ok) {
@@ -230,10 +230,13 @@ export default function SessionsPage() {
           : 0;
         window.dispatchEvent(new CustomEvent('sso:sessions-changed', { detail: { count: pCount + aCount } }));
       } else if (res.status === 401) {
-        router.replace('/login?redirect=%2Fsessions');
+        return;
+      } else {
+        setLoadError('加载活跃会话失败，请稍后重试');
       }
     } catch (err) {
       devError('获取会话列表失败:', err);
+      setLoadError('网络异常，无法加载活跃会话');
     } finally {
       setLoading(false);
     }
@@ -277,7 +280,17 @@ export default function SessionsPage() {
     }, 0);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router]);
+  }, []);
+
+  useEffect(() => {
+    const onPullRefresh = (event: Event) => {
+      event.preventDefault();
+      const done = (event as CustomEvent<{ done?: () => void }>).detail?.done;
+      void Promise.all([fetchSessions(), fetchPasskeys(), fetchSecurityProfile()]).finally(() => done?.());
+    };
+    window.addEventListener('sso:pull-refresh', onPullRefresh);
+    return () => window.removeEventListener('sso:pull-refresh', onPullRefresh);
+  });
 
   const notifySessionsMutated = (nextTotal?: number) => {
     invalidatePageCache(user?.id, 'security');
@@ -325,7 +338,7 @@ export default function SessionsPage() {
         setSudoAction({ type: 'single', sessionId });
         setShowPasswordModal(true);
       } else if (res.status === 401) {
-        router.replace('/login?redirect=%2Fsessions');
+        return;
       } else {
         if (verifyTokenVal) {
           setPasswordError(data.error || '安全验证失败，请重试');
@@ -386,7 +399,7 @@ export default function SessionsPage() {
         setSudoAction({ type: 'app', clientId, appName });
         setShowPasswordModal(true);
       } else if (res.status === 401) {
-        router.replace('/login?redirect=%2Fsessions');
+        return;
       } else {
         if (verifyTokenVal) {
           setPasswordError(data.error || '安全验证失败，请重试');
@@ -454,7 +467,7 @@ export default function SessionsPage() {
         setSudoAction({ type: 'all' });
         setShowPasswordModal(true);
       } else if (res.status === 401) {
-        router.replace('/login?redirect=%2Fsessions');
+        return;
       } else {
         if (verifyTokenVal) {
           setPasswordError(data.error || '安全验证失败，请重试');
@@ -681,6 +694,18 @@ export default function SessionsPage() {
           )}
         </div>
       </PageHeadPortal>
+
+      {loadError && (
+        <div
+          role="alert"
+          className="mb-4 flex items-center justify-between gap-3 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-4 py-3 text-[13px] text-[var(--err)]"
+        >
+          <span>{loadError}</span>
+          <Button variant="secondary" size="sm" onClick={() => void fetchSessions()}>
+            重试
+          </Button>
+        </div>
+      )}
 
       {/* 分区一：网页门户会话 */}
       <section className="flex flex-col gap-3">

@@ -288,3 +288,268 @@ export function formatAuditMetadataEntries(metadataStr?: string): AuditMetadataE
 
   return entries;
 }
+
+/**
+ * 统一审计动作语义徽章映射（供个人日志页与全部管理后台页共享）。
+ */
+export const AUDIT_ACTION_BADGES: Record<string, AuditBadgeVariant> = {
+  login: 'success',
+  login_code: 'success',
+  login_passkey: 'success',
+  login_2fa: 'success',
+  login_2fa_passkey: 'success',
+  social_login: 'success',
+  app_login: 'success',
+  miniapp_login: 'success',
+  relay_login: 'success',
+  register: 'success',
+  miniapp_auto_register: 'success',
+  recover_account: 'success',
+  bind_email: 'success',
+  bind_phone: 'success',
+  bind_phone_miniapp: 'success',
+  bind_passkey: 'success',
+  enable_2fa: 'success',
+  social_link: 'success',
+  social_bind_exist: 'success',
+  social_bind_new: 'success',
+  social_bind_passkey: 'success',
+  user_enable: 'success',
+  app_create: 'success',
+  app_authorize: 'primary',
+  miniapp_authorize: 'primary',
+  device_flow_approve: 'success',
+  device_flow_token: 'primary',
+  agent_delegation_request: 'primary',
+  agent_delegation_approve: 'success',
+  agent_delegation_consume: 'primary',
+  relay_login_approve: 'success',
+  dynamic_client_register: 'primary',
+  security_verify_passkey: 'primary',
+  update_2fa_mode: 'warning',
+  update_password: 'warning',
+  update_profile: 'default',
+  upload_avatar: 'default',
+  logout: 'default',
+  revoke_other_sessions: 'warning',
+  revoke_app_sessions: 'warning',
+  session_auto_revoke: 'warning',
+  session_browser_changed: 'warning',
+  unbind_email: 'warning',
+  unbind_phone: 'warning',
+  unbind_totp: 'warning',
+  unbind_passkey: 'warning',
+  disable_2fa: 'warning',
+  social_unlink: 'warning',
+  app_unauthorize: 'warning',
+  app_update: 'default',
+  update_system_settings: 'warning',
+  update_social_config: 'default',
+  update_app_miniapp_credentials: 'default',
+  upload_ip2region_db: 'default',
+  admin_test_sms: 'default',
+  admin_test_smtp: 'default',
+  admin_reset_2fa: 'warning',
+  admin_unbind_totp: 'warning',
+  admin_unbind_social: 'warning',
+  admin_unbind_email: 'warning',
+  admin_unbind_phone: 'warning',
+  admin_unbind_passkey: 'warning',
+  admin_revoke_session: 'warning',
+  admin_revoke_app_sessions: 'warning',
+  admin_generate_password_reset_code: 'warning',
+  reset_password_by_admin_code: 'warning',
+  ai_assistant_chat: 'default',
+  ai_assistant_disable_user: 'error',
+  ai_assistant_enable_user: 'success',
+  ai_assistant_revoke_sessions: 'warning',
+  login_failed: 'error',
+  login_2fa_failed: 'error',
+  cancel_account: 'error',
+  user_disable: 'error',
+  app_delete: 'error',
+  admin_delete_user: 'error',
+  device_flow_deny: 'error',
+  agent_delegation_deny: 'error',
+  relay_login_deny: 'error',
+};
+
+export function getAuditActionBadge(action: string): AuditBadgeVariant {
+  return AUDIT_ACTION_BADGES[action] || 'default';
+}
+
+/**
+ * 统一中文审计日志详情描述（消除 5 个页面各自维护且口径漂移的重复副本）。
+ */
+export function getAuditActionDescription(
+  action: string,
+  metadataStr?: string,
+  ip?: string,
+  location?: string,
+): string {
+  const meta = safeParseMetadata(metadataStr) || {};
+  const str = (k: string) => (typeof meta[k] === 'string' ? (meta[k] as string) : '');
+  const appName = str('app_name') || str('client_id') || '应用';
+  const provider = str('provider') ? formatProviderName(str('provider')) : '第三方';
+  const locSuffix = location && location !== '未知' ? `（${location}）` : ip ? `（${ip}）` : '';
+
+  switch (action) {
+    case 'login':
+      return `使用账号密码登录${locSuffix}`;
+    case 'login_code':
+      return `使用验证码登录${locSuffix}`;
+    case 'login_failed':
+      return `尝试登录失败${locSuffix}`;
+    case 'login_2fa':
+      return `通过两步验证登录${locSuffix}`;
+    case 'login_2fa_failed':
+      return `两步验证失败${locSuffix}`;
+    case 'login_passkey':
+      return `使用通行密钥免密登录${locSuffix}`;
+    case 'login_2fa_passkey':
+      return `使用通行密钥完成两步验证${locSuffix}`;
+    case 'social_login':
+      return `通过 ${provider} 账号登录${locSuffix}`;
+    case 'relay_login':
+      return `通过跨端链接授权登录${locSuffix}`;
+    case 'relay_login_approve':
+      return `批准了跨端链接登录请求`;
+    case 'relay_login_deny':
+      return `拒绝了跨端链接登录请求`;
+    case 'logout':
+      return `已安全退出登录`;
+    case 'register':
+      return `完成账号注册${locSuffix}`;
+    case 'miniapp_auto_register':
+      return `通过小程序无感注册账号`;
+    case 'miniapp_login':
+      return `通过微信小程序登录`;
+    case 'miniapp_authorize':
+      return `授权微信小程序「${appName}」`;
+    case 'app_login':
+      return `登录独立应用「${appName}」`;
+    case 'app_authorize':
+      return meta.silent ? `静默授权应用「${appName}」` : `确认授权应用「${appName}」`;
+    case 'app_unauthorize':
+      return `撤销了应用「${appName}」的授权`;
+    case 'bind_email':
+      return `绑定了邮箱 ${str('email')}`;
+    case 'unbind_email':
+      return `解绑了电子邮箱`;
+    case 'bind_phone':
+    case 'bind_phone_miniapp':
+      return `绑定了手机号 ${str('phone')}`;
+    case 'unbind_phone':
+      return `解绑了手机号码`;
+    case 'bind_passkey':
+      return `添加了通行密钥 ${str('passkey_name')}`.trim();
+    case 'unbind_passkey':
+      return `移除了通行密钥 ${str('passkey_name')}`.trim();
+    case 'social_link':
+      return `绑定了 ${provider} 账号`;
+    case 'social_unlink':
+      return `解绑了 ${provider} 账号`;
+    case 'social_bind_exist':
+      return `将 ${provider} 关联至已有账号`;
+    case 'social_bind_new':
+      return `通过 ${provider} 创建并关联新账号`;
+    case 'social_bind_passkey':
+      return `使用通行密钥确认绑定 ${provider}`;
+    case 'enable_2fa':
+      return `开启了两步验证`;
+    case 'disable_2fa':
+      return `关闭了两步验证`;
+    case 'unbind_totp':
+      return `解绑了身份验证器应用`;
+    case 'update_2fa_mode':
+      return `将两步验证模式调整为「${TWO_FACTOR_MODE_LABELS[str('mode')] || str('mode')}」`;
+    case 'update_password':
+      return `修改了登录密码`;
+    case 'update_profile':
+      return `更新了个人资料`;
+    case 'upload_avatar':
+      return `更换了账号头像`;
+    case 'cancel_account':
+      return `提交了注销账号申请`;
+    case 'recover_account':
+      return `取消注销并恢复了账号`;
+    case 'revoke_other_sessions':
+      return `下线了其他活跃设备`;
+    case 'revoke_app_sessions':
+      return `下线了应用「${appName}」的全部设备`;
+    case 'session_auto_revoke':
+      return `因超过会话上限，自动清理了较早会话`;
+    case 'session_browser_changed':
+      return `检测到会话浏览器变更为 ${str('to_browser') || '其他浏览器'}`;
+    case 'device_flow_approve':
+      return `批准了设备登录授权（${appName}）`;
+    case 'device_flow_deny':
+      return `拒绝了设备登录授权（${appName}）`;
+    case 'device_flow_token':
+      return `向设备发放了授权令牌（${appName}）`;
+    case 'agent_delegation_request':
+      return `Agent「${appName}」发起了委托请求`;
+    case 'agent_delegation_approve':
+      return `批准了 Agent 委托授权`;
+    case 'agent_delegation_deny':
+      return `拒绝了 Agent 委托授权`;
+    case 'agent_delegation_consume':
+      return `Agent 领取了委托授权令牌`;
+    case 'dynamic_client_register':
+      return `动态注册了客户端「${appName}」`;
+    case 'app_create':
+      return `创建了应用「${appName}」`;
+    case 'app_update':
+      return `更新了应用「${appName}」配置`;
+    case 'app_delete':
+      return `删除了应用「${appName}」`;
+    case 'update_app_miniapp_credentials':
+      return `更新了应用「${appName}」的小程序凭据`;
+    case 'user_enable':
+      return `启用了用户 ${str('target_username') || str('target_user_id')}`.trim();
+    case 'user_disable':
+      return `禁用了用户 ${str('target_username') || str('target_user_id')}`.trim();
+    case 'admin_delete_user':
+      return `永久删除了用户 ${str('target_username') || str('target_user_id')}`.trim();
+    case 'admin_unbind_totp':
+      return `管理员解绑了用户验证器`;
+    case 'admin_reset_2fa':
+      return `管理员重置了用户两步验证`;
+    case 'admin_unbind_email':
+      return `管理员解绑了用户邮箱`;
+    case 'admin_unbind_phone':
+      return `管理员解绑了用户手机`;
+    case 'admin_unbind_social':
+      return `管理员解绑了用户 ${provider} 账号`;
+    case 'admin_unbind_passkey':
+      return `管理员解绑了用户通行密钥`;
+    case 'admin_revoke_session':
+      return `管理员强退了用户会话`;
+    case 'admin_revoke_app_sessions':
+      return `管理员强退了用户在「${appName}」的独立会话`;
+    case 'admin_generate_password_reset_code':
+      return `管理员生成了密码重置码`;
+    case 'reset_password_by_admin_code':
+      return `使用管理员重置码重设了密码`;
+    case 'update_system_settings':
+      return `更新了系统设置`;
+    case 'update_social_config':
+      return `更新了 ${provider} 登录通道配置`;
+    case 'upload_ip2region_db':
+      return `上传了 IP 归属地库（${str('db_type') || str('type') || 'xdb'}）`;
+    case 'admin_test_sms':
+      return `发送了测试短信`;
+    case 'admin_test_smtp':
+      return `发送了测试邮件`;
+    case 'ai_assistant_chat':
+      return `使用了 AI 运维助手对话`;
+    case 'ai_assistant_disable_user':
+      return `通过 AI 助手禁用了用户 ${str('target_username') || ''}`.trim();
+    case 'ai_assistant_enable_user':
+      return `通过 AI 助手启用了用户 ${str('target_username') || ''}`.trim();
+    case 'ai_assistant_revoke_sessions':
+      return `通过 AI 助手强退了用户会话`;
+    default:
+      return `执行了「${AUDIT_ACTION_LABELS[action] || action}」操作`;
+  }
+}

@@ -10,7 +10,7 @@ import RegisterAvatarPicker, { type RegisterAvatarMode } from '@/components/auth
 import TurnstileWidget, { type TurnstileWidgetHandle } from '@/components/auth/TurnstileWidget';
 import { useCaptchaConfig } from '@/lib/captcha-config';
 import { validatePasswordPolicy } from '@/lib/password';
-import { navigateAfterAuth, validateRedirect } from '@/lib/utils';
+import { getSafeRedirectParam, navigateAfterAuth, validateRedirect } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
 import { useAuthCard, waitMinTransition, AuthTransitionLink } from '@/contexts/AuthCardContext';
 
@@ -21,13 +21,14 @@ export default function RegisterForm() {
   const { setBusy } = useAuthCard();
   const captcha = useCaptchaConfig();
   const turnstileRef = useRef<TurnstileWidgetHandle>(null);
+  const submitLockRef = useRef(false);
   const [turnstileToken, setTurnstileToken] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   const isAddAccount = searchParams.get('add_account') === '1' || searchParams.get('add_account') === 'true';
-  const rawRedirect = searchParams.get('redirect') || searchParams.get('return_to') || '';
-  const redirectUrl = validateRedirect(rawRedirect);
+  const rawRedirect = getSafeRedirectParam(searchParams);
+  const redirectUrl = validateRedirect(rawRedirect || null);
 
   useEffect(() => {
     if (isAddAccount) return;
@@ -37,7 +38,7 @@ export default function RegisterForm() {
         if (res.ok && active) {
           refreshUser().then(() => {
             if (active) {
-              router.replace('/home');
+              navigateAfterAuth(router, rawRedirect || '/home', { fromLogin: false });
             }
           });
         }
@@ -47,7 +48,7 @@ export default function RegisterForm() {
     return () => {
       active = false;
     };
-  }, [router, refreshUser, isAddAccount]);
+  }, [router, refreshUser, isAddAccount, rawRedirect]);
 
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -149,21 +150,28 @@ export default function RegisterForm() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current || loading) return;
     setError('');
 
     if (!validate()) return;
+
+    // 同步互斥锁 + 提前置 loading，堵死 Turnstile 最长 4s 解析窗口内的并发重复提交
+    submitLockRef.current = true;
+    setLoading(true);
+    setBusy(true);
 
     let resolvedCaptchaToken = turnstileToken;
     if (captcha.enabled) {
       resolvedCaptchaToken = (await turnstileRef.current?.ensureToken()) || '';
       if (!resolvedCaptchaToken) {
         setError('请先完成人机安全验证后再提交注册');
+        submitLockRef.current = false;
+        setLoading(false);
+        setBusy(false);
         return;
       }
     }
 
-    setLoading(true);
-    setBusy(true);
     try {
       const res = await waitMinTransition(
         fetch('/api/auth/register', {

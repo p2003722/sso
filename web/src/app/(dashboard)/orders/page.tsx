@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import { useAuth } from '@/hooks/useAuth';
+import AppLogo from '@/components/ui/AppLogo';
 import Badge, { type BadgeVariant } from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
@@ -41,6 +42,8 @@ interface UserOrder {
   scene: string;
   transaction_id?: string;
   refunded_amount: number;
+  refunding_amount?: number;
+  refund_status?: string;
   expire_at: string;
   paid_at?: string | null;
   closed_at?: string | null;
@@ -97,14 +100,29 @@ const SCENE_LABELS: Record<string, string> = {
 const CHANNEL_LABELS: Record<string, string> = {
   wxpay_native: '微信 Native 扫码',
   wxpay_jsapi: '微信 JSAPI 支付',
+  alipay_f2f: '支付宝当面付扫码',
+  alipay_page: '支付宝电脑网站',
+  alipay_wap: '支付宝手机网站',
+  paypal_checkout: 'PayPal 结账',
   wechat: '微信支付',
   mock: '本地模拟支付',
 };
 
 function formatFen(amountFen: number, currency = 'CNY'): string {
-  const value = (amountFen || 0) / 100;
-  const symbol = currency === 'CNY' ? '¥' : `${currency} `;
-  return `${symbol}${value.toFixed(2)}`;
+  const cur = (currency || 'CNY').toUpperCase();
+  const digits = cur === 'JPY' ? 0 : 2;
+  const value = (amountFen || 0) / (digits === 0 ? 1 : 100);
+  const symbolMap: Record<string, string> = {
+    CNY: '¥',
+    JPY: '¥',
+    USD: '$',
+    HKD: 'HK$',
+    EUR: '€',
+    GBP: '£',
+    SGD: 'S$',
+  };
+  const symbol = symbolMap[cur] || `${cur} `;
+  return `${symbol}${value.toFixed(digits)}`;
 }
 
 function formatTime(iso?: string | null): string {
@@ -160,6 +178,7 @@ export default function OrdersPage() {
   const [copiedOrderNo, setCopiedOrderNo] = useState('');
   const reqIdRef = useRef(0);
   const copyTimerRef = useRef<number | null>(null);
+  const lastFetchAtRef = useRef(0);
 
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
@@ -172,10 +191,11 @@ export default function OrdersPage() {
   }, []);
 
   const fetchOrders = useCallback(
-    async (targetPage: number, targetStatus: OrderStatusFilter) => {
+    async (targetPage: number, targetStatus: OrderStatusFilter, silent = false) => {
       const reqId = ++reqIdRef.current;
-      setLoadingList(true);
-      setListError('');
+      if (!silent) setLoadingList(true);
+      if (!silent) setListError('');
+      lastFetchAtRef.current = Date.now();
       try {
         const qp = new URLSearchParams({
           page: String(targetPage),
@@ -195,7 +215,7 @@ export default function OrdersPage() {
         const data = await res.json();
         if (reqId !== reqIdRef.current) return;
         if (!res.ok) {
-          setListError(data.error || '查询支付订单失败，请稍后重试');
+          if (!silent) setListError(data.error || '查询支付订单失败，请稍后重试');
           return;
         }
         setListResp({
@@ -205,11 +225,11 @@ export default function OrdersPage() {
           page_size: typeof data.page_size === 'number' ? data.page_size : pageSize,
         });
       } catch {
-        if (reqId === reqIdRef.current) {
+        if (!silent && reqId === reqIdRef.current) {
           setListError('网络异常，无法读取订单列表');
         }
       } finally {
-        if (reqId === reqIdRef.current) {
+        if (!silent && reqId === reqIdRef.current) {
           setLoadingList(false);
         }
       }
@@ -258,19 +278,37 @@ export default function OrdersPage() {
     void fetchOrders(nextPage, filter);
   };
 
+  const detailReqRef = useRef<AbortController | null>(null);
+
+  // 订阅移动端 PullToRefresh 局部静默刷新事件，绝不整页重载
+  useEffect(() => {
+    const onPullRefresh = (e: Event) => {
+      const ce = e as CustomEvent<{ done?: () => void }>;
+      ce.preventDefault();
+      void fetchOrders(page, filter, true).finally(() => ce.detail?.done?.());
+    };
+    window.addEventListener('sso:pull-refresh', onPullRefresh);
+    return () => window.removeEventListener('sso:pull-refresh', onPullRefresh);
+  }, [fetchOrders, page, filter]);
+
   const openOrderDetail = async (orderNo: string) => {
+    detailReqRef.current?.abort();
+    const ctrl = new AbortController();
+    detailReqRef.current = ctrl;
     setDetailOpen(true);
     setDetailLoading(true);
     setDetailData(null);
     try {
       const res = await fetch(`/api/user/orders/${encodeURIComponent(orderNo)}`, {
         credentials: 'include',
+        signal: ctrl.signal,
       });
+      if (ctrl.signal.aborted) return;
       if (res.status === 401) {
-        router.replace('/login?redirect=%2Forders');
         return;
       }
       const data = await res.json();
+      if (ctrl.signal.aborted) return;
       if (!res.ok) {
         setToast({ message: data.error || '加载订单详情失败', type: 'error' });
         setDetailOpen(false);
@@ -278,10 +316,13 @@ export default function OrdersPage() {
       }
       setDetailData(data as UserOrderDetailResp);
     } catch {
+      if (ctrl.signal.aborted) return;
       setToast({ message: '网络异常，无法加载订单详情', type: 'error' });
       setDetailOpen(false);
     } finally {
-      setDetailLoading(false);
+      if (!ctrl.signal.aborted) {
+        setDetailLoading(false);
+      }
     }
   };
 
@@ -327,6 +368,19 @@ export default function OrdersPage() {
   };
 
   const ready = Boolean(statusInfo?.enabled && statusInfo?.configured);
+  const hasPendingOrders = listResp.items.some((item) => item.status === 'pending');
+
+  // 从收银台切回当前标签页且存在待支付订单时，静默刷新状态（距上次拉取 >= 3s）
+  useEffect(() => {
+    if (!ready || !hasPendingOrders) return;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastFetchAtRef.current >= 3000) {
+        void fetchOrders(page, filter, true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [ready, hasPendingOrders, page, filter, fetchOrders]);
 
   return (
     <div className="flex flex-col gap-5">
@@ -497,11 +551,20 @@ export default function OrdersPage() {
                             className="transition-colors hover:bg-[var(--bg-hover)]/50"
                           >
                             <td className="px-5 py-3.5">
-                              <div className="font-medium text-[var(--ink-1)]">{item.subject}</div>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-[var(--ink-3)]">
-                                <span>{item.app_name || item.app_id}</span>
-                                <span>·</span>
-                                <span>{SCENE_LABELS[item.scene] || item.scene}</span>
+                              <div className="flex items-center gap-3">
+                                <AppLogo
+                                  src={item.app_logo_url}
+                                  name={item.app_name || item.app_id}
+                                  size="sm"
+                                />
+                                <div className="min-w-0">
+                                  <div className="truncate font-medium text-[var(--ink-1)]">{item.subject}</div>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-[var(--ink-3)]">
+                                    <span>{item.app_name || item.app_id}</span>
+                                    <span>·</span>
+                                    <span>{SCENE_LABELS[item.scene] || item.scene}</span>
+                                  </div>
+                                </div>
                               </div>
                             </td>
                             <td className="tnum px-4 py-3.5 font-medium text-[var(--ink-1)]">
@@ -513,7 +576,17 @@ export default function OrdersPage() {
                               )}
                             </td>
                             <td className="px-4 py-3.5">
-                              <Badge variant={st.variant}>{st.label}</Badge>
+                              <div className="flex shrink-0 flex-col items-end gap-1">
+                          <Badge variant={st.variant}>{st.label}</Badge>
+                          {item.refund_status === 'processing' && (
+                            <Badge variant="warning">
+                              退款中{item.refunding_amount ? ` ${formatFen(item.refunding_amount, item.currency)}` : ''}
+                            </Badge>
+                          )}
+                          {item.refund_status === 'abnormal' && (
+                            <Badge variant="error">退款异常</Badge>
+                          )}
+                        </div>
                             </td>
                             <td className="tnum whitespace-nowrap px-4 py-3.5 text-[12.5px] text-[var(--ink-3)]">
                               {formatTime(item.created_at)}
@@ -566,15 +639,33 @@ export default function OrdersPage() {
                       className="m3-seg-item cursor-pointer space-y-2.5 p-4 transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.993]"
                     >
                       <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="truncate text-[15px] font-medium text-[var(--ink-1)]">
-                            {item.subject}
-                          </div>
-                          <div className="mt-0.5 text-[12.5px] text-[var(--ink-2)]">
-                            {item.app_name || item.app_id} · {SCENE_LABELS[item.scene] || item.scene}
+                        <div className="flex min-w-0 items-start gap-2.5">
+                          <AppLogo
+                            src={item.app_logo_url}
+                            name={item.app_name || item.app_id}
+                            size="sm"
+                            className="mt-0.5"
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate text-[15px] font-medium text-[var(--ink-1)]">
+                              {item.subject}
+                            </div>
+                            <div className="mt-0.5 text-[12.5px] text-[var(--ink-2)]">
+                              {item.app_name || item.app_id} · {SCENE_LABELS[item.scene] || item.scene}
+                            </div>
                           </div>
                         </div>
-                        <Badge variant={st.variant}>{st.label}</Badge>
+                        <div className="flex shrink-0 flex-col items-end gap-1">
+                          <Badge variant={st.variant}>{st.label}</Badge>
+                          {item.refund_status === 'processing' && (
+                            <Badge variant="warning">
+                              退款中{item.refunding_amount ? ` ${formatFen(item.refunding_amount, item.currency)}` : ''}
+                            </Badge>
+                          )}
+                          {item.refund_status === 'abnormal' && (
+                            <Badge variant="error">退款异常</Badge>
+                          )}
+                        </div>
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -635,7 +726,7 @@ export default function OrdersPage() {
           <OrderDetailSkeleton />
         ) : (
           <div className="anim-content-reveal space-y-5">
-            <div className="flex flex-wrap items-start justify-between gap-3 rounded-[var(--rad-md)] border border-[var(--border-default)] bg-[var(--bg-sunken)] p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3 rounded-[var(--rad-md)] bg-[var(--bg-sunken)]/80 p-4">
               <div className="min-w-0">
                 <div className="text-[15.5px] font-medium text-[var(--ink-1)]">
                   {detailData.order.subject}
@@ -717,8 +808,30 @@ export default function OrdersPage() {
               {detailData.order.transaction_id && (
                 <div className="flex items-center justify-between gap-3 py-2.5">
                   <dt className="shrink-0 text-[var(--ink-3)]">渠道交易单号</dt>
-                  <dd className="tnum min-w-0 truncate font-mono text-[12px] text-[var(--ink-1)]">
-                    {detailData.order.transaction_id}
+                  <dd className="flex min-w-0 items-center gap-1.5">
+                    <span className="tnum truncate font-mono text-[12px] text-[var(--ink-1)]">
+                      {detailData.order.transaction_id}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="复制渠道交易单号"
+                      onClick={() =>
+                        void handleCopy(detailData.order.transaction_id as string, '渠道交易单号')
+                      }
+                      className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-3)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-1)]"
+                    >
+                      {copiedOrderNo === detailData.order.transaction_id ? (
+                        <Icon
+                          key="copied-tx"
+                          icon="lucide:check"
+                          width={13}
+                          height={13}
+                          className="anim-icon-pop text-[var(--ok)]"
+                        />
+                      ) : (
+                        <Icon icon="lucide:copy" width={13} height={13} />
+                      )}
+                    </button>
                   </dd>
                 </div>
               )}
@@ -811,7 +924,7 @@ export default function OrdersPage() {
                           {formatTime(ref.succeeded_at || ref.created_at)}
                         </span>
                       </div>
-                      <div className="tnum mt-0.5 text-[var(--ink-3)]">
+                      <div className="tnum mt-0.5 break-all text-[var(--ink-3)]">
                         {ref.refund_no}
                         {ref.reason ? ` · ${ref.reason}` : ''}
                       </div>

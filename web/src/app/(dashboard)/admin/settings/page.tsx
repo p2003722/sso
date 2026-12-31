@@ -1,11 +1,11 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo, Suspense } from 'react';
 import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
 import MobileBackButton from '@/components/layout/MobileBackButton';
 import { InfoModule, LinksModule } from '@/components/layout/modules';
 import Toast from '@/components/ui/Toast';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
@@ -408,8 +408,20 @@ function buildSmsParamPreview(rawTemplate: string, expireMinutes: string): strin
     .replaceAll('${min}', String(mins));
 }
 
-export default function AdminSettingsPage() {
+const VALID_SETTING_TABS: SettingTab[] = [
+  'oauth',
+  'security',
+  'smtp',
+  'sms',
+  'miniapp',
+  'paygate',
+  'verifications',
+  'ip2region',
+];
+
+function AdminSettingsContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [initialSocial] = useState<SocialConfig[] | null>(() =>
     peekPrefetched<SocialConfig[]>('/api/admin/social-configs'),
   );
@@ -420,7 +432,18 @@ export default function AdminSettingsPage() {
     v4: { exists: boolean; size: string; updated_at: string };
     v6: { exists: boolean; size: string; updated_at: string };
   } | null>(() => peekPrefetched('/api/admin/ip2region/status'));
-  const [activeTab, setActiveTab] = useState<SettingTab>('oauth');
+  const [activeTab, setActiveTab] = useState<SettingTab>(() => {
+    const raw = searchParams.get('tab') as SettingTab | null;
+    return raw && VALID_SETTING_TABS.includes(raw) ? raw : 'oauth';
+  });
+  const [pendingTab, setPendingTab] = useState<SettingTab | null>(null);
+  const [dangerConfirm, setDangerConfirm] = useState<{
+    open: boolean;
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => void;
+  }>({ open: false, title: '', message: '', confirmLabel: '确认保存', onConfirm: () => {} });
   const [configs, setConfigs] = useState<SocialConfig[]>(() => (Array.isArray(initialSocial) ? initialSocial : []));
   const [loading, setLoading] = useState(() => !initialSocial);
   const [saving, setSaving] = useState(false);
@@ -474,6 +497,11 @@ export default function AdminSettingsPage() {
     assetlinks_json: '',
     apple_app_site_association: '',
   });
+  const [savedAppLinks, setSavedAppLinks] = useState({
+    assetlinks_json: '',
+    apple_app_site_association: '',
+  });
+  const [appLinksLoadError, setAppLinksLoadError] = useState('');
   const [loadingAppLinks, setLoadingAppLinks] = useState(false);
   const [savingAppLinks, setSavingAppLinks] = useState(false);
 
@@ -512,28 +540,65 @@ export default function AdminSettingsPage() {
     2,
   );
 
-  const fetchAppLinks = async () => {
+  const fetchAppLinks = useCallback(async () => {
     try {
       setLoadingAppLinks(true);
+      setAppLinksLoadError('');
       const res = await fetch('/api/admin/app-links', { credentials: 'include' });
       if (res.ok) {
         const data = await res.json();
-        setAppLinks({
+        const nextLinks = {
           assetlinks_json: data.assetlinks_json || '',
           apple_app_site_association: data.apple_app_site_association || '',
-        });
+        };
+        setAppLinks(nextLinks);
+        setSavedAppLinks(nextLinks);
       } else {
+        setAppLinksLoadError('获取移动端应用关联配置失败，已禁用保存以防覆盖现有配置');
         showToast('获取移动端应用关联配置失败', 'error');
       }
     } catch {
+      setAppLinksLoadError('网络异常，无法获取移动端应用关联配置，已禁用保存以防覆盖');
       showToast('获取移动端应用关联配置失败', 'error');
     } finally {
       setLoadingAppLinks(false);
+    }
+  }, [showToast]);
+
+  const commitSaveAppLinks = async (trimmedAssetLinks: string, trimmedAASA: string) => {
+    try {
+      setSavingAppLinks(true);
+      const res = await fetch('/api/admin/app-links', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          assetlinks_json: trimmedAssetLinks,
+          apple_app_site_association: trimmedAASA,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        const nextLinks = {
+          assetlinks_json: data.assetlinks_json || '',
+          apple_app_site_association: data.apple_app_site_association || '',
+        };
+        setAppLinks(nextLinks);
+        setSavedAppLinks(nextLinks);
+        showToast('移动端应用关联配置已保存');
+      } else {
+        showToast(data.error || '保存移动端应用关联配置失败', 'error');
+      }
+    } catch {
+      showToast('保存移动端应用关联配置失败', 'error');
+    } finally {
+      setSavingAppLinks(false);
     }
   };
 
   const handleSaveAppLinks = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (appLinksLoadError) return;
     const trimmedAssetLinks = appLinks.assetlinks_json.trim();
     const trimmedAASA = appLinks.apple_app_site_association.trim();
 
@@ -563,35 +628,30 @@ export default function AdminSettingsPage() {
       }
     }
 
-    try {
-      setSavingAppLinks(true);
-      const res = await fetch('/api/admin/app-links', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({
-          assetlinks_json: trimmedAssetLinks,
-          apple_app_site_association: trimmedAASA,
-        }),
+    const clearingAssetLinks = Boolean(savedAppLinks.assetlinks_json.trim()) && !trimmedAssetLinks;
+    const clearingAASA = Boolean(savedAppLinks.apple_app_site_association.trim()) && !trimmedAASA;
+    if (clearingAssetLinks || clearingAASA) {
+      const targets = [
+        clearingAssetLinks ? 'Android assetlinks.json' : '',
+        clearingAASA ? 'iOS apple-app-site-association' : '',
+      ].filter(Boolean);
+      setDangerConfirm({
+        open: true,
+        title: '确认清空应用关联配置',
+        message: `您正在清空 ${targets.join(' 与 ')}，保存后对应移动端深链与 Passkey 域名关联校验将立即停用，确定继续吗？`,
+        confirmLabel: '确认清空并保存',
+        onConfirm: () => {
+          setDangerConfirm((prev) => ({ ...prev, open: false }));
+          void commitSaveAppLinks(trimmedAssetLinks, trimmedAASA);
+        },
       });
-      const data = await res.json();
-      if (res.ok) {
-        setAppLinks({
-          assetlinks_json: data.assetlinks_json || '',
-          apple_app_site_association: data.apple_app_site_association || '',
-        });
-        showToast('移动端应用关联配置已保存');
-      } else {
-        showToast(data.error || '保存移动端应用关联配置失败', 'error');
-      }
-    } catch {
-      showToast('保存移动端应用关联配置失败', 'error');
-    } finally {
-      setSavingAppLinks(false);
+      return;
     }
+
+    await commitSaveAppLinks(trimmedAssetLinks, trimmedAASA);
   };
 
-  const fetchVerifications = async () => {
+  const fetchVerifications = useCallback(async () => {
     try {
       setLoadingVerifications(true);
       const res = await fetch('/api/admin/domain-verifications', { credentials: 'include' });
@@ -606,7 +666,7 @@ export default function AdminSettingsPage() {
     } finally {
       setLoadingVerifications(false);
     }
-  };
+  }, [showToast]);
 
   const handleSaveVerification = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -672,6 +732,10 @@ export default function AdminSettingsPage() {
   const [systemSettings, setSystemSettings] = useState<Record<string, string>>(
     () => initialSys || { session_expiry: '168h' },
   );
+  const [savedSystemSettings, setSavedSystemSettings] = useState<Record<string, string>>(
+    () => initialSys || { session_expiry: '168h' },
+  );
+  const [settingsLoadError, setSettingsLoadError] = useState('');
   // 全局小程序 AppSecret 的输入框内容：后端只回传掩码，因此输入值必须由前端独立持有，
   // 提交时留空即表示「不修改」，避免把掩码写回数据库。
   const [miniappSecretInput, setMiniappSecretInput] = useState('');
@@ -712,29 +776,75 @@ export default function AdminSettingsPage() {
   const fetchSystemSettings = useCallback(async () => {
     try {
       setLoadingSettings(true);
+      setSettingsLoadError('');
       const res = await fetch('/api/admin/system-settings', { credentials: 'include' });
       if (res.ok) {
         const data = await res.json();
         setSystemSettings(data);
+        setSavedSystemSettings(data);
         const expiry = data.session_expiry || '168h';
         if (['12h', '24h', '72h', '168h', '720h'].includes(expiry)) {
           setExpiryOption(expiry);
+          setCustomExpiry('');
         } else {
           setExpiryOption('custom');
           setCustomExpiry(expiry);
         }
       } else {
+        setSettingsLoadError('获取系统设置失败，已禁用保存按钮以防空默认值覆盖线上配置');
         showToast('获取系统设置失败', 'error');
       }
     } catch {
+      setSettingsLoadError('网络异常，无法获取系统设置，已禁用保存按钮以防覆盖线上配置');
       showToast('获取系统设置失败', 'error');
     } finally {
       setLoadingSettings(false);
     }
   }, [showToast]);
 
+  const commitSaveSystemSettings = async (payload: Record<string, string>, tab: SettingTab) => {
+    try {
+      setSavingSettings(true);
+      const res = await fetch('/api/admin/system-settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        credentials: 'include',
+      });
+
+      if (res.ok) {
+        let msg = '系统设置保存成功';
+        if (tab === 'security') msg = '会话与安全设置保存成功';
+        else if (tab === 'smtp') msg = '邮件服务设置保存成功';
+        else if (tab === 'sms') msg = '短信服务设置保存成功';
+        else if (tab === 'miniapp') msg = '微信小程序设置保存成功';
+        else if (tab === 'paygate') msg = '支付网关 (PayGate) 设置保存成功';
+        showToast(msg);
+        const data = await res.json();
+        setSystemSettings((prev) => ({ ...prev, ...data }));
+        setSavedSystemSettings((prev) => ({ ...prev, ...data }));
+        if (tab === 'miniapp') setMiniappSecretInput('');
+        if (tab === 'paygate') setPaygateSecretInput('');
+        if (tab === 'sms') setSmsSecretInput('');
+        if (tab === 'smtp') setSmtpPasswordInput('');
+        if (tab === 'security') {
+          setTurnstileSecretInput('');
+          invalidateCaptchaConfigCache();
+        }
+      } else {
+        const data = await res.json();
+        showToast(data.error || '保存系统设置失败', 'error');
+      }
+    } catch {
+      showToast('保存系统设置失败', 'error');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
   const handleSaveSystemSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (settingsLoadError) return;
     const payload: Record<string, string> = {};
 
     if (activeTab === 'security') {
@@ -772,6 +882,36 @@ export default function AdminSettingsPage() {
       const tsSecretTrimmed = turnstileSecretInput.trim();
       if (tsSecretTrimmed) {
         payload.turnstile_secret_key = tsSecretTrimmed;
+      }
+
+      const warnings: string[] = [];
+      if (payload.force_2fa_all === 'true' && savedSystemSettings.force_2fa_all !== 'true') {
+        warnings.push('开启「全员强制两步验证」后，未绑定 2FA 的用户在下次登录时将被强制引导绑定。');
+      }
+      if (
+        payload.frontend_url !== undefined &&
+        payload.frontend_url.trim() !== (savedSystemSettings.frontend_url || '').trim()
+      ) {
+        warnings.push(`变更「门户前端基准地址」为「${payload.frontend_url.trim() || '空'}」可能影响 OAuth 回调与邮件跳转链接。`);
+      }
+      if (
+        payload.allow_dynamic_registration === 'true' &&
+        savedSystemSettings.allow_dynamic_registration !== 'true'
+      ) {
+        warnings.push('开启「允许动态客户端注册」后，外部请求可按策略自动注册临时客户端。');
+      }
+      if (warnings.length > 0) {
+        setDangerConfirm({
+          open: true,
+          title: '高危安全策略变更确认',
+          message: warnings.join(' '),
+          confirmLabel: '确认并保存',
+          onConfirm: () => {
+            setDangerConfirm((prev) => ({ ...prev, open: false }));
+            void commitSaveSystemSettings(payload, activeTab);
+          },
+        });
+        return;
       }
     } else if (activeTab === 'smtp') {
       const smtpKeys = [
@@ -825,42 +965,7 @@ export default function AdminSettingsPage() {
       }
     }
 
-    try {
-      setSavingSettings(true);
-      const res = await fetch('/api/admin/system-settings', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        credentials: 'include',
-      });
-
-      if (res.ok) {
-        let msg = '系统设置保存成功';
-        if (activeTab === 'security') msg = '会话与安全设置保存成功';
-        else if (activeTab === 'smtp') msg = '邮件服务设置保存成功';
-        else if (activeTab === 'sms') msg = '短信服务设置保存成功';
-        else if (activeTab === 'miniapp') msg = '微信小程序设置保存成功';
-        else if (activeTab === 'paygate') msg = '支付网关 (PayGate) 设置保存成功';
-        showToast(msg);
-        const data = await res.json();
-        setSystemSettings((prev) => ({ ...prev, ...data }));
-        if (activeTab === 'miniapp') setMiniappSecretInput('');
-        if (activeTab === 'paygate') setPaygateSecretInput('');
-        if (activeTab === 'sms') setSmsSecretInput('');
-        if (activeTab === 'smtp') setSmtpPasswordInput('');
-        if (activeTab === 'security') {
-          setTurnstileSecretInput('');
-          invalidateCaptchaConfigCache();
-        }
-      } else {
-        const data = await res.json();
-        showToast(data.error || '保存系统设置失败', 'error');
-      }
-    } catch {
-      showToast('保存系统设置失败', 'error');
-    } finally {
-      setSavingSettings(false);
-    }
+    await commitSaveSystemSettings(payload, activeTab);
   };
 
   // File Upload states
@@ -923,13 +1028,131 @@ export default function AdminSettingsPage() {
     }
   }, [router, showToast]);
 
+  const isCurrentTabDirty = useMemo(() => {
+    const eq = (a?: string, b?: string) => (a ?? '') === (b ?? '');
+    if (activeTab === 'security') {
+      const currentExpiry = expiryOption === 'custom' ? customExpiry.trim() : expiryOption;
+      if (currentExpiry !== (savedSystemSettings.session_expiry || '168h')) return true;
+      if (turnstileSecretInput.trim()) return true;
+      const keys = [
+        'auto_consent',
+        'force_2fa_all',
+        'force_2fa_admin',
+        'allow_dynamic_registration',
+        'pkce_method_policy',
+        'frontend_url',
+        'jwt_expiry',
+        'additional_cors_origins',
+        'max_user_sessions',
+        'rate_limit_auth',
+        'rate_limit_code',
+        'rate_limit_general',
+        'adaptive_risk_mode',
+        'auth_timing_floor_ms',
+        'turnstile_mode',
+        'turnstile_appearance',
+        'turnstile_site_key',
+        'turnstile_hostnames',
+      ];
+      return keys.some((k) => !eq(systemSettings[k], savedSystemSettings[k]));
+    }
+    if (activeTab === 'smtp') {
+      if (smtpPasswordInput.trim()) return true;
+      const keys = [
+        'email_provider',
+        'smtp_host',
+        'smtp_port',
+        'smtp_username',
+        'smtp_from',
+        'smtp_from_name',
+        'smtp_helo_host',
+        'smtp_logo_url',
+      ];
+      return keys.some((k) => !eq(systemSettings[k], savedSystemSettings[k]));
+    }
+    if (activeTab === 'sms') {
+      if (smsSecretInput.trim()) return true;
+      const keys = [
+        'sms_provider',
+        'sms_access_key',
+        'sms_sign_name',
+        'sms_template_code',
+        'sms_pnvs_scheme_name',
+        'sms_code_expire_minutes',
+        'sms_template_param',
+      ];
+      return keys.some((k) => !eq(systemSettings[k], savedSystemSettings[k]));
+    }
+    if (activeTab === 'miniapp') {
+      return Boolean(miniappSecretInput.trim()) || !eq(systemSettings.wechat_miniapp_app_id, savedSystemSettings.wechat_miniapp_app_id);
+    }
+    if (activeTab === 'paygate') {
+      return (
+        Boolean(paygateSecretInput.trim()) ||
+        !eq(systemSettings.paygate_enabled, savedSystemSettings.paygate_enabled) ||
+        !eq(systemSettings.paygate_base_url, savedSystemSettings.paygate_base_url)
+      );
+    }
+    if (activeTab === 'verifications') {
+      return (
+        appLinks.assetlinks_json !== savedAppLinks.assetlinks_json ||
+        appLinks.apple_app_site_association !== savedAppLinks.apple_app_site_association
+      );
+    }
+    return false;
+  }, [
+    activeTab,
+    appLinks,
+    customExpiry,
+    expiryOption,
+    miniappSecretInput,
+    paygateSecretInput,
+    savedAppLinks,
+    savedSystemSettings,
+    smsSecretInput,
+    smtpPasswordInput,
+    systemSettings,
+    turnstileSecretInput,
+  ]);
+
+  useEffect(() => {
+    if (!isCurrentTabDirty) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isCurrentTabDirty]);
+
+  const applyTabChange = useCallback(
+    (newTab: SettingTab) => {
+      setActiveTab(newTab);
+      const nextParams = new URLSearchParams(searchParams.toString());
+      nextParams.set('tab', newTab);
+      router.replace(`/admin/settings?${nextParams.toString()}`, { scroll: false });
+      if (newTab === 'security' || newTab === 'smtp' || newTab === 'sms' || newTab === 'miniapp' || newTab === 'paygate') {
+        void fetchSystemSettings();
+      } else if (newTab === 'verifications') {
+        void fetchVerifications();
+        void fetchAppLinks();
+      }
+    },
+    [fetchAppLinks, fetchSystemSettings, fetchVerifications, router, searchParams],
+  );
+
   useEffect(() => {
     const timer = setTimeout(() => {
       void fetchConfigs();
       void fetchSystemSettings();
+      if (activeTab === 'verifications') {
+        void fetchVerifications();
+        void fetchAppLinks();
+      }
     }, 0);
     return () => clearTimeout(timer);
-  }, [fetchConfigs, fetchSystemSettings]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetchConfigs, fetchSystemSettings, fetchAppLinks]);
 
   useEffect(() => {
     if (activeTab === 'ip2region') {
@@ -1058,7 +1281,7 @@ export default function AdminSettingsPage() {
   };
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-5" data-ptr-ignore="true">
       {/* Toast Notification */}
       {toast && (
         <Toast
@@ -1072,7 +1295,7 @@ export default function AdminSettingsPage() {
       <PageHeadPortal>
         <div className="pb-1">
           <div className="flex flex-wrap items-center gap-2">
-            <MobileBackButton />
+            <MobileBackButton href="/admin" />
             <h1 className="truncate text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
               系统策略与生态配置
             </h1>
@@ -1150,13 +1373,12 @@ export default function AdminSettingsPage() {
           ]}
           value={activeTab}
           onChange={(newTab) => {
-            setActiveTab(newTab);
-            if (newTab === 'security' || newTab === 'smtp' || newTab === 'sms' || newTab === 'miniapp' || newTab === 'paygate') {
-              fetchSystemSettings();
-            } else if (newTab === 'verifications') {
-              fetchVerifications();
-              fetchAppLinks();
+            if (newTab === activeTab) return;
+            if (isCurrentTabDirty) {
+              setPendingTab(newTab);
+              return;
             }
+            applyTabChange(newTab);
           }}
         />
       </div>
@@ -1509,7 +1731,7 @@ export default function AdminSettingsPage() {
                   <VerificationListItem
                     key={item.filename}
                     item={item}
-                    onTest={() => window.open(`/${item.filename}`, '_blank')}
+                    onTest={() => window.open(`/${item.filename}`, '_blank', 'noopener,noreferrer')}
                     onEdit={() => {
                       setIsEditingVerify(true);
                       setVerifyForm({ filename: item.filename, content: item.content });
@@ -1572,7 +1794,7 @@ export default function AdminSettingsPage() {
                         variant="secondary"
                         size="sm"
                         icon={<Icon icon="lucide:external-link" width={13} height={13} />}
-                        onClick={() => window.open('/.well-known/assetlinks.json', '_blank')}
+                        onClick={() => window.open('/.well-known/assetlinks.json', '_blank', 'noopener,noreferrer')}
                       >
                         测试访问
                       </Button>
@@ -1624,7 +1846,7 @@ export default function AdminSettingsPage() {
                         variant="secondary"
                         size="sm"
                         icon={<Icon icon="lucide:external-link" width={13} height={13} />}
-                        onClick={() => window.open('/.well-known/apple-app-site-association', '_blank')}
+                        onClick={() => window.open('/.well-known/apple-app-site-association', '_blank', 'noopener,noreferrer')}
                       >
                         测试访问
                       </Button>
@@ -1645,10 +1867,26 @@ export default function AdminSettingsPage() {
                 </div>
 
                 <div className="flex justify-end">
-                  <Button variant="primary" type="submit" loading={savingAppLinks}>
+                  <Button
+                    variant="primary"
+                    type="submit"
+                    loading={savingAppLinks}
+                    disabled={savingAppLinks || Boolean(appLinksLoadError)}
+                  >
                     保存应用关联配置
                   </Button>
                 </div>
+                {appLinksLoadError && (
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--rad-sm)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[12.5px] text-[var(--err)]"
+                  >
+                    <span>{appLinksLoadError}</span>
+                    <Button type="button" variant="secondary" size="sm" onClick={() => void fetchAppLinks()}>
+                      重试加载
+                    </Button>
+                  </div>
+                )}
               </form>
             )}
           </Card>
@@ -1938,6 +2176,8 @@ export default function AdminSettingsPage() {
 
                 <div className="grid grid-cols-1 gap-4 @lg:grid-cols-3">
                   <Input
+                    type="number"
+                    min={1}
                     label="身份认证限流 (每分钟上限)"
                     placeholder="默认 20"
                     value={systemSettings.rate_limit_auth || ''}
@@ -1946,6 +2186,8 @@ export default function AdminSettingsPage() {
                     required
                   />
                   <Input
+                    type="number"
+                    min={1}
                     label="验证码发送限流 (每分钟上限)"
                     placeholder="默认 5"
                     value={systemSettings.rate_limit_code || ''}
@@ -1954,6 +2196,8 @@ export default function AdminSettingsPage() {
                     required
                   />
                   <Input
+                    type="number"
+                    min={1}
                     label="通用 API 限流 (每分钟上限)"
                     placeholder="默认 60"
                     value={systemSettings.rate_limit_general || ''}
@@ -2185,8 +2429,24 @@ export default function AdminSettingsPage() {
               </Card>
 
               {/* Submit Button */}
+              {settingsLoadError && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--rad-sm)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[12.5px] text-[var(--err)]"
+                >
+                  <span>{settingsLoadError}</span>
+                  <Button type="button" variant="secondary" size="sm" onClick={() => void fetchSystemSettings()}>
+                    重试加载
+                  </Button>
+                </div>
+              )}
               <div className="flex justify-end">
-                <Button variant="primary" type="submit" loading={savingSettings}>
+                <Button
+                  variant="primary"
+                  type="submit"
+                  loading={savingSettings}
+                  disabled={savingSettings || Boolean(settingsLoadError)}
+                >
                   保存会话与安全设置
                 </Button>
               </div>
@@ -2326,7 +2586,7 @@ export default function AdminSettingsPage() {
                           />
                           <Input
                             label="发件人显示名称 (From Name，可选)"
-                            placeholder="例如：蒜香飞行矮堇瓜"
+                            placeholder="例如：我的应用"
                             value={systemSettings.smtp_from_name || ''}
                             onChange={(e) => setSystemSettings((prev) => ({ ...prev, smtp_from_name: e.target.value }))}
                             autoComplete="off"
@@ -2355,8 +2615,24 @@ export default function AdminSettingsPage() {
                     </Collapsible>
                   </Card>
 
+                  {settingsLoadError && (
+                    <div
+                      role="alert"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--rad-sm)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[12.5px] text-[var(--err)]"
+                    >
+                      <span>{settingsLoadError}</span>
+                      <Button type="button" variant="secondary" size="sm" onClick={() => void fetchSystemSettings()}>
+                        重试加载
+                      </Button>
+                    </div>
+                  )}
                   <div className="flex justify-end">
-                    <Button variant="primary" type="submit" loading={savingSettings}>
+                    <Button
+                      variant="primary"
+                      type="submit"
+                      loading={savingSettings}
+                      disabled={savingSettings || Boolean(settingsLoadError)}
+                    >
                       保存邮件设置
                     </Button>
                   </div>
@@ -2606,7 +2882,7 @@ export default function AdminSettingsPage() {
                         <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
                           <Input
                             label="短信签名 (Sign Name)"
-                            placeholder={isPnvs ? '例如：恒创联众（系统赠送或自定义签名）' : '例如：蒜香飞行矮堇瓜'}
+                            placeholder={isPnvs ? '例如：应用签名（系统赠送或自定义签名）' : '例如：我的应用'}
                             value={systemSettings.sms_sign_name || ''}
                             onChange={(e) => setSystemSettings((prev) => ({ ...prev, sms_sign_name: e.target.value }))}
                             autoComplete="off"
@@ -2749,8 +3025,24 @@ export default function AdminSettingsPage() {
                     </Collapsible>
                   </Card>
 
+                  {settingsLoadError && (
+                    <div
+                      role="alert"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--rad-sm)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[12.5px] text-[var(--err)]"
+                    >
+                      <span>{settingsLoadError}</span>
+                      <Button type="button" variant="secondary" size="sm" onClick={() => void fetchSystemSettings()}>
+                        重试加载
+                      </Button>
+                    </div>
+                  )}
                   <div className="flex justify-end">
-                    <Button variant="primary" type="submit" loading={savingSettings}>
+                    <Button
+                      variant="primary"
+                      type="submit"
+                      loading={savingSettings}
+                      disabled={savingSettings || Boolean(settingsLoadError)}
+                    >
                       保存短信设置
                     </Button>
                   </div>
@@ -2770,7 +3062,7 @@ export default function AdminSettingsPage() {
                       <div className="min-w-0 flex-1">
                         <Input
                           label="测试接收手机号"
-                          placeholder="请输入 11 位中国大陆手机号，例如：18179870149"
+                          placeholder="请输入 11 位中国大陆手机号，例如：13800138000"
                           value={testSmsPhone}
                           onChange={(e) => setTestSmsPhone(e.target.value)}
                           autoComplete="off"
@@ -2862,8 +3154,24 @@ export default function AdminSettingsPage() {
                 </p>
               </Card>
 
+              {settingsLoadError && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--rad-sm)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[12.5px] text-[var(--err)]"
+                >
+                  <span>{settingsLoadError}</span>
+                  <Button type="button" variant="secondary" size="sm" onClick={() => void fetchSystemSettings()}>
+                    重试加载
+                  </Button>
+                </div>
+              )}
               <div className="flex justify-end">
-                <Button variant="primary" type="submit" loading={savingSettings}>
+                <Button
+                  variant="primary"
+                  type="submit"
+                  loading={savingSettings}
+                  disabled={savingSettings || Boolean(settingsLoadError)}
+                >
                   保存微信小程序设置
                 </Button>
               </div>
@@ -2929,8 +3237,24 @@ export default function AdminSettingsPage() {
                 </p>
               </Card>
 
+              {settingsLoadError && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--rad-sm)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[12.5px] text-[var(--err)]"
+                >
+                  <span>{settingsLoadError}</span>
+                  <Button type="button" variant="secondary" size="sm" onClick={() => void fetchSystemSettings()}>
+                    重试加载
+                  </Button>
+                </div>
+              )}
               <div className="flex justify-end">
-                <Button variant="primary" type="submit" loading={savingSettings}>
+                <Button
+                  variant="primary"
+                  type="submit"
+                  loading={savingSettings}
+                  disabled={savingSettings || Boolean(settingsLoadError)}
+                >
                   保存支付网关设置
                 </Button>
               </div>
@@ -3233,6 +3557,40 @@ export default function AdminSettingsPage() {
         confirmVariant="danger"
         loading={deletingVerifyFile}
       />
+
+      {/* 未保存修改切 Tab 确认框 */}
+      <ConfirmDialog
+        open={Boolean(pendingTab)}
+        onClose={() => setPendingTab(null)}
+        title="放弃未保存的更改？"
+        message="当前标签页存在未保存的配置修改，切换标签页后这些改动将会丢失。"
+        onConfirm={() => {
+          const next = pendingTab;
+          setPendingTab(null);
+          if (next) applyTabChange(next);
+        }}
+        confirmLabel="放弃并切换"
+        confirmVariant="danger"
+      />
+
+      {/* 高危设置变更二次确认框 */}
+      <ConfirmDialog
+        open={dangerConfirm.open}
+        onClose={() => setDangerConfirm((prev) => ({ ...prev, open: false }))}
+        title={dangerConfirm.title}
+        message={dangerConfirm.message}
+        onConfirm={dangerConfirm.onConfirm}
+        confirmLabel={dangerConfirm.confirmLabel}
+        confirmVariant="danger"
+      />
     </div>
+  );
+}
+
+export default function AdminSettingsPage() {
+  return (
+    <Suspense fallback={<SettingsFormSkeleton fields={4} />}>
+      <AdminSettingsContent />
+    </Suspense>
   );
 }

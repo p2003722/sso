@@ -225,7 +225,7 @@ func (h *AuthHandler) ConsumeLoginRelay(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	accessToken, err := h.tokenService.GenerateAccessToken(user, session.TokenHash, "")
+	accessToken, err := h.tokenService.GenerateAccessToken(user, session.ID, "")
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "生成访问凭证失败"})
 		return

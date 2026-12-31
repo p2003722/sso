@@ -83,6 +83,14 @@ describe('social-auth-bridge 回调解析与去重总线', () => {
       type: 'navigate',
       href: '/2fa?user_id=u1&temp_token=t1&redirect=%2Fhome',
     });
+    expect(
+      resolveSocialCallbackAction(
+        new URLSearchParams('status=2fa&user_id=u1&temp_token=t1&add_account=1&redirect=%2Forders'),
+      ),
+    ).toEqual({
+      type: 'navigate',
+      href: '/2fa?user_id=u1&temp_token=t1&redirect=%2Forders&add_account=1',
+    });
     expect(resolveSocialCallbackAction(new URLSearchParams('error=%E6%8E%88%E6%9D%83%E5%A4%B1%E8%B4%A5'))).toEqual({
       type: 'error',
       error: '授权失败',

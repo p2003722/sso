@@ -41,6 +41,42 @@ function isWhitelisted(pathname: string): boolean {
   return false;
 }
 
+// 公开鉴权端点：返回 401 表示凭证错误而非会话过期，不触发全局跳登录
+const AUTH_EXEMPT_401_PATHS = [
+  '/api/auth/login',
+  '/api/auth/login/code',
+  '/api/auth/register',
+  '/api/auth/identify',
+  '/api/auth/forgot-password',
+  '/api/auth/reset-password',
+  '/api/auth/send-code',
+  '/api/auth/recover-account',
+  '/api/auth/2fa/',
+  '/api/auth/passkey/login',
+  '/api/auth/relay/',
+  '/api/auth/accounts',
+  '/api/auth/me',
+  '/api/auth/logout',
+  '/api/social/bind-',
+  '/api/social/temp-info',
+];
+
+let sessionExpiredLockAt = 0;
+
+function isExemptFromGlobal401(pathname: string): boolean {
+  return AUTH_EXEMPT_401_PATHS.some((prefix) => pathname === prefix || pathname.startsWith(prefix));
+}
+
+function maybeNotifySessionExpired(pathname: string, status: number) {
+  if (status !== 401 || typeof window === 'undefined') return;
+  if (isExemptFromGlobal401(pathname)) return;
+  const now = Date.now();
+  // 单飞防重（3 秒内仅派发一次）
+  if (now - sessionExpiredLockAt < 3000) return;
+  sessionExpiredLockAt = now;
+  window.dispatchEvent(new CustomEvent('sso:session-expired', { detail: { pathname } }));
+}
+
 let isInitialized = false;
 
 export function setupFetchInterceptor() {
@@ -141,7 +177,9 @@ export function setupFetchInterceptor() {
             headers,
           };
 
-          return originalFetch.call(this, input, newInit);
+          const response = await originalFetch.call(this, input, newInit);
+          maybeNotifySessionExpired(pathname, response.status);
+          return response;
         }
       }
     } catch (e) {

@@ -71,7 +71,7 @@ func TestSessionIPHistory(t *testing.T) {
 	}
 
 	// 5. Test ValidateSession with SAME IP (1.1.1.1)
-	rawToken := session.TokenHash
+	rawToken := session.RawToken
 	_, _, _, err = authService.ValidateSession(rawToken, "1.1.1.1", "")
 	if err != nil {
 		t.Fatalf("Failed to validate session: %v", err)

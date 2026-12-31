@@ -29,6 +29,9 @@ func setupCleanupTestDB(t *testing.T) *gorm.DB {
 		&database.Consent{},
 		&database.UserPasskey{},
 		&database.PasswordResetToken{},
+		&database.PasswordHistory{},
+		&database.DeviceCode{},
+		&database.AgentDelegation{},
 		&database.LoginRelay{},
 	); err != nil {
 		t.Fatalf("migrate: %v", err)

@@ -159,7 +159,7 @@ func TestDelegation_HappyPath(t *testing.T) {
 	app := agentTestApp(db, t)
 	user := agentTestUser(db, t)
 
-	d, code, err := svc.CreateDelegationRequest(app, user.Email, "", "代付订单 #123", "payment.execute")
+	d, code, err := svc.CreateDelegationRequest(app, user.ID, user.Email, "", "代付订单 #123", "payment.execute")
 	if err != nil {
 		t.Fatalf("创建委托失败: %v", err)
 	}
@@ -202,7 +202,7 @@ func TestDelegation_ConfirmCodeBruteForceLimit(t *testing.T) {
 	app := agentTestApp(db, t)
 	user := agentTestUser(db, t)
 
-	d, _, _ := svc.CreateDelegationRequest(app, user.Email, "", "test", "")
+	d, _, _ := svc.CreateDelegationRequest(app, user.ID, user.Email, "", "test", "")
 	for i := 0; i < 5; i++ {
 		_ = svc.ConfirmDelegation(d.ID, user.ID, "123456")
 	}
@@ -219,15 +219,15 @@ func TestDelegation_DenyAndExpire(t *testing.T) {
 	app := agentTestApp(db, t)
 	user := agentTestUser(db, t)
 
-	d, _, _ := svc.CreateDelegationRequest(app, user.Email, "", "test", "")
-	if err := svc.DenyDelegation(d.ID); err != nil {
+	d, _, _ := svc.CreateDelegationRequest(app, user.ID, user.Email, "", "test", "")
+	if err := svc.DenyDelegation(d.ID, user.ID); err != nil {
 		t.Fatalf("拒绝失败: %v", err)
 	}
 	if _, _, err := svc.PollDelegationToken(d.ID); err != ErrDelegationDenied {
 		t.Fatalf("拒绝后轮询应返回 denied，实际: %v", err)
 	}
 
-	d2, _, _ := svc.CreateDelegationRequest(app, user.Email, "", "test2", "")
+	d2, _, _ := svc.CreateDelegationRequest(app, user.ID, user.Email, "", "test2", "")
 	db.Model(&database.AgentDelegation{}).Where("id = ?", d2.ID).
 		Update("expires_at", time.Now().Add(-time.Minute))
 	if _, _, err := svc.PollDelegationToken(d2.ID); err != ErrExpiredToken {

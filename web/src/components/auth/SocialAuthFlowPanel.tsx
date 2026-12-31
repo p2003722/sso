@@ -3,7 +3,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Icon } from '@iconify/react';
 import Button from '@/components/ui/Button';
-import Skeleton from '@/components/ui/Skeleton';
 import Spinner from '@/components/ui/Spinner';
 import { getSocialProviderDisplay } from '@/lib/social-providers';
 import { openCenteredSocialPopup } from '@/lib/social-auth-bridge';
@@ -320,7 +319,14 @@ export default function SocialAuthFlowPanel({
             }
             if (!tmpCode) return;
             onProgressStart?.();
-            window.location.assign(`${gotoUrl}&tmp_code=${encodeURIComponent(tmpCode)}`);
+            try {
+              const target = new URL(gotoUrl);
+              if (target.protocol !== 'https:' && target.protocol !== 'http:') return;
+              target.searchParams.set('tmp_code', tmpCode);
+              window.location.replace(target.toString());
+            } catch {
+              triggerSafeFallback('回调地址异常，正在跳转授权页面…');
+            }
           };
 
           window.addEventListener('message', handleFeishuMessage, false);
@@ -436,7 +442,7 @@ export default function SocialAuthFlowPanel({
                   embedReady ? 'opacity-0' : 'opacity-100',
                 )}
               >
-                <Skeleton className="h-[140px] w-[140px] rounded-[12px]" />
+                <div className="h-[140px] w-[140px] animate-pulse rounded-[12px] bg-[#eef2f6]" />
               </div>
 
               {targetProvider === 'wechat' && wechatIframeUrl ? (

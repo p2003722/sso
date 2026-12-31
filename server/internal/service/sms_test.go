@@ -315,3 +315,44 @@ func TestSendVerificationCodeRollbackOnGatewayError(t *testing.T) {
 		t.Fatalf("网关发送失败后应回滚验证码记录，实际残留 %d 条", count)
 	}
 }
+
+func TestSendVerificationCodeRejectsUnconfiguredProvider(t *testing.T) {
+	db := setupSMSTestDB(t)
+	svc := NewSMSService(db, config.SMSConfig{})
+
+	// 未配置短信服务商时不得回落到 LogSMSProvider 假报成功
+	if svc.IsConfigured() {
+		t.Fatal("未配置短信通道时期望 IsConfigured() 为 false")
+	}
+	err := svc.SendVerificationCode("18757597226", "sms_bind")
+	if err != ErrSMSNotConfigured {
+		t.Fatalf("期望返回 ErrSMSNotConfigured，实际: %v", err)
+	}
+
+	// 即使设为 aliyun_sms 但缺少签名/模板/密钥仍应拦截
+	db.Create(&database.SystemSetting{Key: SettingSMSProvider, Value: SMSProviderAliyunSMS})
+	db.Create(&database.SystemSetting{Key: SettingSMSAccessKey, Value: "ak-only"})
+	if err := svc.SendVerificationCode("18757597226", "sms_bind"); err != ErrSMSNotConfigured {
+		t.Fatalf("配置不完整时期望返回 ErrSMSNotConfigured，实际: %v", err)
+	}
+
+	var count int64
+	db.Model(&database.VerificationCode{}).Count(&count)
+	if count != 0 {
+		t.Fatalf("未配置通道时期望不写入验证码记录，实际写入 %d 条", count)
+	}
+}
+
+func TestSendVerificationCodeRejectsInvalidPhone(t *testing.T) {
+	db := setupSMSTestDB(t)
+	svc := NewSMSService(db, config.SMSConfig{})
+
+	if err := svc.SendVerificationCode("12345", "sms_bind"); err == nil {
+		t.Fatal("非法手机号应返回错误")
+	}
+	var count int64
+	db.Model(&database.VerificationCode{}).Count(&count)
+	if count != 0 {
+		t.Fatalf("非法手机号不应写入验证码记录，实际写入 %d 条", count)
+	}
+}

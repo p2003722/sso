@@ -219,7 +219,7 @@ func setFlowSessionCookie(w http.ResponseWriter, r *http.Request, db *gorm.DB, c
 		return
 	}
 	if session.SessionType == service.SessionTypeApp {
-		setAppAuthSessionCookie(w, r, session.TokenHash)
+		setAppAuthSessionCookie(w, r, session.RawToken)
 		return
 	}
 	rememberPortalSessionInSlots(w, r, db, cfg, session, portalExpiry)

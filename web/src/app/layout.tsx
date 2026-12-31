@@ -4,6 +4,7 @@ import { GeistMono } from 'geist/font/mono';
 import { AuthProvider } from '@/contexts/AuthContext';
 import ThemeScript from '@/components/ui/ThemeScript';
 import ClientInit from '@/components/ClientInit';
+import PullToRefresh from '@/components/ui/PullToRefresh';
 import { AppTooltipProvider } from '@/components/ui/Tooltip';
 import './globals.css';
 
@@ -13,10 +14,13 @@ export const metadata: Metadata = {
   icons: { icon: process.env.NEXT_PUBLIC_FAVICON_URL || '/favicon.svg' },
 };
 
-// 允许用户无障碍双指缩放；输入框移动端已采用 16px 字号避免 iOS 聚焦自动放大
+// 移动端强制锁定 1:1 视口禁止缩放（配合全局手势守卫与触屏 16px 输入兜底）
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
+  minimumScale: 1,
+  maximumScale: 1,
+  userScalable: false,
   viewportFit: 'cover',
   colorScheme: 'light dark',
 };
@@ -38,6 +42,7 @@ export default function RootLayout({
       </head>
       <body>
         <ClientInit />
+        <PullToRefresh />
         <AppTooltipProvider>
           <AuthProvider>{children}</AuthProvider>
         </AppTooltipProvider>

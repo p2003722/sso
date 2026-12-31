@@ -1194,13 +1194,26 @@ func (s *AuthService) ResetPassword(rawToken, newPassword, deviceID string) erro
 		return fmt.Errorf("hash password: %w", err)
 	}
 
-	// Update password and mark token as used in a transaction
+	// 查询并记录待吊销的既有会话，改密后统一吊销并触发 Back-channel SLO
+	var existingSessions []database.Session
+	_ = s.db.Select("id").Where("user_id = ?", resetToken.UserID).Find(&existingSessions).Error
+	revokedIDs := make([]string, 0, len(existingSessions))
+	for _, sess := range existingSessions {
+		revokedIDs = append(revokedIDs, sess.ID)
+	}
+
+	// Update password, clear temp security tokens, revoke sessions and mark token as used in a transaction
 	err = s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&database.User{}).Where("id = ?", resetToken.UserID).Updates(map[string]interface{}{
-			"password_hash":        string(hash),
-			"failed_login_attempts": 0,
-			"locked_until":          nil,
+			"password_hash":                   string(hash),
+			"failed_login_attempts":           0,
+			"locked_until":                    nil,
+			"security_verify_token":           "",
+			"security_verify_token_expires_at": nil,
 		}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", resetToken.UserID).Delete(&database.Session{}).Error; err != nil {
 			return err
 		}
 		return tx.Model(&resetToken).Update("used", true).Error
@@ -1209,6 +1222,7 @@ func (s *AuthService) ResetPassword(rawToken, newPassword, deviceID string) erro
 		return err
 	}
 
+	s.revokeEvictedSessions(revokedIDs)
 	// Save to password history
 	s.SavePasswordHistory(resetToken.UserID, string(hash))
 	return nil
@@ -2912,6 +2926,13 @@ func (s *AuthService) ResetPasswordWithAdminCode(identifier, rawCode, newPasswor
 		return "", fmt.Errorf("生成密码哈希失败: %w", err)
 	}
 
+	var existingSessions []database.Session
+	_ = s.db.Select("id").Where("user_id = ?", resetToken.UserID).Find(&existingSessions).Error
+	revokedIDs := make([]string, 0, len(existingSessions))
+	for _, sess := range existingSessions {
+		revokedIDs = append(revokedIDs, sess.ID)
+	}
+
 	err = s.db.Transaction(func(tx *gorm.DB) error {
 		res := tx.Model(&database.PasswordResetToken{}).
 			Where("id = ? AND used = ?", resetToken.ID, false).
@@ -2929,6 +2950,8 @@ func (s *AuthService) ResetPasswordWithAdminCode(identifier, rawCode, newPasswor
 			"locked_until":                         nil,
 			"password_reset_temp_token":            "",
 			"password_reset_temp_token_expires_at": nil,
+			"security_verify_token":                "",
+			"security_verify_token_expires_at":     nil,
 		}).Error; err != nil {
 			return err
 		}
@@ -2939,6 +2962,7 @@ func (s *AuthService) ResetPasswordWithAdminCode(identifier, rawCode, newPasswor
 		return "", err
 	}
 
+	s.revokeEvictedSessions(revokedIDs)
 	s.clearAdminResetCodeFail(resetToken.ID)
 	s.SavePasswordHistory(resetToken.UserID, string(hash))
 	return resetToken.UserID, nil

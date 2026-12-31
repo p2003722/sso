@@ -1,11 +1,10 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import { formatUA } from '@/lib/utils';
 import Button from '@/components/ui/Button';
-import Badge, { type BadgeVariant } from '@/components/ui/Badge';
+import Badge from '@/components/ui/Badge';
 import TableSkeleton from '@/components/skeleton/TableSkeleton';
 import Pagination from '@/components/ui/Pagination';
 import EmptyState from '@/components/ui/EmptyState';
@@ -13,7 +12,7 @@ import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContex
 import MobileBackButton from '@/components/layout/MobileBackButton';
 import { InfoModule, LinksModule } from '@/components/layout/modules';
 import AuditLogDetailModal from '@/components/audit/AuditLogDetailModal';
-import { formatAuditActionLabel } from '@/lib/audit-labels';
+import { formatAuditActionLabel, getAuditActionBadge } from '@/lib/audit-labels';
 import { peekPrefetched } from '@/lib/prefetch-pool';
 
 interface LogEntry {
@@ -25,81 +24,6 @@ interface LogEntry {
   metadata?: string;
   created_at: string;
 }
-
-const actionTypeBadge: Record<string, BadgeVariant> = {
-  login: 'success',
-  login_failed: 'error',
-  login_code: 'success',
-  logout: 'default',
-  register: 'primary',
-  social_login: 'success',
-  social_link: 'primary',
-  social_unlink: 'warning',
-  app_create: 'primary',
-  app_update: 'default',
-  app_delete: 'error',
-  app_authorize: 'success',
-  app_login: 'success',
-  miniapp_auto_register: 'primary',
-  bind_phone_miniapp: 'primary',
-  update_app_miniapp_credentials: 'warning',
-  miniapp_login: 'success',
-  miniapp_authorize: 'success',
-  app_unauthorize: 'error',
-  user_enable: 'success',
-  user_disable: 'error',
-  upload_ip2region_db: 'warning',
-  admin_test_sms: 'default',
-  admin_test_smtp: 'default',
-  bind_email: 'primary',
-  unbind_email: 'error',
-  bind_phone: 'primary',
-  unbind_phone: 'error',
-  update_password: 'warning',
-  cancel_account: 'error',
-  recover_account: 'success',
-  update_system_settings: 'warning',
-  update_social_config: 'warning',
-  admin_unbind_social: 'error',
-  admin_unbind_email: 'error',
-  admin_unbind_phone: 'error',
-  admin_delete_user: 'error',
-  admin_reset_2fa: 'error',
-  login_2fa: 'success',
-  login_2fa_failed: 'error',
-  enable_2fa: 'success',
-  disable_2fa: 'error',
-  revoke_other_sessions: 'warning',
-  unbind_totp: 'error',
-  bind_passkey: 'primary',
-  login_passkey: 'success',
-  unbind_passkey: 'error',
-  security_verify_passkey: 'success',
-  login_2fa_passkey: 'success',
-  social_bind_passkey: 'success',
-  social_bind_exist: 'success',
-  social_bind_new: 'success',
-  admin_unbind_passkey: 'error',
-  admin_generate_password_reset_code: 'warning',
-  reset_password_by_admin_code: 'warning',
-  relay_login: 'success',
-  relay_login_approve: 'warning',
-  relay_login_deny: 'warning',
-  session_auto_revoke: 'warning',
-  session_browser_changed: 'warning',
-  device_flow_approve: 'success',
-  device_flow_deny: 'warning',
-  device_flow_token: 'success',
-  agent_delegation_request: 'primary',
-  agent_delegation_approve: 'success',
-  agent_delegation_deny: 'warning',
-  agent_delegation_consume: 'success',
-  ai_assistant_chat: 'default',
-  ai_assistant_disable_user: 'error',
-  ai_assistant_enable_user: 'success',
-  ai_assistant_revoke_sessions: 'warning',
-  dynamic_client_register: 'primary',
-};
 
 function formatActionLabel(log: LogEntry): string {
   let actionLabel = formatAuditActionLabel(log.action, log.metadata);
@@ -130,7 +54,6 @@ function formatActionLabel(log: LogEntry): string {
 }
 
 export default function LogsPage() {
-  const router = useRouter();
   const [initialLogsResp] = useState<{ logs?: LogEntry[]; total?: number } | null>(() =>
     peekPrefetched<{ logs?: LogEntry[]; total?: number }>('/api/user/logs?page=1&page_size=10'),
   );
@@ -157,7 +80,7 @@ export default function LogsPage() {
         setLogsTotal(data.total || 0);
         setLogsPage(page);
       } else if (res.status === 401) {
-        router.replace('/login?redirect=%2Flogs');
+        return;
       } else {
         setLogsError('加载安全日志失败，请稍后重试');
       }
@@ -179,6 +102,16 @@ export default function LogsPage() {
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    const onPullRefresh = (event: Event) => {
+      event.preventDefault();
+      const done = (event as CustomEvent<{ done?: () => void }>).detail?.done;
+      void fetchLogs(logsPage, pageSize).finally(() => done?.());
+    };
+    window.addEventListener('sso:pull-refresh', onPullRefresh);
+    return () => window.removeEventListener('sso:pull-refresh', onPullRefresh);
+  });
 
   if (loadingLogs && logs.length === 0) {
     return (
@@ -286,7 +219,7 @@ export default function LogsPage() {
                     className="cursor-pointer transition-colors hover:bg-[var(--bg-hover)]/50 focus-visible:bg-[var(--bg-hover)]/60 focus-visible:outline-none"
                   >
                     <td className="px-5 py-3.5 align-middle">
-                      <Badge variant={actionTypeBadge[log.action] || 'default'}>
+                      <Badge variant={getAuditActionBadge(log.action)}>
                         {formatActionLabel(log)}
                       </Badge>
                     </td>
@@ -329,7 +262,7 @@ export default function LogsPage() {
               >
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant={actionTypeBadge[log.action] || 'default'}>
+                    <Badge variant={getAuditActionBadge(log.action)}>
                       {formatActionLabel(log)}
                     </Badge>
                   </div>
@@ -372,7 +305,7 @@ export default function LogsPage() {
         open={Boolean(selectedLog)}
         onClose={() => setSelectedLog(null)}
         log={selectedLog}
-        badgeVariant={selectedLog ? actionTypeBadge[selectedLog.action] || 'default' : 'default'}
+        badgeVariant={selectedLog ? getAuditActionBadge(selectedLog.action) : 'default'}
         description={selectedLog ? formatActionLabel(selectedLog) : undefined}
         hideUserSection
       />

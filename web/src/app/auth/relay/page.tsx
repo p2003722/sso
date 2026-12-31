@@ -381,10 +381,11 @@ function RelayConfirmContent() {
               </p>
             </div>
             <div className="mt-auto flex justify-end pt-8">
-              <Link href="/login">
-                <Button variant="primary" shape="pill" className="h-10 min-w-[104px] px-6">
-                  返回登录页
-                </Button>
+              <Link
+                href="/login"
+                className="inline-flex h-10 min-w-[104px] items-center justify-center rounded-[var(--rad-pill)] bg-[var(--ink-btn)] px-6 text-[14px] font-medium text-[var(--on-ink-btn)] transition-colors hover:bg-[var(--accent-hover)]"
+              >
+                返回登录页
               </Link>
             </div>
           </div>
@@ -456,10 +457,11 @@ function RelayConfirmContent() {
               <p className="text-[14px] leading-relaxed text-[var(--ink-1)]">{bodyText}</p>
             </div>
             <div className="mt-auto flex justify-end pt-8">
-              <Link href="/">
-                <Button variant="secondary" shape="pill" className="h-10 min-w-[112px] px-6">
-                  返回账号中心
-                </Button>
+              <Link
+                href="/"
+                className="inline-flex h-10 min-w-[112px] items-center justify-center rounded-[var(--rad-pill)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-6 text-[14px] font-medium text-[var(--ink-1)] transition-colors hover:border-[var(--border-default)] hover:bg-[var(--bg-sunken)]"
+              >
+                返回账号中心
               </Link>
             </div>
           </div>
@@ -482,7 +484,7 @@ function RelayConfirmContent() {
           </h1>
           <p className="mt-4 max-w-[34ch] text-[15.5px] leading-[1.55] text-[var(--ink-1)]">
             {detail.status === 'awaiting_confirm'
-              ? '身份核验已完成，请仔细核对左侧来源设备信息并完成二次确认'
+              ? '身份核验已完成，请仔细核对下方来源设备信息并完成二次确认'
               : '请先验证您的身份，随后经二次确认即可放行原浏览器登录'}
           </p>
 

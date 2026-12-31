@@ -80,7 +80,7 @@ export function formatUA(ua: string): string {
   if (os === '未知系统') {
     return browser;
   }
-  return `${browser} on ${os}`;
+  return `${browser} · ${os}`;
 }
 
 /**
@@ -109,6 +109,31 @@ export function validateRedirect(redirect: string | null): string {
   }
 
   return redirect;
+}
+
+/**
+ * 从 URLSearchParams 统一安全读取 redirect / return_to / next 参数（仅允许合法同源相对路径，不强塞默认值）。
+ */
+export function getSafeRedirectParam(
+  searchParams: { get: (name: string) => string | null } | null | undefined,
+): string {
+  if (!searchParams) return '';
+  const raw = (
+    searchParams.get('redirect') ||
+    searchParams.get('return_to') ||
+    searchParams.get('next') ||
+    ''
+  ).trim();
+  if (!raw || /[\\\r\n\t\0]/.test(raw) || !raw.startsWith('/') || raw.startsWith('//')) {
+    return '';
+  }
+  try {
+    const parsed = new URL(raw, 'http://localhost');
+    if (parsed.origin !== 'http://localhost') return '';
+  } catch {
+    return '';
+  }
+  return raw;
 }
 
 /**

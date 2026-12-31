@@ -57,8 +57,8 @@ func setupTurnstileHandlerTestEnv(t *testing.T) (*AuthHandler, *AdminHandler, *g
 
 	ipSvc := service.NewIPService("", "")
 	authSvc := service.NewAuthService(db, time.Hour, ipSvc)
-	emailSvc := service.NewEmailService(db, config.SMTPConfig{})
-	smsSvc := service.NewSMSService(db, config.SMSConfig{})
+	emailSvc := service.NewEmailService(db, newMockSMTPConfig(t))
+	smsSvc := newMockSMSService(t, db)
 	tsSvc := service.NewTurnstileService(db, cfg.Turnstile, cfg.FrontendURL, true)
 	tsSvc.SetEncryptionKey(encKey)
 

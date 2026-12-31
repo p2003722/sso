@@ -70,6 +70,7 @@ type Session struct {
 	ClientID       string    `gorm:"type:varchar(100);default:'';index:idx_sessions_user_type_client,priority:3" json:"client_id"`
 	ClientPlatform string    `gorm:"type:varchar(32);default:''" json:"client_platform"`
 	TokenHash      string    `gorm:"uniqueIndex;type:varchar(255)" json:"-"`
+	RawToken       string    `gorm:"-" json:"-"`
 	IPAddress      string    `gorm:"type:varchar(45)" json:"ip_address"`
 	LastActiveIP   string    `gorm:"type:varchar(45)" json:"last_active_ip"`
 	UserAgent      string    `gorm:"type:text" json:"user_agent"`
@@ -113,6 +114,7 @@ type Application struct {
 	AppType               string    `gorm:"type:varchar(20);default:'universal'" json:"app_type"`
 	AllowAutoRegister     bool      `gorm:"column:allow_auto_register;default:false" json:"allow_auto_register"`
 	SessionMode           string    `gorm:"column:session_mode;type:varchar(16);default:'portal'" json:"session_mode"`
+	IsDynamic             bool      `gorm:"column:is_dynamic;default:false" json:"is_dynamic"`
 	MaxAppSessionsPerUser int       `gorm:"column:max_app_sessions_per_user;default:5" json:"max_app_sessions_per_user"`
 	AppSessionTTLHours    int       `gorm:"column:app_session_ttl_hours;default:0" json:"app_session_ttl_hours"`
 	// WechatMiniappAppID / WechatMiniappAppSecret 为 000020 时代的单组小程序凭据，

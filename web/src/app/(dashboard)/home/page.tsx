@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import { useAuth } from '@/hooks/useAuth';
 import Avatar from '@/components/ui/Avatar';
@@ -35,8 +34,9 @@ interface ProfileSummary {
 const QUICK_CHIPS = [
   { href: '/profile', label: '个人信息' },
   { href: '/security', label: '安全性与登录' },
-  { href: '/orders', label: '付款与订单' },
   { href: '/sessions', label: '设备与会话' },
+  { href: '/agent-delegations', label: 'Agent 委托' },
+  { href: '/orders', label: '付款与订单' },
   { href: '/logs', label: '安全日志' },
 ] as const;
 
@@ -49,7 +49,6 @@ const QUICK_CHIPS = [
  * - 唯一 1 张智能安全建议纯白卡片（未满分提示下一项待办；满分显示安全无虞）
  */
 export default function AccountHomePage() {
-  const router = useRouter();
   const { user, isAdmin, refreshUser } = useAuth();
   const userId = user?.id;
 
@@ -71,7 +70,6 @@ export default function AccountHomePage() {
         fetch('/api/user/passkeys', { credentials: 'include' }),
       ]);
       if (pRes.status === 401) {
-        router.replace('/login?redirect=%2Fhome');
         return;
       }
       let nextProfile: ProfileSummary | null = null;
@@ -96,13 +94,23 @@ export default function AccountHomePage() {
     } finally {
       setLoading(false);
     }
-  }, [router, userId]);
+  }, [userId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void fetchData();
     }, 0);
     return () => window.clearTimeout(timer);
+  }, [fetchData]);
+
+  useEffect(() => {
+    const onPullRefresh = (event: Event) => {
+      event.preventDefault();
+      const done = (event as CustomEvent<{ done?: () => void }>).detail?.done;
+      void fetchData().finally(() => done?.());
+    };
+    window.addEventListener('sso:pull-refresh', onPullRefresh);
+    return () => window.removeEventListener('sso:pull-refresh', onPullRefresh);
   }, [fetchData]);
 
   const handleAvatarFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -348,23 +356,7 @@ export default function AccountHomePage() {
           </div>
         )}
 
-        {/* 组 1：付款与订单（独立单卡） */}
-        <Link
-          href="/orders"
-          className="m3-seg-card flex items-center gap-4 px-4 py-3.5 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.99]"
-        >
-          <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#e9ddff] text-[#4f378b] dark:bg-[#4f378b] dark:text-[#e9ddff]">
-            <Icon icon="lucide:wallet" width={20} height={20} />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="text-[16px] font-medium leading-[1.35] text-[var(--ink-1)]">付款与订单</div>
-            <div className="mt-0.5 text-[13.5px] leading-[1.4] text-[var(--ink-2)]">
-              支付方式、交易单号与退款进度
-            </div>
-          </div>
-        </Link>
-
-        {/* 组 2：个人信息（独立单卡） */}
+        {/* 组 1：个人信息（独立单卡） */}
         <Link
           href="/profile"
           className="m3-seg-card flex items-center gap-4 px-4 py-3.5 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.99]"
@@ -380,7 +372,7 @@ export default function AccountHomePage() {
           </div>
         </Link>
 
-        {/* 组 3：安全、设备与关联应用（三连天蓝圆底微缝成组） */}
+        {/* 组 2：安全、设备与关联应用（三连天蓝圆底微缝成组） */}
         <div className="m3-seg-list">
           <Link
             href="/security"
@@ -426,7 +418,38 @@ export default function AccountHomePage() {
               </div>
             </div>
           </Link>
+
+          <Link
+            href="/agent-delegations"
+            className="m3-seg-item flex items-center gap-4 px-4 py-3.5 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.99]"
+          >
+            <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#e9ddff] text-[#21005d] dark:bg-[#4f378b] dark:text-[#e9ddff]">
+              <Icon icon="lucide:bot" width={20} height={20} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="text-[16px] font-medium leading-[1.35] text-[var(--ink-1)]">Agent 委托授权</div>
+              <div className="mt-0.5 text-[13.5px] leading-[1.4] text-[var(--ink-2)]">
+                查看并确认 AI Agent 发起的敏感操作委托
+              </div>
+            </div>
+          </Link>
         </div>
+
+        {/* 组 3：付款与订单（独立单卡） */}
+        <Link
+          href="/orders"
+          className="m3-seg-card flex items-center gap-4 px-4 py-3.5 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)]/45 active:scale-[0.99]"
+        >
+          <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#e9ddff] text-[#4f378b] dark:bg-[#4f378b] dark:text-[#e9ddff]">
+            <Icon icon="lucide:wallet" width={20} height={20} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="text-[16px] font-medium leading-[1.35] text-[var(--ink-1)]">付款与订单</div>
+            <div className="mt-0.5 text-[13.5px] leading-[1.4] text-[var(--ink-2)]">
+              支付方式、交易单号与退款进度
+            </div>
+          </div>
+        </Link>
 
         {/* 组 4：安全日志（独立单卡） */}
         <Link

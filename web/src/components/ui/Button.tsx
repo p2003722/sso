@@ -43,7 +43,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
     children,
     className,
     disabled,
-    type,
+    type = 'button',
     ...props
   },
   ref,

@@ -179,6 +179,9 @@ func (s *OAuthService) RegisterClientDynamic(meta DynamicClientMetadata) (*datab
 	if err != nil {
 		return nil, "", err
 	}
+	// 标记为 RFC 7591 动态注册客户端，避免其回调域自动进入全局中继或登出白名单
+	app.IsDynamic = true
+	_ = s.db.Model(app).Update("is_dynamic", true).Error
 	// 公开客户端（auth_method=none）不下发 secret：RFC 7591 语义下这类客户端
 	// 走 PKCE 而非凭证，返回明文 secret 会误导接入方以机密客户端方式集成。
 	// 库内哈希保留不影响鉴权（token 端点对公开客户端跳过 secret 校验）。

@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import { useAuth } from '@/hooks/useAuth';
 import Button from '@/components/ui/Button';
@@ -49,7 +48,6 @@ function isSafeHttpUrl(raw?: string): boolean {
 }
 
 export default function AuthorizedAppsPage() {
-  const router = useRouter();
   const { user } = useAuth();
   const userId = user?.id;
   const [initialCache] = useState<AuthorizedApp[] | null>(() =>
@@ -57,6 +55,7 @@ export default function AuthorizedAppsPage() {
   );
   const [apps, setApps] = useState<AuthorizedApp[]>(() => initialCache ?? []);
   const [loading, setLoading] = useState(() => !initialCache);
+  const [loadError, setLoadError] = useState('');
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [confirmModal, setConfirmModal] = useState<{
     open: boolean;
@@ -67,6 +66,7 @@ export default function AuthorizedAppsPage() {
   const pageSize = 5;
 
   const fetchApps = async () => {
+    setLoadError('');
     try {
       const res = await fetch('/api/user/consents', { credentials: 'include' });
       if (res.ok) {
@@ -75,10 +75,12 @@ export default function AuthorizedAppsPage() {
         setApps(list);
         writePageCache(userId, 'authorized-apps', list);
       } else if (res.status === 401) {
-        router.replace('/login?redirect=%2Fauthorized-apps');
+        return;
+      } else {
+        setLoadError('加载授权应用列表失败，请稍后重试');
       }
     } catch {
-      // ignore
+      setLoadError('网络异常，无法加载授权应用列表');
     } finally {
       setLoading(false);
     }
@@ -90,7 +92,17 @@ export default function AuthorizedAppsPage() {
     }, 0);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router]);
+  }, []);
+
+  useEffect(() => {
+    const onPullRefresh = (event: Event) => {
+      event.preventDefault();
+      const done = (event as CustomEvent<{ done?: () => void }>).detail?.done;
+      void fetchApps().finally(() => done?.());
+    };
+    window.addEventListener('sso:pull-refresh', onPullRefresh);
+    return () => window.removeEventListener('sso:pull-refresh', onPullRefresh);
+  });
 
   const handleRevokeClick = (app: AuthorizedApp) => {
     setConfirmModal({ open: true, appToRevoke: app });
@@ -164,6 +176,19 @@ export default function AuthorizedAppsPage() {
 
       {loading ? (
         <AppCardsSkeleton rows={3} />
+      ) : loadError && apps.length === 0 ? (
+        <Card padding="lg" className="anim-content-reveal">
+          <EmptyState
+            size="lg"
+            title="加载失败"
+            description={loadError}
+            action={
+              <Button variant="secondary" size="sm" onClick={() => void fetchApps()}>
+                重试
+              </Button>
+            }
+          />
+        </Card>
       ) : apps.length === 0 ? (
         <Card padding="lg" className="anim-content-reveal">
           <EmptyState
@@ -174,6 +199,17 @@ export default function AuthorizedAppsPage() {
         </Card>
       ) : (
         <>
+          {loadError && (
+            <div
+              role="alert"
+              className="mb-4 flex items-center justify-between gap-3 rounded-[var(--rad-md)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-4 py-3 text-[13px] text-[var(--err)]"
+            >
+              <span>{loadError}</span>
+              <Button variant="secondary" size="sm" onClick={() => void fetchApps()}>
+                重试
+              </Button>
+            </div>
+          )}
           <div
             className={
               initialCache

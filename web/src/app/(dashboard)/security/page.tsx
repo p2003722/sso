@@ -11,6 +11,8 @@ import Select from '@/components/ui/Select';
 import Toast from '@/components/ui/Toast';
 import SecuritySkeleton from '@/components/skeleton/SecuritySkeleton';
 import MobileBackButton from '@/components/layout/MobileBackButton';
+import { ModulesPortal, PageHeadPortal } from '@/components/layout/ModulesContext';
+import { InfoModule, LinksModule } from '@/components/layout/modules';
 import { formatAuditActionLabel } from '@/lib/audit-labels';
 import { readPageCache, writePageCache } from '@/lib/page-cache';
 import type { Passkey } from '@/types';
@@ -106,7 +108,6 @@ export default function SecurityPage() {
       const profileRes = await fetch('/api/user/profile', { credentials: 'include' });
       if (!profileRes.ok) {
         if (profileRes.status === 401) {
-          router.replace('/login?redirect=%2Fsecurity');
           return;
         }
         const errData = await profileRes.json().catch(() => ({}));
@@ -178,13 +179,23 @@ export default function SecurityPage() {
     } finally {
       setLoading(false);
     }
-  }, [router, userId, showToast]);
+  }, [userId, showToast]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void fetchData();
     }, 0);
     return () => window.clearTimeout(timer);
+  }, [fetchData]);
+
+  useEffect(() => {
+    const onPullRefresh = (event: Event) => {
+      event.preventDefault();
+      const done = (event as CustomEvent<{ done?: () => void }>).detail?.done;
+      void fetchData().finally(() => done?.());
+    };
+    window.addEventListener('sso:pull-refresh', onPullRefresh);
+    return () => window.removeEventListener('sso:pull-refresh', onPullRefresh);
   }, [fetchData]);
 
   const handleUpdateTwoFactorMode = async (mode: 'loose' | 'smart' | 'strict') => {
@@ -295,18 +306,56 @@ export default function SecurityPage() {
   const ringOffset = 113.1 * (1 - securityScore / 100);
 
   return (
-    <div className={initialCache ? 'mx-auto w-full max-w-[700px] pb-8 pt-2' : 'anim-content-reveal mx-auto w-full max-w-[700px] pb-8 pt-2'}>
+    <div className={initialCache ? 'flex w-full flex-col gap-5 pb-8' : 'anim-content-reveal flex w-full flex-col gap-5 pb-8'}>
       {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
 
-      <div className="flex items-center gap-2">
-        <MobileBackButton />
-        <h1 className="text-[clamp(24px,3vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
-          安全性与登录
-        </h1>
-      </div>
+      <PageHeadPortal>
+        <div className="pb-1">
+          <div className="flex items-center gap-2">
+            <MobileBackButton />
+            <h1 className="truncate text-[clamp(24px,2.6vw,30px)] font-normal leading-[1.25] tracking-normal text-[var(--ink-1)]">
+              安全性与登录
+            </h1>
+          </div>
+          <p className="mt-1 hidden text-[14px] text-[var(--ink-2)] md:block">
+            管理密码、两步验证、通行密钥与近期安全活动
+          </p>
+        </div>
+      </PageHeadPortal>
+
+      <ModulesPortal>
+        <InfoModule
+          title="账号安全建议"
+          items={[
+            {
+              icon: 'lucide:shield-check',
+              hue: 'accent',
+              text: <span>开启<strong>两步验证</strong>可防止密码泄露引发的盗号风险</span>,
+            },
+            {
+              icon: 'lucide:fingerprint',
+              hue: 'accent',
+              text: <span>绑定<strong>通行密钥</strong>后支持生物识别免密快速登录</span>,
+            },
+            {
+              icon: 'lucide:monitor-smartphone',
+              hue: 'warn',
+              text: <span>定期检查并下线不认识的登录设备与会话</span>,
+            },
+          ]}
+        />
+        <LinksModule
+          title="快捷入口"
+          links={[
+            { href: '/logs', icon: 'lucide:scroll-text', hue: 'accent', label: <span>查看<strong>安全日志</strong></span> },
+            { href: '/sessions', icon: 'lucide:monitor-smartphone', hue: 'accent', label: <span>管理<strong>设备与会话</strong></span> },
+            { href: '/profile', icon: 'lucide:user-round', hue: 'accent', label: <span>返回<strong>个人信息</strong></span> },
+          ]}
+        />
+      </ModulesPortal>
 
       {/* 顶部安全状态横幅（满分绿盾 / 未满分 44px 圆环） */}
-      <div className="m3-seg-card mt-4 flex flex-wrap items-center justify-between gap-4 px-5 py-4 md:mt-5">
+      <div className="m3-seg-card flex flex-wrap items-center justify-between gap-4 px-5 py-4">
         <div className="flex min-w-0 items-center gap-4">
           {securityScore === 100 ? (
             <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--ok-soft)] text-[var(--ok)]">
