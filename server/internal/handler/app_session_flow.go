@@ -23,6 +23,8 @@ const (
 	oauthAppFlowCookieName = "oauth_app_flow"
 	// appAuthSessionCookieName 仅用于未登录状态下承接独立应用授权回跳与 Consent 确认，绝不写入或覆写 sso_session。
 	appAuthSessionCookieName = "sso_app_auth"
+	// justLoggedInCookieName 由服务端在真实登录成功后签发短时标记（60 秒），取代客户端可控的 from_login=1。
+	justLoggedInCookieName = "sso_just_logged_in"
 )
 
 type oauthAppFlowCookie struct {
@@ -31,15 +33,8 @@ type oauthAppFlowCookie struct {
 	IssuedAt       int64  `json:"iat"`
 }
 
-func appFlowSignKey(cfg *config.Config) string {
-	if cfg != nil && cfg.JWTKeyID != "" {
-		return "app-flow:" + cfg.JWTKeyID
-	}
-	return "app-flow:default-key"
-}
-
 func signAppFlowPayload(cfg *config.Config, payload string) string {
-	mac := hmac.New(sha256.New, []byte(appFlowSignKey(cfg)))
+	mac := hmac.New(sha256.New, cfg.ServerHMACKey("app-flow"))
 	mac.Write([]byte(payload))
 	return hex.EncodeToString(mac.Sum(nil))
 }
@@ -214,10 +209,20 @@ func buildSessionCreateOptions(app *database.Application, clientPlatform string,
 // setFlowSessionCookie 按会话类型分流写入 Cookie：
 // - portal：写浏览器全局门户 sso_session 并同步维护 sso_accounts 多账号槽位；
 // - app：仅写短时 sso_app_auth 流态 Cookie，绝不覆写、绝不占用 sso_session 或 sso_accounts。
+// 同时写入短时服务端 HttpOnly 标记 sso_just_logged_in，供 OAuth Authorize 可信跳过 prompt=login/选号页。
 func setFlowSessionCookie(w http.ResponseWriter, r *http.Request, db *gorm.DB, cfg *config.Config, session *database.Session, portalExpiry time.Duration) {
 	if session == nil {
 		return
 	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     justLoggedInCookieName,
+		Value:    "1",
+		Path:     "/",
+		MaxAge:   60,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   !isLocalhost(r),
+	})
 	if session.SessionType == service.SessionTypeApp {
 		setAppAuthSessionCookie(w, r, session.RawToken)
 		return

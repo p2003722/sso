@@ -35,15 +35,8 @@ type AccountSlotDTO struct {
 	IsActive    bool   `json:"is_active"`
 }
 
-func accountSlotSignKey(cfg *config.Config) string {
-	if cfg != nil && cfg.JWTKeyID != "" {
-		return "account-slots:" + cfg.JWTKeyID
-	}
-	return "account-slots:default"
-}
-
 func signAccountSlotsPayload(cfg *config.Config, encoded string) string {
-	mac := hmac.New(sha256.New, []byte(accountSlotSignKey(cfg)))
+	mac := hmac.New(sha256.New, cfg.ServerHMACKey("account-slots"))
 	mac.Write([]byte(encoded))
 	return hex.EncodeToString(mac.Sum(nil))
 }

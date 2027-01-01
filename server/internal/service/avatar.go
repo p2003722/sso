@@ -46,19 +46,53 @@ var (
 	avatarHTTPClient = newSafeAvatarHTTPClient()
 )
 
+var extraDisallowedCIDRs = func() []*net.IPNet {
+	cidrs := []string{
+		"100.64.0.0/10",   // CGNAT 及阿里云元数据网段（100.100.100.200）
+		"198.18.0.0/15",   // 基准测试保留网段
+		"192.0.0.0/24",    // IETF 协议保留网段
+		"64:ff9b::/96",    // NAT64
+		"fc00::/7",        // IPv6 ULA
+	}
+	var out []*net.IPNet
+	for _, c := range cidrs {
+		if _, n, err := net.ParseCIDR(c); err == nil {
+			out = append(out, n)
+		}
+	}
+	return out
+}()
+
 func isDisallowedAvatarIP(ip net.IP) bool {
 	if ip == nil {
 		return true
 	}
-	return ip.IsLoopback() ||
+	if ip.IsLoopback() ||
 		ip.IsPrivate() ||
 		ip.IsLinkLocalUnicast() ||
 		ip.IsLinkLocalMulticast() ||
 		ip.IsUnspecified() ||
-		ip.IsMulticast()
+		ip.IsMulticast() {
+		return true
+	}
+	for _, n := range extraDisallowedCIDRs {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
-func newSafeAvatarHTTPClient() *http.Client {
+// SetAvatarUploadDir 覆盖头像落盘目录（在服务启动期基于 config.DataDir() 调用）。
+func SetAvatarUploadDir(dir string) {
+	if strings.TrimSpace(dir) != "" {
+		avatarUploadDir = dir
+	}
+}
+
+// NewSafeOutboundHTTPClient 创建内置 SSRF 拨号拦截与多 IP 回退的出站 HTTP 客户端。
+// blockPrivate 为 true 时拦截所有内网/回环/保留/云元数据地址；followRedirects 为 false 时禁止跟随重定向。
+func NewSafeOutboundHTTPClient(timeout time.Duration, blockPrivate bool, followRedirects bool) *http.Client {
 	dialer := &net.Dialer{
 		Timeout:   5 * time.Second,
 		KeepAlive: 15 * time.Second,
@@ -66,11 +100,13 @@ func newSafeAvatarHTTPClient() *http.Client {
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if !blockPrivate {
+				return dialer.DialContext(ctx, network, addr)
+			}
 			host, port, err := net.SplitHostPort(addr)
 			if err != nil {
 				return nil, fmt.Errorf("无效的目标地址: %w", err)
 			}
-			// 若目标直接为 IP 字面量，先做拦截校验
 			if ip := net.ParseIP(host); ip != nil {
 				if isDisallowedAvatarIP(ip) {
 					return nil, fmt.Errorf("禁止访问内网或保留地址: %s", ip.String())
@@ -80,17 +116,16 @@ func newSafeAvatarHTTPClient() *http.Client {
 
 			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 			if err != nil {
-				return nil, fmt.Errorf("解析头像域名失败: %w", err)
+				return nil, fmt.Errorf("解析目标域名失败: %w", err)
 			}
 			if len(ips) == 0 {
-				return nil, errors.New("头像域名未解析到有效地址")
+				return nil, errors.New("目标域名未解析到有效地址")
 			}
 			for _, ipAddr := range ips {
 				if isDisallowedAvatarIP(ipAddr.IP) {
 					return nil, fmt.Errorf("禁止访问内网或保留地址: %s", ipAddr.IP.String())
 				}
 			}
-			// 直接拨号已校验通过的首个公网 IP，防止 DNS 重绑定
 			var lastErr error
 			for _, ipAddr := range ips {
 				conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.IP.String(), port))
@@ -104,22 +139,33 @@ func newSafeAvatarHTTPClient() *http.Client {
 		MaxIdleConns:          10,
 		IdleConnTimeout:       30 * time.Second,
 		TLSHandshakeTimeout:   5 * time.Second,
-		ResponseHeaderTimeout: 5 * time.Second,
+		ResponseHeaderTimeout: timeout,
 	}
-	return &http.Client{
-		Timeout:   8 * time.Second,
+	client := &http.Client{
+		Timeout:   timeout,
 		Transport: transport,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	}
+	if !followRedirects {
+		client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+	} else {
+		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 3 {
-				return errors.New("头像下载重定向次数过多")
+				return errors.New("重定向次数过多")
 			}
 			scheme := strings.ToLower(req.URL.Scheme)
 			if scheme != "http" && scheme != "https" {
-				return errors.New("头像下载重定向协议非法")
+				return errors.New("重定向协议非法")
 			}
 			return nil
-		},
+		}
 	}
+	return client
+}
+
+func newSafeAvatarHTTPClient() *http.Client {
+	return NewSafeOutboundHTTPClient(8*time.Second, true, true)
 }
 
 // IsDefaultAvatarURL 判断给定头像 URL 是否属于系统默认/占位头像（空、旧内联 SVG 或 /uploads/avatar_*）。

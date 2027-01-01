@@ -2,14 +2,61 @@
  * 全局 fetch 拦截器：为所有受保护的 /api 请求自动注入安全签名请求头
  * 兼容客户端直接调用的原生 fetch 与 api.ts 统一封装
  */
-import { generateRequestSignature } from './signer';
+import { EXPLICIT_SIGN_KEY, generateRequestSignature } from './signer';
 import { clearPrefetchPool, consumePrefetched } from './prefetch-pool';
 
-// 白名单前缀（开放标准与无需验签的接口）
+// 运行时从服务端拉取的门户临时签名票据（免在构建期暴露主 SSO_SIGN_KEY，实现全网通用预构建镜像）
+let runtimeWebTicket = '';
+let runtimeTicketExpiresAt = 0;
+let inflightTicketPromise: Promise<string> | null = null;
+
+export function setRuntimeWebTicket(ticket?: string, expiresAt?: number) {
+  if (!ticket) return;
+  runtimeWebTicket = ticket;
+  runtimeTicketExpiresAt = typeof expiresAt === 'number' && expiresAt > 0 ? expiresAt : Math.floor(Date.now() / 1000) + 1800;
+}
+
+async function ensureRuntimeWebTicket(
+  rawFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
+  forceRefresh = false
+): Promise<string> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!forceRefresh && runtimeWebTicket && runtimeTicketExpiresAt - nowSec > 300) {
+    return runtimeWebTicket;
+  }
+  if (!forceRefresh && inflightTicketPromise) {
+    return inflightTicketPromise;
+  }
+  inflightTicketPromise = (async () => {
+    try {
+      const res = await rawFetch('/api/public/web-ticket', {
+        method: 'GET',
+        cache: 'no-store',
+        credentials: 'include',
+      });
+      if (!res.ok) return runtimeWebTicket;
+      const data = (await res.json()) as { ticket?: string; expires_at?: number };
+      if (data.ticket) {
+        setRuntimeWebTicket(data.ticket, data.expires_at);
+        return data.ticket;
+      }
+      return runtimeWebTicket;
+    } catch {
+      return runtimeWebTicket;
+    } finally {
+      inflightTicketPromise = null;
+    }
+  })();
+  return inflightTicketPromise;
+}
+
+// 白名单前缀（开放标准与无需验签的接口，与后端 signature.go 保持严格对齐）
 const WHITELIST_PREFIXES = [
   '/api/oauth/',
+  '/api/agent-auth/',
   '/api/docs/',
   '/health',
+  '/metrics',
   '/.well-known/',
   '/uploads/',
 ];
@@ -19,6 +66,15 @@ function isWhitelisted(pathname: string): boolean {
     if (pathname.startsWith(prefix)) {
       return true;
     }
+  }
+  if (
+    pathname === '/api/public/branding' ||
+    pathname === '/api/public/web-ticket' ||
+    pathname === '/api/setup/status' ||
+    pathname === '/api/setup/init' ||
+    pathname === '/api/social/wechat-oa-relay'
+  ) {
+    return true;
   }
   // 第三方社交登录浏览器重定向授权、绑定与回调
   if (
@@ -67,9 +123,29 @@ function isExemptFromGlobal401(pathname: string): boolean {
   return AUTH_EXEMPT_401_PATHS.some((prefix) => pathname === prefix || pathname.startsWith(prefix));
 }
 
-function maybeNotifySessionExpired(pathname: string, status: number) {
-  if (status !== 401 || typeof window === 'undefined') return;
+const SIGNATURE_ERROR_CODES = new Set([
+  'REQUEST_EXPIRED',
+  'INVALID_TIMESTAMP',
+  'SIGNATURE_MISMATCH',
+  'MISSING_SIGNATURE',
+  'NONCE_REPLAY',
+  'BODY_TAMPERED',
+  'WEB_TICKET_EXPIRED',
+  'WEB_TICKET_INVALID',
+  'INVALID_WEB_TICKET',
+]);
+
+async function maybeNotifySessionExpired(pathname: string, response: Response) {
+  if (response.status !== 401 || typeof window === 'undefined') return;
   if (isExemptFromGlobal401(pathname)) return;
+  try {
+    const errBody = (await response.clone().json()) as { code?: string };
+    if (errBody.code && SIGNATURE_ERROR_CODES.has(errBody.code)) {
+      return;
+    }
+  } catch {
+    // 非 JSON 401 按会话过期处理
+  }
   const now = Date.now();
   // 单飞防重（3 秒内仅派发一次）
   if (now - sessionExpiredLockAt < 3000) return;
@@ -163,22 +239,77 @@ export function setupFetchInterceptor() {
             bodyData = null;
           }
 
-          const sigHeaders = generateRequestSignature(pathname, queryStr, bodyData, token);
-
-          headers.set('X-Timestamp', sigHeaders['X-Timestamp']);
-          headers.set('X-Nonce', sigHeaders['X-Nonce']);
-          headers.set('X-Signature', sigHeaders['X-Signature']);
-          if (sigHeaders['X-Body-Hash']) {
-            headers.set('X-Body-Hash', sigHeaders['X-Body-Hash']);
+          const useWebTicket = !EXPLICIT_SIGN_KEY;
+          let activeKey = EXPLICIT_SIGN_KEY;
+          if (useWebTicket) {
+            activeKey = await ensureRuntimeWebTicket(originalFetch);
           }
 
-          const newInit: RequestInit = {
-            ...init,
-            headers,
+          const isRequestObj = input instanceof Request;
+          const sendSigned = async (keyToUse: string, withTicketHeader: boolean): Promise<Response> => {
+            const reqHeaders = new Headers(headers);
+            const sigHeaders = generateRequestSignature(pathname, queryStr, bodyData, token, keyToUse);
+            reqHeaders.set('X-Timestamp', sigHeaders['X-Timestamp']);
+            reqHeaders.set('X-Nonce', sigHeaders['X-Nonce']);
+            reqHeaders.set('X-Signature', sigHeaders['X-Signature']);
+            if (sigHeaders['X-Body-Hash']) {
+              reqHeaders.set('X-Body-Hash', sigHeaders['X-Body-Hash']);
+            } else {
+              reqHeaders.delete('X-Body-Hash');
+            }
+            if (withTicketHeader && keyToUse) {
+              reqHeaders.set('X-Web-Ticket', keyToUse);
+            } else {
+              reqHeaders.delete('X-Web-Ticket');
+            }
+            if (isRequestObj) {
+              const reqInit: RequestInit = {
+                ...init,
+                method: reqMethod,
+                headers: reqHeaders,
+                credentials: init?.credentials ?? input.credentials,
+              };
+              if (reqMethod !== 'GET' && reqMethod !== 'HEAD' && bodyData !== null) {
+                reqInit.body = bodyData as BodyInit;
+              }
+              return originalFetch.call(this, urlStr, reqInit);
+            }
+            const newInit: RequestInit = {
+              ...init,
+              headers: reqHeaders,
+            };
+            return originalFetch.call(this, input, newInit);
           };
 
-          const response = await originalFetch.call(this, input, newInit);
-          maybeNotifySessionExpired(pathname, response.status);
+          if (useWebTicket && !activeKey) {
+            return new Response(
+              JSON.stringify({ code: 'WEB_TICKET_UNAVAILABLE', error: '无法获取安全签名票据，请检查网络后重试' }),
+              { status: 503, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+
+          let response = await sendSigned(activeKey, useWebTicket);
+
+          // 门户临时票据跨小时过期或服务重启轮换密钥时，自动刷新票据并仅重放 1 次
+          if (useWebTicket && response.status === 401) {
+            let errCode = '';
+            try {
+              const errBody = (await response.clone().json()) as { code?: string };
+              errCode = errBody.code || '';
+            } catch {
+              errCode = '';
+            }
+            if (errCode === 'WEB_TICKET_EXPIRED' || errCode === 'WEB_TICKET_INVALID' || errCode === 'INVALID_WEB_TICKET') {
+              runtimeWebTicket = '';
+              runtimeTicketExpiresAt = 0;
+              const refreshed = await ensureRuntimeWebTicket(originalFetch, true);
+              if (refreshed) {
+                response = await sendSigned(refreshed, true);
+              }
+            }
+          }
+
+          await maybeNotifySessionExpired(pathname, response);
           return response;
         }
       }

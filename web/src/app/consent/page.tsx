@@ -10,7 +10,8 @@ import Spinner from '@/components/ui/Spinner';
 import { AuthSplitCardSkeleton } from '@/components/skeleton/AuthSplitCardSkeleton';
 import ThemeToggle from '@/components/ui/ThemeToggle';
 import { useAuth } from '@/hooks/useAuth';
-import { cn, devError, isCustomAppScheme } from '@/lib/utils';
+import { cn, devError, isCustomAppScheme, sanitizeAuthErrorParam } from '@/lib/utils';
+import { useBranding } from '@/contexts/BrandingContext';
 import type { WeChatMiniProgramWindow } from '@/types';
 
 type ConsentStep = 'select_account' | 'confirm';
@@ -36,8 +37,6 @@ interface ConsentData {
   from?: string;
   user?: UserInfo;
 }
-
-const COPYRIGHT_TEXT = process.env.NEXT_PUBLIC_COPYRIGHT || '© 2026 SSO Portal';
 
 const GOOGLE_OUTLINE_PILL_CLASS =
   'inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-5 text-[14px] font-medium text-[var(--accent)] transition-[background-color,border-color,transform] duration-150 hover:bg-[var(--accent-soft)]/45 active:scale-[0.985] disabled:pointer-events-none disabled:opacity-50 dark:bg-transparent dark:hover:bg-[var(--accent-soft)]/30';
@@ -107,11 +106,12 @@ function buildScopeItems(scopes: string[], user: UserInfo | null) {
 function ConsentContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { copyright_text } = useBranding();
   const { user: authUser, accounts, maxAccounts, switchingAccount, switchAccount } = useAuth();
   const consentToken = searchParams.get('consent_token') || '';
   const fromParam = searchParams.get('from') || '';
   const clientId = searchParams.get('client_id');
-  const queryError = searchParams.get('error');
+  const queryError = sanitizeAuthErrorParam(searchParams.get('error'));
   const stepParam = searchParams.get('step') || '';
   const isFromLogin = searchParams.get('from_login') === '1';
   const promptParam = (searchParams.get('prompt') || '').toLowerCase();
@@ -247,8 +247,8 @@ function ConsentContent() {
   const isSafeCallbackTarget = (raw: string): boolean => {
     const trimmed = raw.trim();
     if (!trimmed) return false;
-    if (/^(javascript|data|vbscript):/i.test(trimmed)) return false;
-    return true;
+    if (/^https?:\/\//i.test(trimmed)) return true;
+    return isCustomAppScheme(trimmed);
   };
 
   const handleApprove = async () => {
@@ -746,7 +746,7 @@ function ConsentContent() {
           >
             接入文档
           </a>
-          <span className="tnum">{COPYRIGHT_TEXT}</span>
+          <span className="tnum">{copyright_text}</span>
         </div>
       </footer>
     </div>

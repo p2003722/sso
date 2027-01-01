@@ -206,7 +206,8 @@ func TestConsentFormSubmit_ApproveAndDenyRedirect(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet,
 			"/api/oauth/authorize?client_id="+app.ClientID+
 				"&redirect_uri="+url.QueryEscape("https://app.example.com/callback")+
-				"&response_type=code&scope=openid+profile&state="+url.QueryEscape(state),
+				"&response_type=code&scope=openid+profile&state="+url.QueryEscape(state)+
+				"&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256",
 			nil,
 		)
 		req = req.WithContext(context.WithValue(req.Context(), middleware.UserContextKey, user))

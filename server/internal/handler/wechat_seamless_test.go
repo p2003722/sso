@@ -72,7 +72,7 @@ func TestWeChatSeamless_AutoRegister(t *testing.T) {
 
 	// 2. 模拟微信无感自动建号
 	stateBase := "test-state-uuid:"
-	mac := hmac.New(sha256.New, []byte(cfg.JWTKeyID))
+	mac := hmac.New(sha256.New, cfg.ServerHMACKey("social-oauth-state"))
 	mac.Write([]byte(stateBase))
 	sig := hex.EncodeToString(mac.Sum(nil))
 	_ = sig

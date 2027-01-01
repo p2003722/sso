@@ -21,6 +21,7 @@ import type { EmailMaskParts, PhoneMaskParts } from '@/lib/masked-contact';
 import { filterActiveSocialProviders } from '@/lib/social-providers';
 import { AUTH_FLOW_KEYS, saveAuthTempFlow } from '@/lib/auth-flow-storage';
 import { useAuthCard, waitMinTransition, delayMs, AuthTransitionLink } from '@/contexts/AuthCardContext';
+import { useBranding } from '@/contexts/BrandingContext';
 import { cn } from '@/lib/utils';
 import {
   validateRedirect,
@@ -28,6 +29,7 @@ import {
   formatWebAuthnError,
   base64UrlToBuffer,
   bufferToBase64Url,
+  sanitizeAuthErrorParam,
   buildAuthQuerySuffix,
   devError,
 } from '@/lib/utils';
@@ -91,6 +93,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user, refreshUser } = useAuth();
+  const { needs_setup } = useBranding();
   const { setBusy, setHeaderOverride, navigateWithTransition } = useAuthCard();
   const captcha = useCaptchaConfig();
   const loginTurnstileRef = useRef<TurnstileWidgetHandle>(null);
@@ -114,7 +117,7 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
   const [loading, setLoading] = useState(false);
   const [sendingCode, setSendingCode] = useState(false);
-  const [error, setError] = useState(() => searchParams.get('error') || '');
+  const [error, setError] = useState(() => sanitizeAuthErrorParam(searchParams.get('error')));
   const [codeFieldErrors, setCodeFieldErrors] = useState<{ otp?: string }>({});
   const [contactChallengeStep, setContactChallengeStep] = useState<'complete' | 'otp'>('complete');
   const [challengeTarget, setChallengeTarget] = useState('');
@@ -1001,6 +1004,20 @@ export default function LoginForm({ embedded = false }: { embedded?: boolean }) 
 
   return (
     <div className="flex w-full min-w-0 flex-1 flex-col">
+      {needs_setup && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--rad-sm)] border border-[var(--accent)]/25 bg-[var(--accent)]/8 px-3.5 py-2.5 text-[12.5px] text-[var(--ink-1)]">
+          <div className="flex items-center gap-2">
+            <Icon icon="lucide:sparkles" width={15} height={15} className="shrink-0 text-[var(--accent)]" />
+            <span>系统尚未初始化，请先创建超级管理员账号。</span>
+          </div>
+          <a
+            href="/setup"
+            className="inline-flex h-7 items-center rounded-full bg-[var(--accent)] px-3 text-[12px] font-medium text-white transition hover:opacity-90"
+          >
+            前往向导
+          </a>
+        </div>
+      )}
       {isSeamlessMode && (
         <div className="mb-4">
           <button

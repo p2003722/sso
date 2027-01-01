@@ -1,0 +1,19 @@
+name: 功能建议
+description: 提出新功能、新接入 Cookbook 或体验改进建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 痛点或使用场景
+      description: 这个需求解决了什么实际问题？
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: 期望方案
+      description: 你希望它如何工作或如何配置？
+    validations:
+      required: true

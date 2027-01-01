@@ -238,9 +238,15 @@ func (h *AIHandler) Chat(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 
-	// 组装对话：system + 历史 + 本轮用户消息
+	// 组装对话：system + 过滤后的历史（仅允许 user/assistant，防止客户端伪造 system/tool 角色注入）+ 本轮用户消息
 	messages := []service.ChatMessage{{Role: "system", Content: aiSystemPrompt}}
-	messages = append(messages, req.History...)
+	for _, m := range req.History {
+		role := strings.ToLower(strings.TrimSpace(m.Role))
+		if role != "user" && role != "assistant" {
+			continue
+		}
+		messages = append(messages, service.ChatMessage{Role: role, Content: m.Content})
+	}
 	messages = append(messages, service.ChatMessage{Role: "user", Content: req.Message})
 
 	tools := aiToolSpecs()
@@ -482,8 +488,8 @@ func (h *AIHandler) Action(w http.ResponseWriter, r *http.Request) {
 	switch req.Action {
 	case "disable_user", "enable_user":
 		isActive := req.Action == "enable_user"
-		if err := h.db.Model(&target).
-			Update("is_active", isActive).Error; err != nil {
+		// 统一走 UserService.SetUserStatus：禁用时同步清理会话、吊销 refresh token 并触发 SLO
+		if err := h.userService.SetUserStatus(target.ID, isActive); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "操作失败"})
 			return
 		}

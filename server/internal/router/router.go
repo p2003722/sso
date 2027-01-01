@@ -3,6 +3,7 @@ package router
 import (
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -11,6 +12,41 @@ import (
 
 	"github.com/go-chi/chi/v5"
 )
+
+// noDirListingFS 包装 http.FileSystem，禁止 /uploads/ 返回目录文件列表。
+type noDirListingFS struct {
+	fs http.FileSystem
+}
+
+func (n noDirListingFS) Open(name string) (http.File, error) {
+	f, err := n.fs.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	stat, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if stat.IsDir() {
+		_ = f.Close()
+		return nil, os.ErrNotExist
+	}
+	return f, nil
+}
+
+// resolveUploadsDir 基于 DATABASE_PATH 计算上传目录，保持 router.New 签名兼容。
+func resolveUploadsDir() string {
+	dbPath := strings.TrimSpace(os.Getenv("DATABASE_PATH"))
+	if dbPath == "" || dbPath == ":memory:" || strings.Contains(dbPath, "mode=memory") {
+		return "./data/uploads"
+	}
+	dir := filepath.Dir(dbPath)
+	if dir == "" || dir == "." {
+		return "./data/uploads"
+	}
+	return filepath.Join(dir, "uploads")
+}
 
 // New creates and configures the Chi router with all routes and middleware.
 func New(
@@ -30,6 +66,7 @@ func New(
 	sigManager *middleware.SignatureManager,
 	frontendURLFunc func() string,
 	additionalOriginsFunc func() []string,
+	thirdPartyAppOriginsFunc func() []string,
 	rateLimitAuth func() int,
 	rateLimitCode func() int,
 	rateLimitGeneral func() int,
@@ -38,11 +75,16 @@ func New(
 	isDev := os.Getenv("APP_ENV") == "development"
 
 	// Global middleware（RequestID 最外层：panic 日志也能携带请求 ID）
+	metricsCollector := handler.NewMetricsCollector(nil)
+	if adminHandler != nil {
+		metricsCollector = adminHandler.MetricsCollector()
+	}
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Recoverer)
+	r.Use(metricsCollector.Middleware)
 	r.Use(middleware.Logger)
 	r.Use(middleware.SecurityHeaders)
-	r.Use(middleware.CORSMiddleware(frontendURLFunc, additionalOriginsFunc, isDev))
+	r.Use(middleware.CORSMiddleware(frontendURLFunc, additionalOriginsFunc, thirdPartyAppOriginsFunc, isDev))
 	// 先按路径施加请求体上限，再进入验签读取 Body，避免超大报文 OOM
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +114,9 @@ func New(
 	codeRateLimiter := middleware.NewRateLimiter(rateLimitCode, 1*time.Minute)
 	generalRateLimiter := middleware.NewRateLimiter(rateLimitGeneral, 1*time.Minute)
 	lookupRateLimiter := middleware.NewRateLimiter(func() int { return 60 }, 1*time.Minute)
+	middleware.SetAdditionalCORSOriginsFunc(additionalOriginsFunc)
+	cookieCSRFJSON := middleware.CookieCSRFGuard(frontendURLFunc, true)
+	cookieCSRFUpload := middleware.CookieCSRFGuard(frontendURLFunc, false)
 
 	// Health check（委托给 adminHandler 执行带 2 秒超时的真实数据库探活）
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -82,6 +127,9 @@ func New(
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"status":"ok"}`))
 	})
+
+	// Prometheus 可观测性指标（受 METRICS_TOKEN 或内网回环限制保护）
+	r.Get("/metrics", metricsCollector.ServeHTTP)
 
 	// AI & Developer Documentation (LLM-friendly, unauthenticated)
 	r.Get("/llms.txt", docsHandler.HandleAIDocs)
@@ -107,11 +155,19 @@ func New(
 				next.ServeHTTP(w, r)
 			})
 		})
-		r.Handle("/*", http.StripPrefix("/uploads/", http.FileServer(http.Dir("./data/uploads"))))
+		r.Handle("/*", http.StripPrefix("/uploads/", http.FileServer(noDirListingFS{fs: http.Dir(resolveUploadsDir())})))
 	})
 
 	r.Route("/api", func(r chi.Router) {
 		r.Use(generalRateLimiter.Limit)
+
+		// 公开只读品牌配置（DB 系统设置热生效 > .env 兜底）与门户临时签名票据
+		r.Get("/public/branding", adminHandler.GetPublicBranding)
+		r.Get("/public/web-ticket", adminHandler.GetPublicWebTicket)
+
+		// 首次启动可视化初始化向导（库内无用户时启用，反代访问需携带一次性 setup_token）
+		r.Get("/setup/status", adminHandler.GetSetupStatus)
+		r.With(authRateLimiter.Limit).Post("/setup/init", adminHandler.InitSetup)
 
 		// Auth routes (public)
 		r.Route("/auth", func(r chi.Router) {
@@ -180,9 +236,9 @@ func New(
 			r.Group(func(r chi.Router) {
 				r.Use(authMiddleware.Authenticate)
 				r.Get("/me", authHandler.Me)
-				r.Post("/2fa/disable", authHandler.Disable2FA)
-				r.Post("/passkey/register/init", passkeyHandler.RegisterInit)
-				r.Post("/passkey/register/confirm", passkeyHandler.RegisterConfirm)
+				r.With(authMiddleware.FirstPartyOnly).Post("/2fa/disable", authHandler.Disable2FA)
+				r.With(authMiddleware.FirstPartyOnly).Post("/passkey/register/init", passkeyHandler.RegisterInit)
+				r.With(authMiddleware.FirstPartyOnly).Post("/passkey/register/confirm", passkeyHandler.RegisterConfirm)
 			})
 		})
 
@@ -226,33 +282,38 @@ func New(
 			r.Use(authMiddleware.Authenticate)
 			r.Get("/profile", userHandler.GetProfile)
 			r.Put("/profile", userHandler.UpdateProfile)
-			r.Put("/profile/2fa-mode", userHandler.UpdateTwoFactorMode)
-			r.Get("/consents", userHandler.GetConsents)
-			r.Delete("/consents/{id}", userHandler.RevokeConsent)
-			r.Get("/identities", userHandler.GetIdentities)
-			r.Delete("/identities/{id}", userHandler.UnlinkIdentity)
+			r.With(cookieCSRFUpload).Post("/upload-avatar", userHandler.UploadAvatar)
 			r.Get("/sessions", userHandler.GetSessions)
-			r.Delete("/sessions/apps/{clientId}", userHandler.RevokeAppSessions)
-			r.Delete("/sessions/{id}", userHandler.RevokeSession)
-			r.Post("/sessions/revoke-others", userHandler.RevokeOtherSessions) // item 15
-			r.Post("/bind-email", userHandler.BindEmail)
-			r.With(authRateLimiter.Limit).Post("/security/verify", userHandler.VerifySecurityIdentity)
-			r.Delete("/unbind-email", userHandler.UnbindEmail)
-			r.Post("/bind-phone", userHandler.BindPhone)
-			r.Delete("/unbind-phone", userHandler.UnbindPhone)
-			r.Delete("/unbind-totp", userHandler.UnbindTOTP)
-			r.Post("/password", userHandler.UpdatePassword)
-			r.Post("/upload-avatar", userHandler.UploadAvatar)
-			r.Post("/cancel-account", userHandler.CancelAccount)
-			r.Get("/logs", userHandler.GetAuditLogs)
-			r.Get("/orders/status", paygateHandler.GetOrderServiceStatus)
-			r.Get("/orders", paygateHandler.ListOrders)
-			r.Get("/orders/{orderNo}", paygateHandler.GetOrderDetail)
-			r.Get("/agent-delegations", agentHandler.ListMyDelegations)
-			r.Get("/passkeys", passkeyHandler.ListPasskeys)
-			r.Delete("/passkeys/{id}", passkeyHandler.DeletePasskey)
-			r.Post("/passkey/verify/init", passkeyHandler.VerifyInit)
-			r.Post("/passkey/verify/confirm", passkeyHandler.VerifyConfirm)
+
+			// 高危账户变更、隐私查询与凭证操作：仅允许第一方门户会话/JWT，拒绝第三方 OAuth 应用及 Agent 令牌
+			r.Group(func(r chi.Router) {
+				r.Use(authMiddleware.FirstPartyOnly)
+				r.Get("/logs", userHandler.GetAuditLogs)
+				r.Get("/orders/status", paygateHandler.GetOrderServiceStatus)
+				r.Get("/orders", paygateHandler.ListOrders)
+				r.Get("/orders/{orderNo}", paygateHandler.GetOrderDetail)
+				r.Get("/agent-delegations", agentHandler.ListMyDelegations)
+				r.Get("/passkeys", passkeyHandler.ListPasskeys)
+				r.Get("/consents", userHandler.GetConsents)
+				r.Get("/identities", userHandler.GetIdentities)
+				r.Put("/profile/2fa-mode", userHandler.UpdateTwoFactorMode)
+				r.Delete("/consents/{id}", userHandler.RevokeConsent)
+				r.Delete("/identities/{id}", userHandler.UnlinkIdentity)
+				r.Delete("/sessions/apps/{clientId}", userHandler.RevokeAppSessions)
+				r.Delete("/sessions/{id}", userHandler.RevokeSession)
+				r.Post("/sessions/revoke-others", userHandler.RevokeOtherSessions) // item 15
+				r.Post("/bind-email", userHandler.BindEmail)
+				r.With(authRateLimiter.Limit).Post("/security/verify", userHandler.VerifySecurityIdentity)
+				r.Delete("/unbind-email", userHandler.UnbindEmail)
+				r.Post("/bind-phone", userHandler.BindPhone)
+				r.Delete("/unbind-phone", userHandler.UnbindPhone)
+				r.Delete("/unbind-totp", userHandler.UnbindTOTP)
+				r.Post("/password", userHandler.UpdatePassword)
+				r.Post("/cancel-account", userHandler.CancelAccount)
+				r.Delete("/passkeys/{id}", passkeyHandler.DeletePasskey)
+				r.Post("/passkey/verify/init", passkeyHandler.VerifyInit)
+				r.Post("/passkey/verify/confirm", passkeyHandler.VerifyConfirm)
+			})
 		})
 
 		// OAuth 2.0 endpoints
@@ -268,6 +329,8 @@ func New(
 			r.With(lookupRateLimiter.Limit).Get("/device/verify", agentHandler.DeviceVerifyInfo)
 			r.Group(func(r chi.Router) {
 				r.Use(authMiddleware.Authenticate)
+				r.Use(authMiddleware.FirstPartyOnly)
+				r.Use(cookieCSRFJSON)
 				r.Post("/device/approve", agentHandler.DeviceApprove)
 				r.Post("/device/deny", agentHandler.DeviceDeny)
 			})
@@ -279,6 +342,7 @@ func New(
 			// Consent flow endpoints (OptionalAuth to support miniapp consent_token)
 			r.Group(func(r chi.Router) {
 				r.Use(authMiddleware.OptionalAuth)
+				r.Use(cookieCSRFUpload)
 				r.Get("/consent", oauthHandler.GetConsentInfo)
 				r.Post("/consent/approve", oauthHandler.ApproveConsent)
 				r.Post("/consent/deny", oauthHandler.DenyConsent)
@@ -293,6 +357,8 @@ func New(
 			// 目标用户确认 / 拒绝（需登录）
 			r.Group(func(r chi.Router) {
 				r.Use(authMiddleware.Authenticate)
+				r.Use(authMiddleware.FirstPartyOnly)
+				r.Use(cookieCSRFJSON)
 				r.With(codeRateLimiter.Limit).Post("/confirm", agentHandler.ConfirmDelegation)
 				r.Post("/deny", agentHandler.DenyDelegation)
 			})
@@ -309,7 +375,7 @@ func New(
 			r.Delete("/users/{id}", adminHandler.DeleteUser)
 			r.Get("/apps", adminHandler.ListApps)
 			r.Post("/apps", adminHandler.CreateApp)
-			r.Post("/apps/upload-logo", adminHandler.UploadAppLogo)
+			r.With(cookieCSRFUpload).Post("/apps/upload-logo", adminHandler.UploadAppLogo)
 			r.Put("/apps/{id}", adminHandler.UpdateApp)
 			r.Delete("/apps/{id}", adminHandler.DeleteApp)
 			r.Get("/apps/{id}/authorized-users", adminHandler.GetAppAuthorizedUsers)
@@ -321,7 +387,7 @@ func New(
 			r.Get("/stats", adminHandler.GetStats)
 
 			// Settings endpoints
-			r.Post("/ip2region/upload", adminHandler.UploadXDB)
+			r.With(cookieCSRFUpload).Post("/ip2region/upload", adminHandler.UploadXDB)
 			r.Get("/ip2region/status", adminHandler.GetIPDBStatus)
 			r.Get("/social-configs", adminHandler.GetSocialConfigs)
 			r.Put("/social-configs/{provider}", adminHandler.UpdateSocialConfig)

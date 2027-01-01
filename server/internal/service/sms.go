@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha1"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -347,6 +348,10 @@ func (s *SMSService) SendVerificationCode(phone, codeType string) error {
 		log.Printf("[SMS] 通道 %s 发送异常（目标尾号 %s）: %v", cfg.Provider, maskPhoneTail(phone), err)
 		return fmt.Errorf("短信发送失败，请稍后重试或联系管理员检查短信通道")
 	}
+	// 新验证码成功发出后作废同手机号同类型的历史未使用旧码
+	_ = s.db.Model(&database.VerificationCode{}).
+		Where("target = ? AND type = ? AND used = ? AND id != ?", phone, codeType, false, vc.ID).
+		Update("used", true).Error
 
 	return nil
 }
@@ -464,11 +469,11 @@ func (s *SMSService) SendTestSMS(params TestSMSParams) (string, error) {
 	return preview, nil
 }
 
-// VerifyCode 校验短信验证码有效性并在通过后标记为已使用。
+// VerifyCode 校验短信验证码有效性（带失败次数上限与原子消费）并在通过后标记为已使用。
 func (s *SMSService) VerifyCode(target, code, codeType string) error {
 	var vc database.VerificationCode
-	err := s.db.Where("target = ? AND code = ? AND type = ? AND used = ? AND expires_at > ?",
-		target, code, codeType, false, time.Now()).
+	err := s.db.Where("target = ? AND type = ? AND used = ? AND expires_at > ?",
+		target, codeType, false, time.Now()).
 		Order("created_at DESC").
 		First(&vc).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -478,7 +483,33 @@ func (s *SMSService) VerifyCode(target, code, codeType string) error {
 		return fmt.Errorf("校验验证码失败: %w", err)
 	}
 
-	s.db.Model(&vc).Update("used", true)
+	if vc.Attempts >= 5 {
+		_ = s.db.Model(&vc).Update("used", true).Error
+		return errors.New("验证码已失效，请重新获取")
+	}
+
+	if subtle.ConstantTimeCompare([]byte(vc.Code), []byte(code)) != 1 {
+		_ = s.db.Model(&database.VerificationCode{}).Where("id = ?", vc.ID).
+			UpdateColumn("attempts", gorm.Expr("attempts + 1")).Error
+		if vc.Attempts+1 >= 5 {
+			_ = s.db.Model(&database.VerificationCode{}).Where("id = ?", vc.ID).
+				Update("used", true).Error
+		}
+		return ErrInvalidCode
+	}
+
+	res := s.db.Model(&database.VerificationCode{}).
+		Where("id = ? AND used = ? AND attempts < 5", vc.ID, false).
+		Updates(map[string]interface{}{
+			"used":     true,
+			"attempts": gorm.Expr("attempts + 1"),
+		})
+	if res.Error != nil {
+		return fmt.Errorf("消费验证码失败: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrInvalidCode
+	}
 	return nil
 }
 

@@ -183,6 +183,19 @@ export function computeHmacSha256Hex(key: string, data: string): string {
 
 export function generateNonce(): string {
   const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const cryptoObj =
+    typeof globalThis !== 'undefined'
+      ? (globalThis as { crypto?: { getRandomValues?: (arr: Uint8Array) => Uint8Array } }).crypto
+      : undefined;
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    cryptoObj.getRandomValues(bytes);
+    let nonce = '';
+    for (let i = 0; i < bytes.length; i++) {
+      nonce += chars.charAt(bytes[i] % chars.length);
+    }
+    return nonce;
+  }
   let nonce = '';
   for (let i = 0; i < 16; i++) {
     nonce += chars.charAt(Math.floor(Math.random() * chars.length));

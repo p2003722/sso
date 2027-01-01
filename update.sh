@@ -24,13 +24,15 @@ git log --oneline -1
 # 2. 编译并重启后端
 echo -e "${BLUE}2. 编译后端服务...${NC}"
 cd server
-go build -o server_bin cmd/server/main.go
-echo -e "${GREEN}后端编译成功！${NC}"
-
-# 编译成功后先留一份可回滚的备份
+# 先备份旧二进制用于回滚，再执行编译覆盖
+BACKUP_DIR="${SSO_BACKUP_DIR:-$SCRIPT_DIR/.backups}"
+mkdir -p "$BACKUP_DIR"
 if [ -f server_bin ]; then
-    cp -a server_bin "/root/server_bin.bak_$(date +%Y%m%d_%H%M%S)" 2>/dev/null || true
+    cp -a server_bin "$BACKUP_DIR/server_bin.bak_$(date +%Y%m%d_%H%M%S)" 2>/dev/null || true
 fi
+go build -o server_bin.new ./cmd/server
+mv -f server_bin.new server_bin
+echo -e "${GREEN}后端编译成功！${NC}"
 
 echo -e "${BLUE}重启后端 Systemd 服务 (sso-backend)...${NC}"
 if [ "$EUID" -ne 0 ]; then
@@ -46,7 +48,7 @@ echo -e "${BLUE}3. 编译前端服务...${NC}"
 cd ../web
 # 安装依赖以防有新增依赖包
 echo -e "${BLUE}安装前端依赖...${NC}"
-npm install
+npm ci
 echo -e "${BLUE}构建前端静态文件...${NC}"
 npm run build
 echo -e "${GREEN}前端构建成功！${NC}"
@@ -62,7 +64,7 @@ if curl -fsS -m 10 "$HEALTH_URL" > /dev/null; then
     echo -e "${GREEN}后端健康检查通过：$HEALTH_URL${NC}"
 else
     echo -e "${RED}后端健康检查失败！可执行回滚：${NC}"
-    echo -e "${RED}  LATEST=\$(ls -t /root/server_bin.bak_* | head -1); cp -a \$LATEST $(pwd)/server/server_bin && sudo systemctl restart sso-backend${NC}"
+    echo -e "${RED}  LATEST=\$(ls -t $BACKUP_DIR/server_bin.bak_* | head -1); cp -a \$LATEST $SCRIPT_DIR/server/server_bin && sudo systemctl restart sso-backend${NC}"
     exit 1
 fi
 

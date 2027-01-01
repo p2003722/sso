@@ -11,6 +11,8 @@
 
 services:
   server:
+    # 若使用 GitHub Container Registry 预构建镜像，可取消下一行注释并替换 <your-org>：
+    # image: ghcr.io/<your-org>/sso-server:latest
     build:
       context: .
       dockerfile: server/Dockerfile
@@ -26,13 +28,27 @@ services:
     volumes:
       - sso-data:/app/data
     ports:
-      - "8080:8080"
+      # 仅绑定本机回环地址，防止绕过 TLS 反向代理直连后端
+      - "127.0.0.1:8080:8080"
     restart: unless-stopped
 
   web:
+    # 若使用 GitHub Container Registry 预构建镜像，可取消下一行注释并替换 <your-org>：
+    # image: ghcr.io/<your-org>/sso-web:latest
     build:
       context: .
       dockerfile: web/Dockerfile
+      args:
+        # 前端已改为运行时自动获取门户临时票据，无需在构建期传入 NEXT_PUBLIC_SSO_SIGN_KEY
+        # 品牌文案与 Logo 支持在管理后台「外观与品牌」热更新，此处仅为可选兜底
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
+        NEXT_PUBLIC_LOGO_URL: ${NEXT_PUBLIC_LOGO_URL:-}
+        NEXT_PUBLIC_FAVICON_URL: ${NEXT_PUBLIC_FAVICON_URL:-}
+        NEXT_PUBLIC_SITE_TITLE: ${NEXT_PUBLIC_SITE_TITLE:-}
+        NEXT_PUBLIC_SITE_DESCRIPTION: ${NEXT_PUBLIC_SITE_DESCRIPTION:-}
+        NEXT_PUBLIC_BRAND_NAME: ${NEXT_PUBLIC_BRAND_NAME:-}
+        NEXT_PUBLIC_SITE_SUBTITLE: ${NEXT_PUBLIC_SITE_SUBTITLE:-}
+        NEXT_PUBLIC_COPYRIGHT: ${NEXT_PUBLIC_COPYRIGHT:-}
     container_name: sso-web
     environment:
       # next.config.ts rewrites 的后端源：容器网络内直连 server
@@ -40,7 +56,8 @@ services:
     depends_on:
       - server
     ports:
-      - "3000:3000"
+      # 仅绑定本机回环地址，由宿主机 Nginx 终止 TLS 后反向代理
+      - "127.0.0.1:3000:3000"
     restart: unless-stopped
 
 volumes:

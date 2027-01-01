@@ -1,14 +1,20 @@
 import type { NextConfig } from 'next';
 
-// 后端源可用环境变量覆盖（本地多项目端口冲突时用备用端口；生产默认 8080 不变）
-const BACKEND_ORIGIN = process.env.SSO_BACKEND_ORIGIN || 'http://localhost:8080';
+// 允许外部环境通过 NEXT_ALLOWED_DEV_ORIGINS 注入开发态跨域来源
 const ALLOWED_DEV_ORIGINS = (process.env.NEXT_ALLOWED_DEV_ORIGINS || '')
   .split(',')
   .map((item) => item.trim())
   .filter(Boolean);
 
+const isDev = process.env.NODE_ENV === 'development';
+const enableHSTS = process.env.NODE_ENV === 'production' && process.env.DISABLE_HSTS !== 'true';
+const scriptEvalDirective = isDev ? " 'unsafe-eval'" : '';
+
 const nextConfig: NextConfig = {
-  ...(process.env.NODE_ENV === 'development' && ALLOWED_DEV_ORIGINS.length > 0
+  experimental: {
+    proxyClientMaxBodySize: '20mb',
+  },
+  ...(isDev && ALLOWED_DEV_ORIGINS.length > 0
     ? { allowedDevOrigins: ALLOWED_DEV_ORIGINS }
     : {}),
   async redirects() {
@@ -17,34 +23,6 @@ const nextConfig: NextConfig = {
         source: '/auth/reset-password',
         destination: '/reset-password',
         permanent: false,
-      },
-    ];
-  },
-  async rewrites() {
-    return [
-      {
-        source: '/api/:path*',
-        destination: `${BACKEND_ORIGIN}/api/:path*`,
-      },
-      {
-        source: '/uploads/:path*',
-        destination: `${BACKEND_ORIGIN}/uploads/:path*`,
-      },
-      {
-        source: '/.well-known/:path*',
-        destination: `${BACKEND_ORIGIN}/.well-known/:path*`,
-      },
-      {
-        source: '/apple-app-site-association',
-        destination: `${BACKEND_ORIGIN}/apple-app-site-association`,
-      },
-      {
-        source: '/:filename([a-zA-Z0-9_-]+\\.txt)',
-        destination: `${BACKEND_ORIGIN}/:filename`,
-      },
-      {
-        source: '/health',
-        destination: `${BACKEND_ORIGIN}/health`,
       },
     ];
   },
@@ -58,9 +36,15 @@ const nextConfig: NextConfig = {
           { key: 'X-Frame-Options', value: 'DENY' },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-          { key: 'X-XSS-Protection', value: '1; mode=block' },
+          {
+            key: 'Content-Security-Policy',
+            value:
+              `default-src 'self'; script-src 'self' 'unsafe-inline'${scriptEvalDirective} https://challenges.cloudflare.com https://res.wx.qq.com https://lf-package-cn.feishucdn.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://challenges.cloudflare.com https://api.iconify.design https://api.simplesvg.com https://api.unisvg.com; frame-src 'self' https://challenges.cloudflare.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https: http:;`,
+          },
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
-          { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
+          ...(enableHSTS
+            ? [{ key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' }]
+            : []),
         ],
       },
       // 哈希静态资源：强缓存（放在通配规则之后确保最终生效值为 immutable）
@@ -71,7 +55,14 @@ const nextConfig: NextConfig = {
       // 仅允许同源内嵌回调页在极少数子 iframe 回退场景下被父卡片接收 postMessage
       {
         source: '/auth/callback',
-        headers: [{ key: 'X-Frame-Options', value: 'SAMEORIGIN' }],
+        headers: [
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+          {
+            key: 'Content-Security-Policy',
+            value:
+              `default-src 'self'; script-src 'self' 'unsafe-inline'${scriptEvalDirective}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self'; frame-ancestors 'self'; base-uri 'self';`,
+          },
+        ],
       },
     ];
   },

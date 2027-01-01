@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/subtle"
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
@@ -29,10 +30,10 @@ import (
 )
 
 const (
-	// DefaultMailBrandName 默认发件品牌名（避免泛化的「SSO 用户中心」文案触发反垃圾策略）。
-	DefaultMailBrandName = "蒜香飞行矮堇瓜"
-	// DefaultMailSiteDomain 默认可核验服务域名兜底值。
-	DefaultMailSiteDomain = "sso.pengyg.top"
+	// DefaultMailBrandName 默认发件品牌名（优先取 DB smtp_from_name，其次环境变量 SMTP_FROM_NAME / SITE_NAME）。
+	DefaultMailBrandName = "统一身份认证中心"
+	// DefaultMailSiteDomain 默认可核验服务域名兜底值（优先取 DB frontend_url 或环境变量 FRONTEND_URL）。
+	DefaultMailSiteDomain = "sso.example.com"
 )
 
 var (
@@ -158,15 +159,19 @@ func (s *EmailService) SendVerificationCode(email, codeType string) error {
 		log.Printf("[EMAIL] 发送验证码失败（type=%s）: %v", codeType, err)
 		return errors.New("发送验证邮件失败，请稍后重试或联系管理员检查 SMTP 服务")
 	}
+	// 新验证码成功发出后作废同目标同类型的历史未使用旧码，杜绝多码并存降低爆破熵
+	_ = s.db.Model(&database.VerificationCode{}).
+		Where("target = ? AND type = ? AND used = ? AND id != ?", email, codeType, false, vc.ID).
+		Update("used", true).Error
 
 	return nil
 }
 
-// VerifyCode checks if a verification code is valid and marks it as used.
+// VerifyCode checks if a verification code is valid (with attempt cap & atomic consume) and marks it as used.
 func (s *EmailService) VerifyCode(target, code, codeType string) error {
 	var vc database.VerificationCode
-	err := s.db.Where("target = ? AND code = ? AND type = ? AND used = ? AND expires_at > ?",
-		target, code, codeType, false, time.Now()).
+	err := s.db.Where("target = ? AND type = ? AND used = ? AND expires_at > ?",
+		target, codeType, false, time.Now()).
 		Order("created_at DESC").
 		First(&vc).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -176,7 +181,33 @@ func (s *EmailService) VerifyCode(target, code, codeType string) error {
 		return fmt.Errorf("verify code: %w", err)
 	}
 
-	s.db.Model(&vc).Update("used", true)
+	if vc.Attempts >= 5 {
+		_ = s.db.Model(&vc).Update("used", true).Error
+		return errors.New("验证码已失效，请重新获取")
+	}
+
+	if subtle.ConstantTimeCompare([]byte(vc.Code), []byte(code)) != 1 {
+		_ = s.db.Model(&database.VerificationCode{}).Where("id = ?", vc.ID).
+			UpdateColumn("attempts", gorm.Expr("attempts + 1")).Error
+		if vc.Attempts+1 >= 5 {
+			_ = s.db.Model(&database.VerificationCode{}).Where("id = ?", vc.ID).
+				Update("used", true).Error
+		}
+		return ErrInvalidCode
+	}
+
+	res := s.db.Model(&database.VerificationCode{}).
+		Where("id = ? AND used = ? AND attempts < 5", vc.ID, false).
+		Updates(map[string]interface{}{
+			"used":     true,
+			"attempts": gorm.Expr("attempts + 1"),
+		})
+	if res.Error != nil {
+		return fmt.Errorf("consume code: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrInvalidCode
+	}
 	return nil
 }
 
@@ -239,8 +270,25 @@ func isPureASCII(s string) bool {
 }
 
 func (s *EmailService) resolveBrandName(smtpCfg config.SMTPConfig) string {
+	// 优先级：DB smtp_from_name > env SMTP_FROM_NAME > DB brand_name > env SITE_NAME > 默认值
+	if s.db != nil {
+		var fromNameSetting database.SystemSetting
+		if err := s.db.First(&fromNameSetting, "key = ?", "smtp_from_name").Error; err == nil {
+			if v := sanitizeHeaderToken(fromNameSetting.Value); v != "" {
+				return v
+			}
+		}
+	}
 	if name := sanitizeHeaderToken(smtpCfg.FromName); name != "" {
 		return name
+	}
+	if s.db != nil {
+		var brandSetting database.SystemSetting
+		if err := s.db.First(&brandSetting, "key = ?", SettingBrandName).Error; err == nil {
+			if v := sanitizeHeaderToken(brandSetting.Value); v != "" {
+				return v
+			}
+		}
 	}
 	return DefaultMailBrandName
 }
@@ -337,7 +385,7 @@ func resolveSenderIdentity(rawFrom, brandName string) (fromHeader string, envelo
 		}
 	}
 	if senderDomain == "" {
-		senderDomain = "pengyg.top"
+		senderDomain = "example.com"
 	}
 
 	if isPureASCII(displayName) {
@@ -441,16 +489,23 @@ func composeMultipartAlternativeMessage(fromHeader, senderDomain, toAddr, subjec
 	return msgBuf.Bytes(), envelopeTo, nil
 }
 
-// resolveLogoURL 解析邮件页眉展示的品牌 Logo公网地址，优先读取 smtp_logo_url 配置。
+// resolveLogoURL 解析邮件页眉展示的品牌 Logo 公网地址，优先读取 DB smtp_logo_url，其次环境变量 SMTP_LOGO_URL。
 func (s *EmailService) resolveLogoURL(siteDomain string) string {
+	val := ""
 	if s.db != nil {
 		var setting database.SystemSetting
 		if err := s.db.First(&setting, "key = ?", "smtp_logo_url").Error; err == nil {
-			val := sanitizeHeaderToken(setting.Value)
-			if strings.HasPrefix(val, "https://") || strings.HasPrefix(val, "http://") {
-				return val
-			}
+			val = sanitizeHeaderToken(setting.Value)
 		}
+	}
+	if val == "" {
+		val = sanitizeHeaderToken(s.smtp.LogoURL)
+	}
+	if strings.HasPrefix(val, "https://") || strings.HasPrefix(val, "http://") {
+		return val
+	}
+	if strings.HasPrefix(val, "/") {
+		return fmt.Sprintf("https://%s%s", siteDomain, val)
 	}
 	return fmt.Sprintf("https://%s/custom/logo.jpg", siteDomain)
 }

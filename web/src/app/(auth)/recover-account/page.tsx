@@ -66,7 +66,7 @@ function RecoverAccountContent() {
   const redirectTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    stripSensitiveQueryParams(['temp_token']);
+    stripSensitiveQueryParams(['temp_token', 'user_id']);
     return () => {
       if (redirectTimerRef.current !== null) {
         window.clearTimeout(redirectTimerRef.current);
@@ -128,6 +128,34 @@ function RecoverAccountContent() {
 
       clearAuthTempFlow(AUTH_FLOW_KEYS.RECOVER_ACCOUNT);
       setBusy(false);
+
+      if (data.requires_2fa_setup && data.user_id && data.temp_token) {
+        saveAuthTempFlow(AUTH_FLOW_KEYS.TWO_FACTOR_SETUP, {
+          user_id: data.user_id,
+          temp_token: data.temp_token,
+          redirect,
+          add_account: isAddAccount ? '1' : undefined,
+        });
+        setSuccess('账号已恢复，正在前往两步验证设置…');
+        redirectTimerRef.current = window.setTimeout(() => {
+          router.push('/2fa/setup');
+        }, 250);
+        return;
+      }
+      if (data.requires_2fa && data.user_id && data.temp_token) {
+        saveAuthTempFlow(AUTH_FLOW_KEYS.TWO_FACTOR, {
+          user_id: data.user_id,
+          temp_token: data.temp_token,
+          redirect,
+          add_account: isAddAccount ? '1' : undefined,
+        });
+        setSuccess('账号已恢复，正在前往两步验证…');
+        redirectTimerRef.current = window.setTimeout(() => {
+          router.push('/2fa');
+        }, 250);
+        return;
+      }
+
       setSuccess('您的账号注销申请已成功撤销，正在登录…');
       if (!data.app_auth_flow) {
         await refreshUser();
@@ -135,7 +163,7 @@ function RecoverAccountContent() {
 
       redirectTimerRef.current = window.setTimeout(() => {
         navigateAfterAuth(router, validateRedirect(redirect), { fromLogin: true });
-      }, 1200);
+      }, 250);
     } catch (err) {
       setError(err instanceof Error ? err.message : '操作失败，请稍后重试');
       setBusy(false);

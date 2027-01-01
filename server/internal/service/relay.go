@@ -329,7 +329,7 @@ func (s *AuthService) ConsumeLoginRelay(rawPollToken, ip, userAgent, deviceID st
 
 	// 严格保留 2FA 安全边界：如目标设备需要两步验证，不直接发放会话 Cookie
 	if errType, required := s.checkTwoFactorRequirement(&user, ip, userAgent, deviceID); required {
-		tempToken, err := s.generateTwoFactorTempToken(&user, deviceID)
+		tempToken, err := s.generateTwoFactorTempToken(&user, deviceID, errType)
 		if err != nil {
 			return nil, nil, relay, fmt.Errorf("生成两步验证临时令牌失败: %w", err)
 		}

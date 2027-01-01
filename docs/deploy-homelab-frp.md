@@ -93,6 +93,11 @@ server {
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_ciphers HIGH:!aNULL:!MD5;
 
+    # 内部监控指标默认拒绝公网访问（如需外部 Prometheus 抓取，请配置 METRICS_TOKEN 后再放行）
+    location = /metrics {
+        deny all;
+    }
+
     # 1. 前端静态网页与接口反代
     location / {
         proxy_pass http://127.0.0.1:8443; # frp 映射回来的本地前端端口
@@ -121,6 +126,7 @@ server {
 
     # 3. 后端 API 接口反代
     location /api/ {
+        client_max_body_size 512m; # 支持头像、Logo 及 ip2region 数据库上传
         proxy_pass http://127.0.0.1:8444; # frp 映射回来的本地后端端口
         
         proxy_set_header Host $host;
@@ -165,7 +171,7 @@ sudo npm install pm2 -g
 
 #### 3.1 克隆代码
 ```bash
-git clone https://github.com/p2003722/sso.git /app/sso
+git clone https://github.com/your-org/sso.git /app/sso
 ```
 
 #### 3.2 编译后端

@@ -30,22 +30,22 @@ func TestWeChatOARelay(t *testing.T) {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
 
-	db.Create(&database.SystemSetting{Key: service.SettingPayGateBaseURL, Value: "https://pay.pengyg.top"})
+	db.Create(&database.SystemSetting{Key: service.SettingPayGateBaseURL, Value: "https://pay.example.com"})
 	db.Create(&database.Application{
 		ID:           "app-1",
 		Name:         "测试应用",
 		ClientID:     "client-1",
-		RedirectURIs: `["https://app.pengyg.top/callback"]`,
-		HomepageURL:  "https://portal.pengyg.top",
+		RedirectURIs: `["https://app.example.com/callback"]`,
+		HomepageURL:  "https://portal.example.com",
 	})
 
 	h := NewSocialHandler(nil, nil, nil, db, &config.Config{
 		AppEnv:      "production",
-		FrontendURL: "https://sso.pengyg.top",
+		FrontendURL: "https://sso.example.com",
 	})
 
 	// 1. 合法 PayGate 回调目标：302 保留原参数并合并 code / state
-	u1 := "/api/social/wechat-oa-relay?target=" + url.QueryEscape("https://pay.pengyg.top/c/tok123?oa_oauth=1") + "&code=wx_code_99&state=oa"
+	u1 := "/api/social/wechat-oa-relay?target=" + url.QueryEscape("https://pay.example.com/c/tok123?oa_oauth=1") + "&code=wx_code_99&state=oa"
 	rec1 := httptest.NewRecorder()
 	h.WeChatOARelay(rec1, httptest.NewRequest(http.MethodGet, u1, nil))
 	if rec1.Code != http.StatusFound {
@@ -55,7 +55,7 @@ func TestWeChatOARelay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Location 解析失败: %v", err)
 	}
-	if loc1.Scheme != "https" || loc1.Host != "pay.pengyg.top" || loc1.Path != "/c/tok123" {
+	if loc1.Scheme != "https" || loc1.Host != "pay.example.com" || loc1.Path != "/c/tok123" {
 		t.Fatalf("回跳地址不正确: %s", loc1.String())
 	}
 	if loc1.Query().Get("oa_oauth") != "1" || loc1.Query().Get("code") != "wx_code_99" || loc1.Query().Get("state") != "oa" {
@@ -66,7 +66,7 @@ func TestWeChatOARelay(t *testing.T) {
 	}
 
 	// 2. 合法已登记应用域名放行
-	u2 := "/api/social/wechat-oa-relay?target=" + url.QueryEscape("https://app.pengyg.top/pay/done") + "&code=c2"
+	u2 := "/api/social/wechat-oa-relay?target=" + url.QueryEscape("https://app.example.com/pay/done") + "&code=c2"
 	rec2 := httptest.NewRecorder()
 	h.WeChatOARelay(rec2, httptest.NewRequest(http.MethodGet, u2, nil))
 	if rec2.Code != http.StatusFound {
@@ -77,10 +77,10 @@ func TestWeChatOARelay(t *testing.T) {
 	badTargets := []string{
 		"",
 		"https://evil.com/steal",
-		"https://pay.pengyg.top.evil.com/c/tok123",
+		"https://pay.example.com.evil.com/c/tok123",
 		"javascript:alert(1)",
-		"http://pay.pengyg.top/c/tok123",
-		"https://user:pass@pay.pengyg.top/c/tok123",
+		"http://pay.example.com/c/tok123",
+		"https://user:pass@pay.example.com/c/tok123",
 	}
 	for _, target := range badTargets {
 		req := httptest.NewRequest(http.MethodGet, "/api/social/wechat-oa-relay?target="+url.QueryEscape(target)+"&code=abc", nil)

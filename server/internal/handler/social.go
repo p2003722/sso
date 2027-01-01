@@ -271,8 +271,8 @@ func (h *SocialHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 		state = state + ":" + verifier
 	}
 
-	// HMAC sign the state to prevent tampering
-	mac := hmac.New(sha256.New, []byte(h.cfg.JWTKeyID))
+	// HMAC sign the state to prevent tampering (using dedicated server-side key, never public JWKS kid)
+	mac := hmac.New(sha256.New, h.cfg.ServerHMACKey("social-oauth-state"))
 	mac.Write([]byte(state))
 	signature := hex.EncodeToString(mac.Sum(nil))
 	state = state + ":" + signature
@@ -472,7 +472,7 @@ func (h *SocialHandler) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	stateSig := stateParts[len(stateParts)-1]
 	stateData := strings.Join(stateParts[:len(stateParts)-1], ":")
-	stateMac := hmac.New(sha256.New, []byte(h.cfg.JWTKeyID))
+	stateMac := hmac.New(sha256.New, h.cfg.ServerHMACKey("social-oauth-state"))
 	stateMac.Write([]byte(stateData))
 	expectedSig := hex.EncodeToString(stateMac.Sum(nil))
 	if !hmac.Equal([]byte(stateSig), []byte(expectedSig)) {
@@ -593,7 +593,11 @@ func (h *SocialHandler) Callback(w http.ResponseWriter, r *http.Request) {
 
 	socialRedirectHint := ""
 	if redirectCookie, err := r.Cookie("social_redirect"); err == nil && redirectCookie.Value != "" {
-		socialRedirectHint = redirectCookie.Value
+		if unesc, uerr := url.QueryUnescape(redirectCookie.Value); uerr == nil && isSafeLocalRedirectPath(unesc) {
+			socialRedirectHint = unesc
+		} else if isSafeLocalRedirectPath(redirectCookie.Value) {
+			socialRedirectHint = redirectCookie.Value
+		}
 	}
 	flowApp, flowPlatform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, socialRedirectHint)
 	sessOpts := buildSessionCreateOptions(flowApp, flowPlatform, isAppFlow)
@@ -782,7 +786,7 @@ func (h *SocialHandler) LinkAccount(w http.ResponseWriter, r *http.Request) {
 		state = state + ":" + verifier
 	}
 	// HMAC sign the state
-	linkMac := hmac.New(sha256.New, []byte(h.cfg.JWTKeyID))
+	linkMac := hmac.New(sha256.New, h.cfg.ServerHMACKey("social-oauth-state"))
 	linkMac.Write([]byte(state))
 	linkSig := hex.EncodeToString(linkMac.Sum(nil))
 	state = state + ":" + linkSig
@@ -1099,18 +1103,20 @@ func (h *SocialHandler) BindExist(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Auto-grant consent if associated with an application (e.g. miniapp/client registration)
-	targetClientID := req.ClientID
-	if targetClientID == "" && tempLoginData != nil && tempLoginData.ProviderData != "" {
+	// 仅信任服务端在临时社交会话（ProviderData）或 OAuth 流态 Cookie 中记录的 client_id，严禁采信请求体任意 client_id
+	targetClientID := ""
+	if tempLoginData != nil && tempLoginData.ProviderData != "" {
 		var pd map[string]interface{}
 		if err := json.Unmarshal([]byte(tempLoginData.ProviderData), &pd); err == nil {
 			if cid, ok := pd["client_id"].(string); ok && cid != "" {
 				targetClientID = cid
 			}
+		} else {
+			targetClientID = strings.TrimSpace(tempLoginData.ProviderData)
 		}
-		if targetClientID == "" {
-			targetClientID = tempLoginData.ProviderData
-		}
+	}
+	if targetClientID == "" && flowApp != nil {
+		targetClientID = flowApp.ClientID
 	}
 	if targetClientID != "" {
 		if app, err := h.oauthService.GetApplicationByClientID(targetClientID); err == nil && app != nil {
@@ -1194,18 +1200,20 @@ func (h *SocialHandler) BindNew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Auto-grant consent if associated with an application (e.g. miniapp/client registration)
-	targetClientID := req.ClientID
-	if targetClientID == "" && tempLoginData != nil && tempLoginData.ProviderData != "" {
+	// 仅信任服务端在临时社交会话（ProviderData）或 OAuth 流态 Cookie 中记录的 client_id，严禁采信请求体任意 client_id
+	targetClientID := ""
+	if tempLoginData != nil && tempLoginData.ProviderData != "" {
 		var pd map[string]interface{}
 		if err := json.Unmarshal([]byte(tempLoginData.ProviderData), &pd); err == nil {
 			if cid, ok := pd["client_id"].(string); ok && cid != "" {
 				targetClientID = cid
 			}
+		} else {
+			targetClientID = strings.TrimSpace(tempLoginData.ProviderData)
 		}
-		if targetClientID == "" {
-			targetClientID = tempLoginData.ProviderData
-		}
+	}
+	if targetClientID == "" && flowApp != nil {
+		targetClientID = flowApp.ClientID
 	}
 	if targetClientID != "" {
 		if app, err := h.oauthService.GetApplicationByClientID(targetClientID); err == nil && app != nil {
@@ -1272,6 +1280,10 @@ func (h *SocialHandler) MiniAppExchange(w http.ResponseWriter, r *http.Request) 
 	app, err := h.oauthService.ValidateClientCredentials(req.ClientID, req.ClientSecret)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "应用凭据无效: " + err.Error()})
+		return
+	}
+	if app.IsDynamic {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "动态注册客户端无权调用小程序 unionid 换票接口"})
 		return
 	}
 

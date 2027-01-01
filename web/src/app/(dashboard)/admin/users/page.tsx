@@ -38,6 +38,7 @@ interface UserRow {
   email: string;
   phone: string;
   role: 'user' | 'admin';
+  groups?: string;
   is_active: boolean;
   two_factor_enabled?: boolean;
   two_factor_mode?: 'loose' | 'smart' | 'strict';
@@ -372,6 +373,7 @@ export default function AdminUsersPage() {
     email: '',
     phone: '',
     role: 'user' as 'user' | 'admin',
+    groups: '',
   });
   const [editSaving, setEditSaving] = useState(false);
 
@@ -1002,6 +1004,7 @@ export default function AdminUsersPage() {
       email: user.email || '',
       phone: user.phone || '',
       role: user.role,
+      groups: user.groups || '',
     });
     setModalTab('info');
     setIdentities([]);
@@ -1227,9 +1230,39 @@ export default function AdminUsersPage() {
                     </button>
                   </td>
                   <td className="whitespace-nowrap px-4 py-3.5">
-                    <Badge variant={user.username === 'admin' ? 'success' : user.role === 'admin' ? 'primary' : 'default'}>
-                      {user.username === 'admin' ? '超级管理员' : user.role === 'admin' ? '管理员' : '普通用户'}
-                    </Badge>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant={user.username === 'admin' ? 'success' : user.role === 'admin' ? 'primary' : 'default'}>
+                        {user.username === 'admin' ? '超级管理员' : user.role === 'admin' ? '管理员' : '普通用户'}
+                      </Badge>
+                      {(() => {
+                        const gs = (user.groups || '')
+                          .split(',')
+                          .map((g) => g.trim())
+                          .filter(Boolean);
+                        if (gs.length === 0) return null;
+                        return (
+                          <>
+                            {gs.slice(0, 2).map((g) => (
+                              <span
+                                key={g}
+                                className="inline-flex max-w-[110px] truncate rounded-full border border-[var(--border-hairline)] bg-[var(--bg-sunken)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-2)]"
+                                title={g}
+                              >
+                                {g}
+                              </span>
+                            ))}
+                            {gs.length > 2 && (
+                              <span
+                                className="inline-flex rounded-full bg-[var(--bg-sunken)] px-1.5 py-0.5 text-[11px] text-[var(--ink-3)]"
+                                title={gs.join(', ')}
+                              >
+                                +{gs.length - 2}
+                              </span>
+                            )}
+                          </>
+                        );
+                      })()}
+                    </div>
                   </td>
                   <td className="whitespace-nowrap px-4 py-3.5">
                     <Badge variant={user.is_active ? 'success' : 'error'}>
@@ -1516,6 +1549,15 @@ export default function AdminUsersPage() {
                   disabled={isTargetSuperAdmin}
                 />
               </div>
+
+              <Input
+                label="用户组 (OIDC Groups)"
+                value={editForm.groups}
+                onChange={(e) => setEditForm((p) => ({ ...p, groups: e.target.value }))}
+                placeholder="例如：admins, ops, family（英文逗号分隔）"
+                hint="写入 ID Token / UserInfo 的 groups 声明，便于 Proxmox VE、Grafana、Portainer 等下游应用映射角色权限。"
+                disabled={isReadOnlySuperAdmin}
+              />
 
               <div className="mt-2 flex flex-wrap items-center justify-end gap-2.5">
                 {isSuperAdmin && editModal.user && currentUser?.id !== editModal.user.id && !isTargetSuperAdmin && (

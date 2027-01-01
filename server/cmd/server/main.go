@@ -2,13 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -57,8 +59,38 @@ func main() {
 		log.Fatalf("Failed to migrate legacy miniapp credentials: %v", err)
 	}
 
-	// Create default admin user if not exists (uses password from env)
-	createDefaultAdmin(db, cfg.AdminDefaultPassword, cfg.AdminDefaultEmail, cfg.AdminDefaultPhone)
+	// 首次启动判定：若数据库已有用户直接放行；若为空库且设置了 ADMIN_DEFAULT_PASSWORD 则无头创建管理员；
+	// 否则自动进入 /setup 可视化初始化向导（生成一次性引导令牌并落盘 0600 文件）。
+	var userCount int64
+	if err := db.Model(&database.User{}).Count(&userCount).Error; err != nil {
+		log.Fatalf("Failed to count users: %v", err)
+	}
+	var setupToken, setupTokenFile string
+	if userCount == 0 {
+		if cfg.AdminPasswordFromEnv {
+			createDefaultAdmin(db, cfg.AdminDefaultPassword, cfg.AdminDefaultEmail, cfg.AdminDefaultPhone)
+		} else {
+			buf := make([]byte, 16)
+			if _, err := rand.Read(buf); err != nil {
+				log.Fatalf("Failed to generate setup token: %v", err)
+			}
+			setupToken = hex.EncodeToString(buf)
+			setupTokenFile = filepath.Join(filepath.Dir(cfg.DatabasePath), "setup_token.txt")
+			_ = os.MkdirAll(filepath.Dir(setupTokenFile), 0o700)
+			if err := os.WriteFile(setupTokenFile, []byte(setupToken+"\n"), 0o600); err != nil {
+				log.Printf("⚠️  写入初始化引导令牌文件失败: %v", err)
+			}
+			log.Printf("========================================================")
+			log.Printf("检测到首次启动且未预设管理员密码，已启用 /setup 可视化初始化向导")
+			log.Printf("出于安全考虑，访问 /setup 必须填写一次性初始化引导令牌（Setup Token）：")
+			log.Printf("  宿主机/文件读取: cat %s", setupTokenFile)
+			log.Printf("  Docker 容器读取: docker exec sso-server cat /app/data/setup_token.txt")
+			if cfg.AppEnv == "development" {
+				log.Printf("  [开发模式便捷输出] Setup Token: %s", setupToken)
+			}
+			log.Printf("========================================================")
+		}
+	}
 
 	// Seed dynamic social configs
 	seedSocialConfigs(db, cfg)
@@ -78,8 +110,12 @@ func main() {
 		}
 	}
 
+	// 统一从 cfg.DataDir() 派生本地资源与上传目录，避免改变工作目录或自定义 DATABASE_PATH 时路径错位
+	dataDir := cfg.DataDir()
+	service.SetAvatarUploadDir(filepath.Join(dataDir, "uploads"))
+	service.SetTrustedProxyChecker(middleware.IsTrustedProxy)
 	// Initialize IPService
-	ipService := service.NewIPService("./data/ip2region/base_full_v4.xdb", "./data/ip2region/base_full_v6.xdb")
+	ipService := service.NewIPService(filepath.Join(dataDir, "ip2region", "base_full_v4.xdb"), filepath.Join(dataDir, "ip2region", "base_full_v6.xdb"))
 
 	// Initialize services
 	authService := service.NewAuthService(db, cfg.SessionExpiry, ipService)
@@ -88,6 +124,7 @@ func main() {
 	authService.SetOnSessionsRevoked(tokenService.TriggerBackchannelLogout)
 	sessionService := service.NewSessionService(db, cfg.SessionExpiry)
 	userService := service.NewUserService(db, ipService)
+	userService.SetOnSessionsRevoked(tokenService.TriggerBackchannelLogout)
 	oauthService := service.NewOAuthService(db)
 	emailService := service.NewEmailService(db, cfg.SMTP)
 	emailService.SetEncryptionKey(cfg.EncryptionKey)
@@ -112,6 +149,9 @@ func main() {
 	adminHandler := handler.NewAdminHandler(userService, oauthService, miniappService, db, cfg, ipService, tokenService, authService)
 	adminHandler.SetSMSService(smsService)
 	adminHandler.SetEmailService(emailService)
+	if setupToken != "" {
+		adminHandler.ConfigureSetupWizard(setupToken, setupTokenFile)
+	}
 	passkeyHandler := handler.NewPasskeyHandler(passkeyService, authService, db, cfg)
 	miniappHandler := handler.NewMiniappHandler(authService, tokenService, oauthService, userService, miniappService, db, cfg)
 	verifyHandler := handler.NewVerifyHandler(db)
@@ -143,8 +183,16 @@ func main() {
 		log.Println("未配置 TRUSTED_PROXIES，客户端源 IP 将一律采用直连 TCP RemoteAddr")
 	}
 
+	frontendURLFunc := func() string { return database.GetSetting(db, "frontend_url", cfg.FrontendURL) }
+
 	// Initialize API signature manager
 	sigManager := middleware.NewSignatureManager(cfg.SignKey, 60, 120)
+	sigManager.SetOriginPolicy(frontendURLFunc, cfg.AppEnv == "development")
+	adminHandler.SetSignatureManager(sigManager)
+	if cfg.PreviousSignKey != "" {
+		sigManager.SetPreviousMiniAppSignKey(cfg.PreviousSignKey)
+		log.Println("已启用小程序端点过渡期旧签名密钥兼容（SSO_SIGN_KEY_PREVIOUS）")
+	}
 
 	// Setup router
 	r := router.New(
@@ -162,10 +210,10 @@ func main() {
 		paygateHandler,
 		authMW,
 		sigManager,
-		func() string { return database.GetSetting(db, "frontend_url", cfg.FrontendURL) },
+		frontendURLFunc,
 		func() []string {
 			var list []string
-			// 1. 从配置中读取手动指定的跨域来源
+			// 1. 第一方额外允许携带凭证的跨域来源（由管理员显式配置）
 			val := database.GetSetting(db, "additional_cors_origins", "")
 			if val == "" {
 				list = append(list, cfg.AdditionalCORSOrigins...)
@@ -177,17 +225,11 @@ func main() {
 					}
 				}
 			}
-			// 2. 自动添加所有注册应用的 HomepageURL 作为允许的跨域来源
-			var apps []database.Application
-			if err := db.Select("homepage_url").Where("homepage_url != ''").Find(&apps).Error; err == nil {
-				for _, app := range apps {
-					if u, err := url.Parse(app.HomepageURL); err == nil && u.Scheme != "" && u.Host != "" {
-						origin := u.Scheme + "://" + u.Host
-						list = append(list, origin)
-					}
-				}
-			}
 			return list
+		},
+		func() []string {
+			// 2. 第三方 OAuth 应用 HomepageURL 仅对无 Cookie 的公开协议端点开放无凭证 CORS
+			return database.GetCachedAppCORSOrigins(db)
 		},
 		func() int { return database.GetSettingInt(db, "rate_limit_auth", cfg.RateLimitAuth) },
 		func() int { return database.GetSettingInt(db, "rate_limit_code", cfg.RateLimitCode) },
@@ -242,8 +284,10 @@ func main() {
 		IdleTimeout:  60 * time.Second,
 	}
 
-	// Graceful shutdown
+	// Graceful shutdown（使用 channel 等待 Shutdown 与 DB 关闭完成后再退出 main）
+	shutdownDone := make(chan struct{})
 	go func() {
+		defer close(shutdownDone)
 		sigChan := make(chan os.Signal, 1)
 		signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 		<-sigChan
@@ -260,6 +304,11 @@ func main() {
 		if err := server.Shutdown(shutdownCtx); err != nil {
 			log.Printf("Server shutdown error: %v", err)
 		}
+		if sqlDB != nil {
+			if err := sqlDB.Close(); err != nil {
+				log.Printf("Database close error: %v", err)
+			}
+		}
 	}()
 
 	log.Printf("SSO Server starting on %s", addr)
@@ -267,6 +316,7 @@ func main() {
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("Server error: %v", err)
 	}
+	<-shutdownDone
 
 	log.Println("Server stopped gracefully")
 }

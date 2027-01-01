@@ -42,7 +42,7 @@ func splitRelayURIList(raw string) []string {
 	})
 }
 
-func (h *SocialHandler) collectTrustedRelayOrigins() map[string]struct{} {
+func (h *SocialHandler) isTrustedRelayTarget(origin, rawTarget string) bool {
 	origins := make(map[string]struct{})
 	add := func(raw string) {
 		if o, _, ok := normalizeRelayOrigin(raw); ok {
@@ -54,27 +54,35 @@ func (h *SocialHandler) collectTrustedRelayOrigins() map[string]struct{} {
 		add(h.cfg.PayGate.BaseURL)
 		add(h.cfg.FrontendURL)
 	}
-	if h.db == nil {
-		return origins
-	}
-
-	var settingRows []database.SystemSetting
-	if err := h.db.Where("key IN ?", []string{service.SettingPayGateBaseURL, "frontend_url"}).Find(&settingRows).Error; err == nil {
-		for _, row := range settingRows {
-			add(row.Value)
+	if h.db != nil {
+		var settingRows []database.SystemSetting
+		if err := h.db.Where("key IN ?", []string{service.SettingPayGateBaseURL, "frontend_url"}).Find(&settingRows).Error; err == nil {
+			for _, row := range settingRows {
+				add(row.Value)
+			}
 		}
+	}
+	if _, ok := origins[origin]; ok {
+		return true
+	}
+	if h.db == nil {
+		return false
 	}
 
 	var apps []database.Application
 	if err := h.db.Select("redirect_uris", "homepage_url").Where("is_dynamic = ?", false).Find(&apps).Error; err == nil {
 		for _, app := range apps {
-			add(app.HomepageURL)
+			if o, _, ok := normalizeRelayOrigin(app.HomepageURL); ok && o == origin {
+				return true
+			}
 			for _, uri := range splitRelayURIList(app.RedirectURIs) {
-				add(uri)
+				if service.MatchRedirectOriginPattern(uri, rawTarget) {
+					return true
+				}
 			}
 		}
 	}
-	return origins
+	return false
 }
 
 func isAllowedDevHTTPHost(host string) bool {
@@ -84,8 +92,8 @@ func isAllowedDevHTTPHost(host string) bool {
 }
 
 // WeChatOARelay handles GET /api/social/wechat-oa-relay.
-// 供已满额的微信服务号网页授权域名场景复用 SSO 域名（如 sso.pengyg.top）做安全 OAuth 回调中继。
-// 严格校验 target 归属可信应用 Origin 白名单，杜绝开放重定向漏洞。
+// 供已满额的微信服务号网页授权域名场景复用 SSO 域名做安全 OAuth 回调中继。
+// 严格校验 target 归属可信应用 Origin 或泛域名回调白名单，杜绝开放重定向漏洞。
 func (h *SocialHandler) WeChatOARelay(w http.ResponseWriter, r *http.Request) {
 	backURL := ""
 	if h.cfg != nil {
@@ -107,8 +115,7 @@ func (h *SocialHandler) WeChatOARelay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	trustedOrigins := h.collectTrustedRelayOrigins()
-	if _, allowed := trustedOrigins[origin]; !allowed {
+	if !h.isTrustedRelayTarget(origin, rawTarget) {
 		renderBrowserErrorPage(w, http.StatusBadRequest, "目标域名未授权", "该中继目标地址未在可信应用白名单内，已拦截本次跳转。", backURL)
 		return
 	}

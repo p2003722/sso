@@ -4,8 +4,10 @@
  * 零外部依赖，兼容现代浏览器、Next.js SSR/客户端全环境
  */
 
+export const EXPLICIT_SIGN_KEY = process.env.NEXT_PUBLIC_SSO_SIGN_KEY || "";
+
 export const DEFAULT_SIGN_KEY =
-  process.env.NEXT_PUBLIC_SSO_SIGN_KEY || "SSO_PORTAL_SECURE_SIGN_KEY_2026";
+  EXPLICIT_SIGN_KEY || "SSO_PORTAL_SECURE_SIGN_KEY_2026";
 
 /**
  * 标准 SHA-256 纯实现

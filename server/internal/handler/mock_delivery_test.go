@@ -74,9 +74,9 @@ func newMockSMTPConfig(t *testing.T) config.SMTPConfig {
 	return config.SMTPConfig{
 		Host:     "127.0.0.1",
 		Port:     port,
-		Username: "sso@pengyg.top",
+		Username: "sso@example.com",
 		Password: "mock-password",
-		From:     "sso@pengyg.top",
+		From:     "sso@example.com",
 	}
 }
 

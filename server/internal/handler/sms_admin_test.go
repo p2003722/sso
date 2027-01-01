@@ -87,7 +87,7 @@ func TestUpdateSystemSettings_SMSValidationAndSecretEncryption(t *testing.T) {
 		"sms_provider": "aliyun",
 		"sms_access_key": "LTAI_DEMO_KEY",
 		"sms_access_secret": "MY_SUPER_SECRET_12345",
-		"sms_sign_name": "蒜香飞行矮堇瓜",
+		"sms_sign_name": "测试品牌",
 		"sms_template_code": "SMS_474205243",
 		"sms_template_param": "{\"code\":\"{{code}}\"}",
 		"sms_code_expire_minutes": "5"

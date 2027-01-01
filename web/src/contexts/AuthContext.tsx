@@ -18,6 +18,7 @@ import '@/lib/fetch-interceptor';
 
 const ACCOUNT_SYNC_STORAGE_KEY = 'sso_active_account_sync';
 const PUBLIC_AUTH_PATH_PREFIXES = [
+  '/setup',
   '/login',
   '/register',
   '/forgot-password',
@@ -199,8 +200,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [fetchUser]);
 
   // 轮询当前会话状态：仅在明确未认证/禁用时登出，忽略 5xx/429 等临时波动
+  const currentUserId = user?.id;
   useEffect(() => {
-    if (!user) return;
+    if (!currentUserId) return;
 
     const checkSession = async () => {
       try {
@@ -218,7 +220,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           redirectToLoginOnce();
           return;
         }
-        if (data.id && data.id !== user.id) {
+        if (data.id && data.id !== currentUserId) {
           clearPageCache();
           clearPrefetchPool();
           lastUserIdRef.current = data.id;
@@ -236,7 +238,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const startPolling = () => {
       if (intervalId) return;
       void checkSession();
-      intervalId = setInterval(() => void checkSession(), 10000);
+      intervalId = setInterval(() => void checkSession(), 60000);
     };
 
     const stopPolling = () => {
@@ -261,7 +263,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       stopPolling();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [user, refreshAccounts, redirectToLoginOnce]);
+  }, [currentUserId, refreshAccounts, redirectToLoginOnce]);
 
   const switchAccount = useCallback(
     async (userId: string) => {

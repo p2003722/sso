@@ -1,10 +1,15 @@
 package database
 
 import (
+	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
 )
+
+var validGroupNameRe = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,64}$`)
 
 // User represents a registered user in the SSO system.
 type User struct {
@@ -16,6 +21,7 @@ type User struct {
 	DisplayName         string     `gorm:"type:varchar(100)" json:"display_name"`
 	AvatarURL           string     `gorm:"type:varchar(500)" json:"avatar_url"`
 	Role                string     `gorm:"type:varchar(20);default:user" json:"role"`
+	Groups              string     `gorm:"column:groups;type:text;default:''" json:"groups"`
 	IsActive            bool       `gorm:"default:true" json:"is_active"`
 	EmailVerified       bool       `gorm:"default:false" json:"email_verified"`
 	PhoneVerified       bool       `gorm:"default:false" json:"phone_verified"`
@@ -47,6 +53,46 @@ type User struct {
 func (u *User) AfterFind(tx *gorm.DB) (err error) {
 	u.HasTOTPSecret = u.TwoFactorSecret != ""
 	return nil
+}
+
+// GroupSlice 将逗号分隔的用户组字符串解析为去重且非 nil 的字符串切片。
+func (u *User) GroupSlice() []string {
+	if u == nil || strings.TrimSpace(u.Groups) == "" {
+		return []string{}
+	}
+	_, slice, err := NormalizeUserGroups(u.Groups)
+	if err != nil {
+		return []string{}
+	}
+	return slice
+}
+
+// NormalizeUserGroups 解析并校验用户组列表（支持英文逗号、中文逗号或空白分隔，最多 32 个组）。
+func NormalizeUserGroups(raw string) (string, []string, error) {
+	cleaned := strings.ReplaceAll(raw, "，", ",")
+	parts := strings.FieldsFunc(cleaned, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	})
+	seen := make(map[string]struct{}, len(parts))
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if !validGroupNameRe.MatchString(p) {
+			return "", nil, fmt.Errorf("用户组名 %q 不合法（仅允许字母、数字及 ._:-，长度 1~64）", p)
+		}
+		if _, exists := seen[p]; exists {
+			continue
+		}
+		seen[p] = struct{}{}
+		out = append(out, p)
+		if len(out) > 32 {
+			return "", nil, fmt.Errorf("单个用户最多绑定 32 个用户组")
+		}
+	}
+	return strings.Join(out, ","), out, nil
 }
 
 // UserIdentity represents a linked social account for a user.
@@ -117,6 +163,7 @@ type Application struct {
 	IsDynamic             bool      `gorm:"column:is_dynamic;default:false" json:"is_dynamic"`
 	MaxAppSessionsPerUser int       `gorm:"column:max_app_sessions_per_user;default:5" json:"max_app_sessions_per_user"`
 	AppSessionTTLHours    int       `gorm:"column:app_session_ttl_hours;default:0" json:"app_session_ttl_hours"`
+	PreferCustomUsername  bool      `gorm:"column:prefer_custom_username;default:false" json:"prefer_custom_username"`
 	// WechatMiniappAppID / WechatMiniappAppSecret 为 000020 时代的单组小程序凭据，
 	// 已由 000021 迁入 application_miniapps 子表（多小程序）。列为遗留回滚路径保留，
 	// 新代码不再读取；见 MigrateLegacyMiniAppCredentials。
@@ -166,6 +213,7 @@ type RefreshToken struct {
 	UserID    string    `gorm:"index;type:varchar(36)"`
 	AppID     string    `gorm:"type:varchar(36)"`
 	SessionID string    `gorm:"type:varchar(36);default:'';index"`
+	Scopes    string    `gorm:"column:scopes;type:text;default:''"`
 	FamilyID  string    `gorm:"index;type:varchar(36)"`
 	ExpiresAt time.Time
 	IsRevoked bool      `gorm:"default:false"`
@@ -224,11 +272,38 @@ type SocialConfig struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
+// AfterCreate / AfterUpdate / AfterDelete 在应用变更后立即失效 CORS 白名单缓存。
+func (a *Application) AfterCreate(tx *gorm.DB) error {
+	InvalidateRuntimeCaches(tx)
+	return nil
+}
+
+func (a *Application) AfterUpdate(tx *gorm.DB) error {
+	InvalidateRuntimeCaches(tx)
+	return nil
+}
+
+func (a *Application) AfterDelete(tx *gorm.DB) error {
+	InvalidateRuntimeCaches(tx)
+	return nil
+}
+
 // SystemSetting represents dynamic system settings.
 type SystemSetting struct {
 	Key       string    `gorm:"primaryKey;type:varchar(100)" json:"key"`
 	Value     string    `gorm:"type:text" json:"value"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// AfterSave / AfterDelete 在系统设置变更后立即失效内存缓存。
+func (s *SystemSetting) AfterSave(tx *gorm.DB) error {
+	InvalidateRuntimeCaches(tx)
+	return nil
+}
+
+func (s *SystemSetting) AfterDelete(tx *gorm.DB) error {
+	InvalidateRuntimeCaches(tx)
+	return nil
 }
 
 // PasswordResetToken represents a password reset token.

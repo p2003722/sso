@@ -25,7 +25,8 @@ VOLUME ["/app/data"]
 USER sso
 EXPOSE 8080
 
-ENV APP_ENV=production \
+ENV TZ=Asia/Shanghai \
+    APP_ENV=production \
     SERVER_PORT=8080 \
     DATABASE_PATH=/app/data/sso.db \
     RSA_PRIVATE_KEY_PATH=/app/data/jwt_rsa.pem

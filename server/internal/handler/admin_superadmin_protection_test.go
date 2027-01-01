@@ -328,6 +328,7 @@ func TestSuperAdminProtection_SubAdminCanManageNormalUser(t *testing.T) {
 		body   string
 	}{
 		{"修改普通用户昵称", http.MethodPut, "/api/admin/users/" + memberAssets.user.ID, `{"display_name":"已修改昵称"}`},
+		{"强退普通用户会话", http.MethodDelete, "/api/admin/users/" + memberAssets.user.ID + "/sessions/" + memberAssets.session.ID, ""},
 		{"禁用普通用户", http.MethodPut, "/api/admin/users/" + memberAssets.user.ID + "/status", `{"is_active":false}`},
 		{"启用普通用户", http.MethodPut, "/api/admin/users/" + memberAssets.user.ID + "/status", `{"is_active":true}`},
 		{"解绑普通用户Passkey", http.MethodDelete, "/api/admin/users/" + memberAssets.user.ID + "/passkeys/" + memberAssets.passkey.ID, ""},
@@ -336,7 +337,6 @@ func TestSuperAdminProtection_SubAdminCanManageNormalUser(t *testing.T) {
 		{"重置普通用户2FA", http.MethodPost, "/api/admin/users/" + memberAssets.user.ID + "/2fa/disable", ""},
 		{"解绑普通用户邮箱", http.MethodDelete, "/api/admin/users/" + memberAssets.user.ID + "/email", ""},
 		{"解绑普通用户手机号", http.MethodDelete, "/api/admin/users/" + memberAssets.user.ID + "/phone", ""},
-		{"强退普通用户会话", http.MethodDelete, "/api/admin/users/" + memberAssets.user.ID + "/sessions/" + memberAssets.session.ID, ""},
 		{"撤销普通用户应用授权", http.MethodDelete, "/api/admin/consents/" + memberAssets.consent.ID, ""},
 		{"AI强退普通用户剩余会话", http.MethodPost, "/api/admin/ai/action", `{"action":"revoke_user_sessions","user_id":"` + memberAssets.user.ID + `","username":"member01"}`},
 	}

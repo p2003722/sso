@@ -31,10 +31,10 @@ describe('masked-contact 邮箱脱敏与补全解析', () => {
   });
 
   it('第一步已输入完整邮箱时自动预填中间段', () => {
-    const mask = { prefix: 'p2', suffix: '@outlook.com' };
-    expect(extractInitialEmailCompletion('p2003722@outlook.com', mask)).toBe('003722');
-    expect(extractInitialEmailCompletion('p2003722', mask)).toBe('');
-    expect(extractInitialEmailCompletion('other@gmail.com', mask)).toBe('');
+    const mask = { prefix: 'al', suffix: '@example.com' };
+    expect(extractInitialEmailCompletion('alice@example.com', mask)).toBe('ice');
+    expect(extractInitialEmailCompletion('alice', mask)).toBe('');
+    expect(extractInitialEmailCompletion('other@other.example', mask)).toBe('');
   });
 });
 

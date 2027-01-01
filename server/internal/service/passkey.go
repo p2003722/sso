@@ -8,12 +8,27 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 
 	"sso-server/internal/database"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"gorm.io/gorm"
 )
+
+var trustedProxyChecker func(*http.Request) bool
+
+// SetTrustedProxyChecker 注入可信代理判断函数（避免 service 包反向依赖 middleware 造成循环引用）。
+func SetTrustedProxyChecker(fn func(*http.Request) bool) {
+	trustedProxyChecker = fn
+}
+
+func isTrustedProxyReq(r *http.Request) bool {
+	if trustedProxyChecker == nil || r == nil {
+		return false
+	}
+	return trustedProxyChecker(r)
+}
 
 type PasskeyService struct {
 	db *gorm.DB
@@ -103,18 +118,24 @@ func (s *PasskeyService) GetWebAuthn(ctx context.Context, r *http.Request) (*web
 		}
 	}
 
-	// 始终允许本地回环地址进行开发调试
-	allowedOrigins["http://localhost:3000"] = true
-	allowedOrigins["http://localhost:5173"] = true
-	allowedOrigins["http://127.0.0.1:3000"] = true
-	allowedOrigins["http://127.0.0.1:5173"] = true
+	// 仅在非生产环境或前端本身配置为本地回环时放行 localhost/127.0.0.1 调试源
+	isDev := !strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production")
+	uHost := strings.ToLower(u.Hostname())
+	if isDev || uHost == "localhost" || uHost == "127.0.0.1" {
+		allowedOrigins["http://localhost:3000"] = true
+		allowedOrigins["http://localhost:5173"] = true
+		allowedOrigins["http://127.0.0.1:3000"] = true
+		allowedOrigins["http://127.0.0.1:5173"] = true
+	}
 
 	origins := []string{rporigin}
 
 	if r != nil {
-		reqHost := r.Header.Get("X-Forwarded-Host")
-		if reqHost == "" {
-			reqHost = r.Host
+		reqHost := r.Host
+		if isTrustedProxyReq(r) {
+			if xfh := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); xfh != "" {
+				reqHost = strings.TrimSpace(strings.Split(xfh, ",")[0])
+			}
 		}
 
 		actualHost := reqHost // keep host with port if any for origin construction
@@ -129,8 +150,10 @@ func (s *PasskeyService) GetWebAuthn(ctx context.Context, r *http.Request) (*web
 		if r.TLS != nil {
 			scheme = "https"
 		}
-		if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
-			scheme = proto
+		if isTrustedProxyReq(r) {
+			if proto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); proto != "" {
+				scheme = proto
+			}
 		}
 
 		reqOrigin := fmt.Sprintf("%s://%s", scheme, actualHost)
@@ -171,11 +194,29 @@ func (s *PasskeyService) GetWebAuthn(ctx context.Context, r *http.Request) (*web
 		}
 	}
 
+	rpDisplayName := strings.TrimSpace(database.GetSetting(s.db, SettingBrandName, "SSO"))
+	if rpDisplayName == "" {
+		rpDisplayName = "SSO"
+	}
+
 	return webauthn.New(&webauthn.Config{
 		RPID:          rpid,
-		RPDisplayName: "SSO Admin Center",
+		RPDisplayName: rpDisplayName,
 		RPOrigins:     uniqueOrigins,
 	})
+}
+
+// UpdatePasskeyCredential 持久化认证后更新的通行密钥数据（含 SignCount），用于克隆检测。
+func (s *PasskeyService) UpdatePasskeyCredential(ctx context.Context, userID string, cred *webauthn.Credential) error {
+	credBytes, err := json.Marshal(cred)
+	if err != nil {
+		return fmt.Errorf("failed to marshal updated credential: %w", err)
+	}
+	idStr := strings.TrimRight(base64.URLEncoding.EncodeToString(cred.ID), "=")
+	return s.db.WithContext(ctx).
+		Model(&database.UserPasskey{}).
+		Where("user_id = ? AND id = ?", userID, idStr).
+		Update("credential_data", string(credBytes)).Error
 }
 
 func (s *PasskeyService) AddPasskey(ctx context.Context, userID, displayName string, cred *webauthn.Credential) error {

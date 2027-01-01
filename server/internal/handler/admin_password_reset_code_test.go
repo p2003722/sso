@@ -40,6 +40,7 @@ func setupHandlerResetCodeTestEnv(t *testing.T) (*AdminHandler, *AuthHandler, *g
 	if err := db.AutoMigrate(
 		&database.User{},
 		&database.Session{},
+		&database.RefreshToken{},
 		&database.PasswordResetToken{},
 		&database.PasswordHistory{},
 		&database.AuditLog{},

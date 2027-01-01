@@ -185,11 +185,15 @@ export class SSOClient {
         return null;
       }
 
-      const form = encodeForm({
+      const formFields: Record<string, string> = {
         grant_type: 'refresh_token',
         refresh_token: current.refreshToken,
         client_id: this.clientId,
-      });
+      };
+      if (this.clientSecret) {
+        formFields.client_secret = this.clientSecret;
+      }
+      const form = encodeForm(formFields);
 
       try {
         const res = await this.rawRequest(
@@ -448,6 +452,9 @@ export class SSOClient {
 
     const res = await this.rawRequest('POST', '/api/social/bind-exist', payload);
     const data = this.parse<any>(res);
+    if (res.status === 200 && data.requires_2fa) {
+      throw new SSOError(data.message ?? '该账号已开启两步验证，请前往网页端完成验证后绑定', 403, data);
+    }
     if (res.status !== 200 || !data.access_token) {
       throw new SSOError(data.error ?? data.message ?? '绑定失败', res.status, data);
     }
@@ -563,8 +570,29 @@ export class SSOClient {
     await this.request<unknown>('DELETE', `/api/user/sessions/${sessionId}`);
   }
 
-  /** 登出：吊销服务端会话并清除本地令牌。 */
+  /** 登出：吊销服务端会话与 refresh_token 并清除本地令牌。 */
   async logout(): Promise<void> {
+    const current = await this.loadTokens();
+    if (current?.refreshToken && this.clientId) {
+      try {
+        const revokeFields: Record<string, string> = {
+          token: current.refreshToken,
+          client_id: this.clientId,
+        };
+        if (this.clientSecret) {
+          revokeFields.client_secret = this.clientSecret;
+        }
+        await this.rawRequest(
+          'POST',
+          '/api/oauth/token/revoke',
+          undefined,
+          { 'Content-Type': 'application/x-www-form-urlencoded' },
+          encodeForm(revokeFields).toString(),
+        );
+      } catch {
+        /* 继续尝试 logout 并清理本地状态 */
+      }
+    }
     try {
       await this.request<unknown>('POST', '/api/auth/logout');
     } catch {

@@ -52,6 +52,8 @@ interface App {
   max_app_sessions_per_user?: number;
   /** 应用独立会话有效期（小时，0 表示沿用系统默认） */
   app_session_ttl_hours?: number;
+  /** 优先在 preferred_username / username / login 中返回可读自定义用户名（默认 false 返回不可变 UUID） */
+  prefer_custom_username?: boolean;
   created_at: string;
 }
 
@@ -396,6 +398,7 @@ export default function AdminAppsPage() {
     session_mode: 'portal' as 'portal' | 'app' | 'hybrid',
     max_app_sessions_per_user: 5,
     app_session_ttl_hours: 0,
+    prefer_custom_username: false,
   });
   const [editingApp, setEditingApp] = useState<{
     id: string;
@@ -413,6 +416,7 @@ export default function AdminAppsPage() {
     session_mode: 'portal' | 'app' | 'hybrid';
     max_app_sessions_per_user: number;
     app_session_ttl_hours: number;
+    prefer_custom_username: boolean;
   } | null>(null);
   const [createdResult, setCreatedResult] = useState<{ client_id: string; client_secret: string } | null>(null);
   const [creatingApp, setCreatingApp] = useState(false);
@@ -820,6 +824,7 @@ export default function AdminAppsPage() {
           session_mode: newApp.session_mode,
           max_app_sessions_per_user: Math.max(0, Number(newApp.max_app_sessions_per_user) || 0),
           app_session_ttl_hours: Math.max(0, Number(newApp.app_session_ttl_hours) || 0),
+          prefer_custom_username: newApp.prefer_custom_username,
         }),
       });
 
@@ -868,6 +873,7 @@ export default function AdminAppsPage() {
           session_mode: 'portal',
           max_app_sessions_per_user: 5,
           app_session_ttl_hours: 0,
+          prefer_custom_username: false,
         });
         void fetchApps();
         showToast('应用创建成功！', 'success');
@@ -1000,6 +1006,7 @@ export default function AdminAppsPage() {
           session_mode: editingApp.session_mode,
           max_app_sessions_per_user: Math.max(0, Number(editingApp.max_app_sessions_per_user) || 0),
           app_session_ttl_hours: Math.max(0, Number(editingApp.app_session_ttl_hours) || 0),
+          prefer_custom_username: editingApp.prefer_custom_username,
         }),
       });
 
@@ -1367,6 +1374,7 @@ export default function AdminAppsPage() {
                       session_mode: (app.session_mode === 'app' || app.session_mode === 'hybrid' ? app.session_mode : 'portal'),
                       max_app_sessions_per_user: typeof app.max_app_sessions_per_user === 'number' ? app.max_app_sessions_per_user : 5,
                       app_session_ttl_hours: typeof app.app_session_ttl_hours === 'number' ? app.app_session_ttl_hours : 0,
+                      prefer_custom_username: Boolean(app.prefer_custom_username),
                     })
                   }
                 >
@@ -1494,6 +1502,7 @@ export default function AdminAppsPage() {
                     session_mode: (dashboardApp.session_mode === 'app' || dashboardApp.session_mode === 'hybrid' ? dashboardApp.session_mode : 'portal'),
                     max_app_sessions_per_user: typeof dashboardApp.max_app_sessions_per_user === 'number' ? dashboardApp.max_app_sessions_per_user : 5,
                     app_session_ttl_hours: typeof dashboardApp.app_session_ttl_hours === 'number' ? dashboardApp.app_session_ttl_hours : 0,
+                    prefer_custom_username: Boolean(dashboardApp.prefer_custom_username),
                   })
                 }
               >
@@ -1894,10 +1903,10 @@ export default function AdminAppsPage() {
 
             <Input
               label="回调地址"
-              placeholder="https://your-app.com/callback"
+              placeholder="https://your-app.com/callback, https://*.your-app.com/callback"
               value={newApp.redirect_uris}
               onChange={(e) => setNewApp({ ...newApp, redirect_uris: e.target.value })}
-              hint="多个地址用英文逗号分隔"
+              hint="多个地址用英文逗号分隔；支持 *.your-app.com 子域通配（仅限子域前缀，禁止顶级域通配）"
             />
 
             <Input
@@ -1976,6 +1985,22 @@ export default function AdminAppsPage() {
                   checked={newApp.allow_auto_register}
                   onChange={(checked) => setNewApp({ ...newApp, allow_auto_register: checked })}
                   ariaLabel="微信免密无感登录"
+                />
+              </div>
+
+              <div className="flex items-start justify-between gap-3 p-3.5">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-medium text-[var(--ink-1)]">优先返回可读用户名 (preferred_username)</div>
+                  <p className="mt-1 text-[12px] leading-relaxed text-[var(--ink-3)]">
+                    开启后，ID Token 与 UserInfo 中的 <code className="font-mono text-[var(--ink-2)]">preferred_username</code> / <code className="font-mono text-[var(--ink-2)]">username</code> / <code className="font-mono text-[var(--ink-2)]">login</code> 将返回可读用户名而非 UUID（<code className="font-mono text-[var(--ink-2)]">sub</code> 仍保持不可变 UUID）。
+                    <span className="block text-[var(--accent)]">推荐 Gitea、GitLab、Nextcloud、Immich 等自托管应用开启。</span>
+                  </p>
+                </div>
+                <Switch
+                  size="sm"
+                  checked={newApp.prefer_custom_username}
+                  onChange={(checked) => setNewApp({ ...newApp, prefer_custom_username: checked })}
+                  ariaLabel="优先返回可读用户名"
                 />
               </div>
             </div>
@@ -2278,10 +2303,10 @@ export default function AdminAppsPage() {
 
             <Input
               label="回调地址"
-              placeholder="https://your-app.com/callback"
+              placeholder="https://your-app.com/callback, https://*.your-app.com/callback"
               value={editingApp.redirect_uris}
               onChange={(e) => setEditingApp({ ...editingApp, redirect_uris: e.target.value })}
-              hint="多个地址用英文逗号分隔"
+              hint="多个地址用英文逗号分隔；支持 *.your-app.com 子域通配（仅限子域前缀，禁止顶级域通配）"
             />
 
             <Input
@@ -2360,6 +2385,22 @@ export default function AdminAppsPage() {
                   checked={editingApp.allow_auto_register ?? false}
                   onChange={(checked) => setEditingApp({ ...editingApp, allow_auto_register: checked })}
                   ariaLabel="微信免密无感登录"
+                />
+              </div>
+
+              <div className="flex items-start justify-between gap-3 p-3.5">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-medium text-[var(--ink-1)]">优先返回可读用户名 (preferred_username)</div>
+                  <p className="mt-1 text-[12px] leading-relaxed text-[var(--ink-3)]">
+                    开启后，ID Token 与 UserInfo 中的 <code className="font-mono text-[var(--ink-2)]">preferred_username</code> / <code className="font-mono text-[var(--ink-2)]">username</code> / <code className="font-mono text-[var(--ink-2)]">login</code> 将返回可读用户名而非 UUID（<code className="font-mono text-[var(--ink-2)]">sub</code> 仍保持不可变 UUID）。
+                    <span className="block text-[var(--accent)]">推荐 Gitea、GitLab、Nextcloud、Immich 等自托管应用开启。</span>
+                  </p>
+                </div>
+                <Switch
+                  size="sm"
+                  checked={editingApp.prefer_custom_username}
+                  onChange={(checked) => setEditingApp({ ...editingApp, prefer_custom_username: checked })}
+                  ariaLabel="优先返回可读用户名"
                 />
               </div>
             </div>

@@ -53,7 +53,7 @@ func TestAliyunPercentEncodeAndRPCSignature(t *testing.T) {
 		"Action":           "SendSms",
 		"Format":           "JSON",
 		"PhoneNumbers":     "18179870149",
-		"SignName":         "蒜香飞行矮堇瓜",
+		"SignName":         "测试品牌",
 		"SignatureMethod":  "HMAC-SHA1",
 		"SignatureNonce":   "nonce-1",
 		"SignatureVersion": "1.0",
@@ -172,7 +172,7 @@ func TestAliyunSMSSendSingleAndDualParams(t *testing.T) {
 	db.Create(&database.SystemSetting{Key: SettingSMSProvider, Value: SMSProviderAliyunSMS})
 	db.Create(&database.SystemSetting{Key: SettingSMSAccessKey, Value: "ak-sms-demo"})
 	db.Create(&database.SystemSetting{Key: SettingSMSAccessSecret, Value: EncryptSecretWithKey(encKey, "sk-sms-secret")})
-	db.Create(&database.SystemSetting{Key: SettingSMSSignName, Value: "蒜香飞行矮堇瓜"})
+	db.Create(&database.SystemSetting{Key: SettingSMSSignName, Value: "测试品牌"})
 	db.Create(&database.SystemSetting{Key: SettingSMSTemplateCode, Value: "SMS_474205243"})
 	db.Create(&database.SystemSetting{Key: SettingSMSExpireMinutes, Value: "5"})
 
@@ -185,7 +185,7 @@ func TestAliyunSMSSendSingleAndDualParams(t *testing.T) {
 	}
 	if lastForm.Get("Action") != "SendSms" ||
 		lastForm.Get("PhoneNumbers") != "18179870149" ||
-		lastForm.Get("SignName") != "蒜香飞行矮堇瓜" ||
+		lastForm.Get("SignName") != "测试品牌" ||
 		lastForm.Get("TemplateCode") != "SMS_474205243" ||
 		lastForm.Get("AccessKeyId") != "ak-sms-demo" {
 		t.Fatalf("标准 SMS 请求参数不符: %+v", lastForm)
@@ -296,7 +296,7 @@ func TestSendVerificationCodeRollbackOnGatewayError(t *testing.T) {
 	db.Create(&database.SystemSetting{Key: SettingSMSProvider, Value: SMSProviderAliyunSMS})
 	db.Create(&database.SystemSetting{Key: SettingSMSAccessKey, Value: "ak-demo"})
 	db.Create(&database.SystemSetting{Key: SettingSMSAccessSecret, Value: "sk-demo"})
-	db.Create(&database.SystemSetting{Key: SettingSMSSignName, Value: "蒜香飞行矮堇瓜"})
+	db.Create(&database.SystemSetting{Key: SettingSMSSignName, Value: "测试品牌"})
 	db.Create(&database.SystemSetting{Key: SettingSMSTemplateCode, Value: "SMS_BAD"})
 
 	err := svc.SendVerificationCode("18179870149", "sms_login")

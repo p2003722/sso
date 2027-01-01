@@ -32,6 +32,7 @@ func setupAdminResetCodeTestEnv(t *testing.T) (*AuthService, *gorm.DB) {
 	if err := db.AutoMigrate(
 		&database.User{},
 		&database.Session{},
+		&database.RefreshToken{},
 		&database.PasswordResetToken{},
 		&database.PasswordHistory{},
 		&database.AuditLog{},

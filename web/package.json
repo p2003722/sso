@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "mkdir -p .next_chunks_bak && cp -r .next/static/chunks/* .next_chunks_bak/ 2>/dev/null || true; next build && cp -r .next_chunks_bak/* .next/static/chunks/ 2>/dev/null || true",
+    "build": "node scripts/build-with-chunk-grace.mjs",
     "start": "next start",
     "lint": "eslint --max-warnings 0",
     "test": "vitest run",

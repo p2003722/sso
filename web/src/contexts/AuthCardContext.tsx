@@ -57,26 +57,27 @@ const AuthCardContext = createContext<AuthCardContextValue>({
 });
 
 /**
- * 简单延时（用于进度条与退场/飞入节奏）。
+ * 简单延时（用于进度条与退场/飞入节奏，已收敛避免拖慢成功路径）。
  */
-export function delayMs(ms = 1800): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
+export function delayMs(ms = 180): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, Math.min(Math.max(ms, 0), 300)));
 }
 
 /**
- * 保底过渡时长助手：即使本地接口 10ms 返回，也让顶部 4px Google 双层进度条流畅运行约 2 秒。
+ * 轻量过渡时长助手：保留顺滑动画节奏，同时避免人为长等待拖慢登录与认证操作。
  */
-export async function waitMinTransition<T>(promise: Promise<T>, minMs = 2000): Promise<T> {
+export async function waitMinTransition<T>(promise: Promise<T>, minMs = 220): Promise<T> {
+  const effectiveMinMs = Math.min(Math.max(minMs, 0), 260);
   const start = Date.now();
   try {
     const result = await promise;
-    const remain = minMs - (Date.now() - start);
+    const remain = effectiveMinMs - (Date.now() - start);
     if (remain > 0) {
       await delayMs(remain);
     }
     return result;
   } catch (err) {
-    const remain = minMs - (Date.now() - start);
+    const remain = effectiveMinMs - (Date.now() - start);
     if (remain > 0) {
       await delayMs(remain);
     }

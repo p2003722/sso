@@ -320,31 +320,15 @@ function Forced2FASetupForm() {
     setError('');
     setLoading(true);
     setBusy(true);
-    try {
-      const res = await waitMinTransition(
-        fetch('/api/auth/2fa/enable', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            user_id: userId,
-            temp_token: tempToken,
-            ...(rawRedirect ? { redirect: rawRedirect } : {}),
-          }),
-        }),
-        2000,
-      );
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || '启用失败');
-      clearAuthTempFlow(AUTH_FLOW_KEYS.TWO_FACTOR_SETUP);
-      if (!data.app_auth_flow) {
-        await refreshUser();
-      }
-      navigateAfterAuth(router, redirectUrl, { fromLogin: true });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '验证失败，请重试');
-      setBusy(false);
-      setLoading(false);
-    }
+    // 后端已禁止凭临时凭证免验直通登录，改为转入 /2fa 完成一次真实已验证通道的验证码核验
+    saveAuthTempFlow(AUTH_FLOW_KEYS.TWO_FACTOR, {
+      user_id: userId,
+      temp_token: tempToken,
+      redirect: rawRedirect,
+      add_account: isAddAccount ? '1' : undefined,
+    });
+    clearAuthTempFlow(AUTH_FLOW_KEYS.TWO_FACTOR_SETUP);
+    await navigateWithTransition('/2fa', 'forward', 180);
   };
 
   const handleSubmitVerification = async (e: FormEvent) => {

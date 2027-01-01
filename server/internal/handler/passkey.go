@@ -1,9 +1,10 @@
 package handler
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"sso-server/internal/config"
@@ -33,6 +35,9 @@ type PasskeyHandler struct {
 	authService    *service.AuthService
 	db             *gorm.DB
 	cfg            *config.Config
+	fallbackMACKey []byte
+	nonceMu        sync.Mutex
+	consumedNonces map[string]int64
 }
 
 func NewPasskeyHandler(
@@ -41,12 +46,62 @@ func NewPasskeyHandler(
 	db *gorm.DB,
 	cfg *config.Config,
 ) *PasskeyHandler {
+	fallbackKey := make([]byte, 32)
+	_, _ = rand.Read(fallbackKey)
 	return &PasskeyHandler{
 		passkeyService: passkeyService,
 		authService:    authService,
 		db:             db,
 		cfg:            cfg,
+		fallbackMACKey: fallbackKey,
+		consumedNonces: make(map[string]int64),
 	}
+}
+
+type signedWebAuthnCookie struct {
+	Purpose string               `json:"purpose"`
+	UserID  string               `json:"user_id,omitempty"`
+	Exp     int64                `json:"exp"`
+	Nonce   string               `json:"nonce"`
+	Data    *webauthn.SessionData `json:"data"`
+}
+
+func (h *PasskeyHandler) passkeyCookieMACKey() []byte {
+	if h.cfg != nil && len(h.cfg.EncryptionKey) > 0 {
+		mac := sha256.New()
+		mac.Write([]byte("sso-passkey-cookie-v1:"))
+		mac.Write(h.cfg.EncryptionKey)
+		return mac.Sum(nil)
+	}
+	return h.fallbackMACKey
+}
+
+func (h *PasskeyHandler) computeCookieMAC(payloadB64 string) []byte {
+	mac := hmac.New(sha256.New, h.passkeyCookieMACKey())
+	mac.Write([]byte(payloadB64))
+	return mac.Sum(nil)
+}
+
+func (h *PasskeyHandler) consumeCookieNonce(nonce string, exp int64) bool {
+	if nonce == "" {
+		return false
+	}
+	now := time.Now().Unix()
+	h.nonceMu.Lock()
+	defer h.nonceMu.Unlock()
+	if h.consumedNonces == nil {
+		h.consumedNonces = make(map[string]int64)
+	}
+	for k, e := range h.consumedNonces {
+		if e < now {
+			delete(h.consumedNonces, k)
+		}
+	}
+	if _, exists := h.consumedNonces[nonce]; exists {
+		return false
+	}
+	h.consumedNonces[nonce] = exp
+	return true
 }
 
 func (h *PasskeyHandler) getOrSetDeviceID(w http.ResponseWriter, r *http.Request) string {
@@ -77,15 +132,27 @@ func (h *PasskeyHandler) getOrSetDeviceID(w http.ResponseWriter, r *http.Request
 	return newUUID
 }
 
-func (h *PasskeyHandler) setSessionDataCookie(w http.ResponseWriter, r *http.Request, name string, sessionData *webauthn.SessionData) error {
-	bytes, err := json.Marshal(sessionData)
+func (h *PasskeyHandler) setSessionDataCookie(w http.ResponseWriter, r *http.Request, name, purpose, userID string, sessionData *webauthn.SessionData) error {
+	nonceBytes := make([]byte, 16)
+	if _, err := rand.Read(nonceBytes); err != nil {
+		return err
+	}
+	env := signedWebAuthnCookie{
+		Purpose: purpose,
+		UserID:  userID,
+		Exp:     time.Now().Add(5 * time.Minute).Unix(),
+		Nonce:   base64.RawURLEncoding.EncodeToString(nonceBytes),
+		Data:    sessionData,
+	}
+	raw, err := json.Marshal(env)
 	if err != nil {
 		return err
 	}
-	encoded := base64.URLEncoding.EncodeToString(bytes)
+	payloadB64 := base64.RawURLEncoding.EncodeToString(raw)
+	sigB64 := base64.RawURLEncoding.EncodeToString(h.computeCookieMAC(payloadB64))
 	http.SetCookie(w, &http.Cookie{
 		Name:     name,
-		Value:    encoded,
+		Value:    payloadB64 + "." + sigB64,
 		Path:     "/",
 		MaxAge:   300, // 5 minutes
 		HttpOnly: true,
@@ -95,20 +162,44 @@ func (h *PasskeyHandler) setSessionDataCookie(w http.ResponseWriter, r *http.Req
 	return nil
 }
 
-func (h *PasskeyHandler) getSessionDataCookie(r *http.Request, name string) (*webauthn.SessionData, error) {
+func (h *PasskeyHandler) getSessionDataCookie(r *http.Request, name, expectedPurpose, expectedUserID string) (*webauthn.SessionData, error) {
 	cookie, err := r.Cookie(name)
 	if err != nil {
 		return nil, err
 	}
-	bytes, err := base64.URLEncoding.DecodeString(cookie.Value)
+	parts := strings.Split(cookie.Value, ".")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return nil, errors.New("invalid passkey cookie format")
+	}
+	gotSig, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
+		return nil, errors.New("invalid passkey cookie signature encoding")
+	}
+	expectedSig := h.computeCookieMAC(parts[0])
+	if !hmac.Equal(gotSig, expectedSig) {
+		return nil, errors.New("passkey cookie signature mismatch")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return nil, errors.New("invalid passkey cookie payload")
+	}
+	var env signedWebAuthnCookie
+	if err := json.Unmarshal(raw, &env); err != nil {
 		return nil, err
 	}
-	var sessionData webauthn.SessionData
-	if err := json.Unmarshal(bytes, &sessionData); err != nil {
-		return nil, err
+	if env.Data == nil || env.Purpose != expectedPurpose {
+		return nil, errors.New("passkey cookie purpose mismatch")
 	}
-	return &sessionData, nil
+	if time.Now().Unix() > env.Exp {
+		return nil, errors.New("passkey cookie expired")
+	}
+	if expectedUserID != "" && env.UserID != expectedUserID {
+		return nil, errors.New("passkey cookie user mismatch")
+	}
+	if !h.consumeCookieNonce(env.Nonce, env.Exp) {
+		return nil, errors.New("passkey cookie already consumed")
+	}
+	return env.Data, nil
 }
 
 func (h *PasskeyHandler) clearCookie(w http.ResponseWriter, r *http.Request, name string) {
@@ -189,7 +280,7 @@ func (h *PasskeyHandler) RegisterInit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.setSessionDataCookie(w, r, "passkey_reg_session", sessionData); err != nil {
+	if err := h.setSessionDataCookie(w, r, "passkey_reg_session", "register", user.ID, sessionData); err != nil {
 		log.Printf("[PASSKEY] failed to set cookie: %v", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "存储会话失败"})
 		return
@@ -210,7 +301,7 @@ func (h *PasskeyHandler) RegisterConfirm(w http.ResponseWriter, r *http.Request)
 		displayName = "我的通行密钥"
 	}
 
-	sessionData, err := h.getSessionDataCookie(r, "passkey_reg_session")
+	sessionData, err := h.getSessionDataCookie(r, "passkey_reg_session", "register", user.ID)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "注册会话已过期或无效，请重试"})
 		return
@@ -305,7 +396,7 @@ func (h *PasskeyHandler) LoginInit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := h.setSessionDataCookie(w, r, "passkey_auth_session", sessionData); err != nil {
+	if err := h.setSessionDataCookie(w, r, "passkey_auth_session", "login", "", sessionData); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "存储会话失败"})
 		return
 	}
@@ -314,7 +405,7 @@ func (h *PasskeyHandler) LoginInit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *PasskeyHandler) LoginConfirm(w http.ResponseWriter, r *http.Request) {
-	sessionData, err := h.getSessionDataCookie(r, "passkey_auth_session")
+	sessionData, err := h.getSessionDataCookie(r, "passkey_auth_session", "login", "")
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "登录会话已过期或无效，请重试"})
 		return
@@ -421,6 +512,17 @@ func (h *PasskeyHandler) LoginConfirm(w http.ResponseWriter, r *http.Request) {
 
 	user := *authenticatedUser
 
+	if credential.Authenticator.CloneWarning {
+		h.authService.LogAudit(user.ID, "passkey_clone_warning", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"credential_id": base64.URLEncoding.EncodeToString(credential.ID),
+		})
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "检测到异常通行密钥计数器（疑似克隆凭证），已拒绝登录"})
+		return
+	}
+	if err := h.passkeyService.UpdatePasskeyCredential(r.Context(), user.ID, credential); err != nil {
+		log.Printf("[PASSKEY] failed to update credential sign count: %v", err)
+	}
+
 	if !user.IsActive {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "账号已被禁用"})
 		return
@@ -432,17 +534,14 @@ func (h *PasskeyHandler) LoginConfirm(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		
-		// Generate recovery temp token
-		tempToken := uuid.New().String()
-		h256 := sha256.Sum256([]byte(tempToken))
-		tokenHash := hex.EncodeToString(h256[:])
-		expiry := time.Now().Add(10 * time.Minute)
-		
-		h.db.Model(&user).Updates(map[string]interface{}{
-			"two_factor_temp_token":            tokenHash,
-			"two_factor_temp_token_expires_at": &expiry,
-		})
-		
+		// Generate recovery temp token bound to device & recover purpose
+		deviceID := h.getOrSetDeviceID(w, r)
+		tempToken, tErr := h.authService.GenerateRecoveryTempToken(&user, deviceID)
+		if tErr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "生成恢复凭证失败，请稍后重试"})
+			return
+		}
+
 		writeJSON(w, http.StatusConflict, map[string]interface{}{
 			"error":      "account_pending_deletion",
 			"message":    "您的账号处于注销冷静期中，是否找回并撤销注销？",
@@ -573,7 +672,7 @@ func (h *PasskeyHandler) VerifyInit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.setSessionDataCookie(w, r, "passkey_verify_session", sessionData); err != nil {
+	if err := h.setSessionDataCookie(w, r, "passkey_verify_session", "verify", user.ID, sessionData); err != nil {
 		log.Printf("[PASSKEY] failed to set cookie: %v", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "存储会话失败"})
 		return
@@ -590,7 +689,7 @@ func (h *PasskeyHandler) VerifyConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sessionData, err := h.getSessionDataCookie(r, "passkey_verify_session")
+	sessionData, err := h.getSessionDataCookie(r, "passkey_verify_session", "verify", user.ID)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证会话已过期或无效，请重试"})
 		return
@@ -619,6 +718,16 @@ func (h *PasskeyHandler) VerifyConfirm(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[PASSKEY] failed to finish security verify: %v", err)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证签名失败，请重新尝试"})
 		return
+	}
+	if credential.Authenticator.CloneWarning {
+		h.authService.LogAudit(user.ID, "passkey_clone_warning", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"credential_id": base64.URLEncoding.EncodeToString(credential.ID),
+		})
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "检测到异常通行密钥计数器（疑似克隆凭证），已拒绝验证"})
+		return
+	}
+	if err := h.passkeyService.UpdatePasskeyCredential(r.Context(), user.ID, credential); err != nil {
+		log.Printf("[PASSKEY] failed to update credential sign count: %v", err)
 	}
 
 	deviceID := h.getOrSetDeviceID(w, r)
@@ -657,31 +766,14 @@ func (h *PasskeyHandler) Login2FAInit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 1. Fetch user from DB
-	var user database.User
-	err := h.db.WithContext(r.Context()).First(&user, "id = ?", req.UserID).Error
-	if err != nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "用户不存在"})
-		return
-	}
-
-	// 2. Validate temp token
+	// 1 & 2. Fetch user and validate temp token (strictly verify purpose)
 	deviceID := h.getOrSetDeviceID(w, r)
-	rawTempToken, validToken := h.authService.VerifyTokenWithDeviceID(req.TempToken, deviceID)
-	if !validToken {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "安全验证环境已变更，请重新登录"})
+	verifiedUser, verr := h.authService.VerifyTwoFactorTempToken(req.UserID, req.TempToken, deviceID, service.TempTokenPurposeVerify)
+	if verr != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": sanitizeError(verr)})
 		return
 	}
-
-	h256 := sha256.Sum256([]byte(rawTempToken))
-	tokenHash := hex.EncodeToString(h256[:])
-	if user.TwoFactorTempToken == "" || user.TwoFactorTempToken != tokenHash {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "无效的会话令牌"})
-		return
-	}
-	if user.TwoFactorTempTokenExpiresAt == nil || time.Now().After(*user.TwoFactorTempTokenExpiresAt) {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "会话令牌已过期，请重新登录"})
-		return
-	}
+	user := *verifiedUser
 
 	// 3. Initialize WebAuthn assertion (restricting to this user's credentials)
 	wAuthn, err := h.passkeyService.GetWebAuthn(r.Context(), r)
@@ -714,7 +806,7 @@ func (h *PasskeyHandler) Login2FAInit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.setSessionDataCookie(w, r, "passkey_2fa_session", sessionData); err != nil {
+	if err := h.setSessionDataCookie(w, r, "passkey_2fa_session", "2fa", user.ID, sessionData); err != nil {
 		log.Printf("[PASSKEY] failed to set cookie: %v", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "存储会话失败"})
 		return
@@ -733,39 +825,21 @@ func (h *PasskeyHandler) Login2FAConfirm(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	sessionData, err := h.getSessionDataCookie(r, "passkey_2fa_session")
+	sessionData, err := h.getSessionDataCookie(r, "passkey_2fa_session", "2fa", userID)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证会话已过期或无效，请重试"})
 		return
 	}
 	h.clearCookie(w, r, "passkey_2fa_session")
 
-	// 1. Fetch user from DB
-	var user database.User
-	err = h.db.WithContext(r.Context()).First(&user, "id = ?", userID).Error
-	if err != nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "用户不存在"})
-		return
-	}
-
-	// 2. Validate temp token
+	// 1 & 2. Fetch user and validate temp token (strictly verify purpose)
 	deviceID := h.getOrSetDeviceID(w, r)
-	rawTempToken, validToken := h.authService.VerifyTokenWithDeviceID(tempToken, deviceID)
-	if !validToken {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "安全验证环境已变更，请重新登录"})
+	verifiedUser, verr := h.authService.VerifyTwoFactorTempToken(userID, tempToken, deviceID, service.TempTokenPurposeVerify)
+	if verr != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": sanitizeError(verr)})
 		return
 	}
-
-	h256 := sha256.Sum256([]byte(rawTempToken))
-	tokenHash := hex.EncodeToString(h256[:])
-	if user.TwoFactorTempToken == "" || user.TwoFactorTempToken != tokenHash {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "无效的会话令牌"})
-		return
-	}
-	if user.TwoFactorTempTokenExpiresAt == nil || time.Now().After(*user.TwoFactorTempTokenExpiresAt) {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "会话令牌已过期，请重新登录"})
-		return
-	}
+	user := *verifiedUser
 
 	// 3. Finish WebAuthn login assertion
 	wAuthn, err := h.passkeyService.GetWebAuthn(r.Context(), r)
@@ -791,12 +865,31 @@ func (h *PasskeyHandler) Login2FAConfirm(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "验证凭证签名失败，请重新尝试"})
 		return
 	}
+	if credential.Authenticator.CloneWarning {
+		h.authService.LogAudit(user.ID, "passkey_clone_warning", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"credential_id": base64.URLEncoding.EncodeToString(credential.ID),
+		})
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "检测到异常通行密钥计数器（疑似克隆凭证），已拒绝验证"})
+		return
+	}
+	if err := h.passkeyService.UpdatePasskeyCredential(r.Context(), user.ID, credential); err != nil {
+		log.Printf("[PASSKEY] failed to update credential sign count: %v", err)
+	}
 
-	// 4. Verification successful, clear 2FA temp token
-	h.db.Model(&user).Updates(map[string]interface{}{
+	// 4. Verification successful, clear 2FA temp token (and restore account if within deletion grace period)
+	passkeyClear := map[string]interface{}{
 		"two_factor_temp_token":            "",
 		"two_factor_temp_token_expires_at": nil,
-	})
+	}
+	if user.DeletionScheduledAt != nil {
+		if time.Now().After(*user.DeletionScheduledAt) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "用户不存在"})
+			return
+		}
+		passkeyClear["deletion_scheduled_at"] = nil
+		user.DeletionScheduledAt = nil
+	}
+	h.db.Model(&user).Updates(passkeyClear)
 
 	// 5. Create session
 	app, platform, isAppFlow := resolveAppFlowForLogin(h.db, h.cfg, r, "")
@@ -847,7 +940,7 @@ func (h *PasskeyHandler) BindSocialConfirm(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	sessionData, err := h.getSessionDataCookie(r, "passkey_auth_session")
+	sessionData, err := h.getSessionDataCookie(r, "passkey_auth_session", "login", "")
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "登录会话已过期或无效，请重试"})
 		return
@@ -953,6 +1046,17 @@ func (h *PasskeyHandler) BindSocialConfirm(w http.ResponseWriter, r *http.Reques
 	}
 
 	user := *authenticatedUser
+
+	if credential.Authenticator.CloneWarning {
+		h.authService.LogAudit(user.ID, "passkey_clone_warning", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"credential_id": base64.URLEncoding.EncodeToString(credential.ID),
+		})
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "检测到异常通行密钥计数器（疑似克隆凭证），已拒绝登录"})
+		return
+	}
+	if err := h.passkeyService.UpdatePasskeyCredential(r.Context(), user.ID, credential); err != nil {
+		log.Printf("[PASSKEY] failed to update credential sign count: %v", err)
+	}
 
 	if !user.IsActive {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "账号已被禁用"})

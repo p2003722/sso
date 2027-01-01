@@ -42,6 +42,7 @@ func setupReviewFixesEnv(t *testing.T) (*AuthHandler, *AdminHandler, *service.Au
 		&database.User{},
 		&database.UserPasskey{},
 		&database.Session{},
+		&database.RefreshToken{},
 		&database.AuditLog{},
 		&database.SystemSetting{},
 		&database.VerificationCode{},

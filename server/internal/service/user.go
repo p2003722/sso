@@ -14,9 +14,15 @@ import (
 
 // UserService handles user profile operations.
 type UserService struct {
-	db           *gorm.DB
-	ipService    *IPService
-	auditService *AuditService
+	db               *gorm.DB
+	ipService        *IPService
+	auditService     *AuditService
+	onSessionsRevoked func([]string)
+}
+
+// SetOnSessionsRevoked 注入会话批量吊销回调（禁用账号时同步触发 Back-channel SLO）。
+func (s *UserService) SetOnSessionsRevoked(fn func([]string)) {
+	s.onSessionsRevoked = fn
 }
 
 // NewUserService creates a new UserService.
@@ -176,13 +182,34 @@ func (s *UserService) ListUsers(search string, page, pageSize int) ([]database.U
 }
 
 // SetUserStatus enables or disables a user account.
+// 禁用时同步删除该用户全部活跃会话、吊销全部 refresh token 并触发 Back-channel SLO。
 func (s *UserService) SetUserStatus(userID string, isActive bool) error {
-	result := s.db.Model(&database.User{}).Where("id = ?", userID).Update("is_active", isActive)
-	if result.Error != nil {
-		return fmt.Errorf("update user status: %w", result.Error)
+	var revokedSessionIDs []string
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&database.User{}).Where("id = ?", userID).Update("is_active", isActive)
+		if result.Error != nil {
+			return fmt.Errorf("update user status: %w", result.Error)
+		}
+		if result.RowsAffected == 0 {
+			return ErrUserNotFound
+		}
+		if !isActive {
+			var sessions []database.Session
+			if err := tx.Select("id").Where("user_id = ?", userID).Find(&sessions).Error; err == nil {
+				for _, sess := range sessions {
+					revokedSessionIDs = append(revokedSessionIDs, sess.ID)
+				}
+			}
+			_ = tx.Where("user_id = ?", userID).Delete(&database.Session{}).Error
+			_ = tx.Model(&database.RefreshToken{}).Where("user_id = ? AND is_revoked = ?", userID, false).Update("is_revoked", true).Error
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
-	if result.RowsAffected == 0 {
-		return ErrUserNotFound
+	if !isActive && len(revokedSessionIDs) > 0 && s.onSessionsRevoked != nil {
+		go s.onSessionsRevoked(revokedSessionIDs)
 	}
 	return nil
 }

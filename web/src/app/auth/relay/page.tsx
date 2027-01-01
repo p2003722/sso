@@ -11,7 +11,8 @@ import { GoogleProgressBar } from '@/components/ui/GoogleProgressBar';
 import Skeleton from '@/components/ui/Skeleton';
 import { AuthSplitCardSkeleton } from '@/components/skeleton/AuthSplitCardSkeleton';
 import ThemeToggle from '@/components/ui/ThemeToggle';
-import { cn, formatUA } from '@/lib/utils';
+import { cn, formatUA, sanitizeAuthErrorParam } from '@/lib/utils';
+import { useBranding } from '@/contexts/BrandingContext';
 import {
   filterActiveSocialProviders,
   getSocialProviderDisplay,
@@ -42,8 +43,6 @@ interface RelayDetail {
   active_providers?: string[];
 }
 
-const COPYRIGHT_TEXT = process.env.NEXT_PUBLIC_COPYRIGHT || '© 2026 SSO Portal';
-
 const subscribeNoop = () => () => {};
 const getIsWeChatSnapshot = () => /MicroMessenger/i.test(window.navigator.userAgent);
 const getIsWeChatServerSnapshot = () => false;
@@ -64,6 +63,7 @@ function RelayShell({
   left: React.ReactNode;
   right: React.ReactNode;
 }) {
+  const { copyright_text } = useBranding();
   return (
     <div className="flex min-h-[100dvh] w-full flex-col items-center justify-between bg-[var(--bg-surface)] px-0 py-0 sm:justify-center sm:bg-[var(--bg-canvas)] sm:px-6 sm:py-8">
       <main className="anim-page-in relative flex w-full max-w-[1040px] flex-1 flex-col overflow-hidden bg-[var(--bg-surface)] sm:flex-initial sm:rounded-[28px] lg:min-h-[416px] sm:dark:ring-1 sm:dark:ring-white/[0.06]">
@@ -107,7 +107,7 @@ function RelayShell({
           >
             接入文档
           </a>
-          <span className="tnum">{COPYRIGHT_TEXT}</span>
+          <span className="tnum">{copyright_text}</span>
         </div>
       </footer>
     </div>
@@ -118,7 +118,7 @@ function RelayConfirmContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const relayId = searchParams.get('id') || '';
-  const urlError = searchParams.get('error') || '';
+  const urlError = sanitizeAuthErrorParam(searchParams.get('error'));
 
   const isWeChat = useSyncExternalStore(
     subscribeNoop,

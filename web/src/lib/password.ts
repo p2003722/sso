@@ -33,17 +33,18 @@ const SEQUENTIAL_PATTERNS = [
  * 长度 8-128 位，且至少包含大写字母、小写字母、数字、特殊字符中的 3 类。
  */
 export function validatePasswordPolicy(password: string): string | null {
-  if (password.length < 8) {
+  const byteLen = new TextEncoder().encode(password).length;
+  if (byteLen < 8) {
     return '密码长度不能少于 8 位';
   }
-  if (password.length > 128) {
-    return '密码长度不能超过 128 位';
+  if (byteLen > 128) {
+    return '密码长度不能超过 128 字节';
   }
 
-  const hasUpper = /[A-Z]/.test(password);
-  const hasLower = /[a-z]/.test(password);
-  const hasDigit = /\d/.test(password);
-  const hasSpecial = /[^A-Za-z0-9]/.test(password);
+  const hasUpper = /\p{Lu}/u.test(password);
+  const hasLower = /\p{Ll}/u.test(password);
+  const hasDigit = /\p{Nd}/u.test(password);
+  const hasSpecial = /[^\p{L}\p{Nd}]/u.test(password);
   const categories = [hasUpper, hasLower, hasDigit, hasSpecial].filter(Boolean).length;
 
   if (categories < 3) {
@@ -57,13 +58,14 @@ export function validatePasswordPolicy(password: string): string | null {
  * 杜绝诸如 "Aa111222" 这类仅卡在最低门槛的短且重复密码被误判为「强」。
  */
 export function evaluatePasswordStrength(password: string): PasswordStrengthResult {
-  const hasMinLength = password.length >= 8;
-  const hasUpper = /[A-Z]/.test(password);
-  const hasLower = /[a-z]/.test(password);
-  const hasDigit = /\d/.test(password);
-  const hasSpecial = /[^A-Za-z0-9]/.test(password);
+  const byteLen = new TextEncoder().encode(password).length;
+  const hasMinLength = byteLen >= 8;
+  const hasUpper = /\p{Lu}/u.test(password);
+  const hasLower = /\p{Ll}/u.test(password);
+  const hasDigit = /\p{Nd}/u.test(password);
+  const hasSpecial = /[^\p{L}\p{Nd}]/u.test(password);
   const categories = [hasUpper, hasLower, hasDigit, hasSpecial].filter(Boolean).length;
-  const meetsPolicy = hasMinLength && password.length <= 128 && categories >= 3;
+  const meetsPolicy = hasMinLength && byteLen <= 128 && categories >= 3;
 
   if (!password) {
     return {

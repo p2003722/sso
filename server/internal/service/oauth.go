@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -42,7 +43,67 @@ func NewOAuthService(db *gorm.DB) *OAuthService {
 	return &OAuthService{db: db}
 }
 
+// ValidateAppWebURL 校验应用元数据中的 Web URL（homepage_url / client_uri / backchannel_logout_uri）。
+// 仅允许空串或合法的 http/https 绝对地址，禁止控制字符与 javascript:/data: 等危险协议。
+func ValidateAppWebURL(raw, fieldName string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(trimmed, "\r\n\t ") {
+		return "", fmt.Errorf("%s 不得包含空白或换行字符", fieldName)
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("%s 格式无效", fieldName)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("%s 仅支持 http/https 绝对地址", fieldName)
+	}
+	return trimmed, nil
+}
+
+// ValidateAppLogoURL 校验应用 Logo 地址，允许空串、站内 /uploads/ 相对路径或 http/https URL。
+func ValidateAppLogoURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(trimmed, "\r\n\t \\") {
+		return "", errors.New("logo_url 不得包含空白字符或反斜杠")
+	}
+	if strings.HasPrefix(trimmed, "/uploads/") {
+		if strings.Contains(trimmed, "..") {
+			return "", errors.New("logo_url 不得包含路径穿越片段")
+		}
+		return trimmed, nil
+	}
+	return ValidateAppWebURL(trimmed, "logo_url")
+}
+
+// allowedDynamicScopes 定义 RFC 7591 动态注册允许申请的标准 scope 白名单。
+var allowedDynamicScopes = map[string]struct{}{
+	"openid":         {},
+	"profile":        {},
+	"email":          {},
+	"phone":          {},
+	"groups":         {},
+	"roles":          {},
+	"offline_access": {},
+}
+
 func (s *OAuthService) CreateApplication(name string, redirectURIs, scopes []string, isConfidential bool, backchannelLogoutURI string, logoURL string, homepageURL string, forceHTTPS bool, isLaxRedirect bool, appType string, allowAutoRegister bool) (*database.Application, string, error) {
+	var err error
+	if backchannelLogoutURI, err = ValidateAppWebURL(backchannelLogoutURI, "backchannel_logout_uri"); err != nil {
+		return nil, "", err
+	}
+	if homepageURL, err = ValidateAppWebURL(homepageURL, "homepage_url"); err != nil {
+		return nil, "", err
+	}
+	if logoURL, err = ValidateAppLogoURL(logoURL); err != nil {
+		return nil, "", err
+	}
 	clientID := uuid.New().String()
 	clientSecret := generateSecureToken(48)
 
@@ -94,6 +155,7 @@ func (s *OAuthService) CreateApplication(name string, redirectURIs, scopes []str
 	app.ForceHTTPS = forceHTTPS
 	app.IsLaxRedirect = isLaxRedirect
 	app.AllowAutoRegister = allowAutoRegister
+	database.InvalidateRuntimeCaches(s.db)
 
 	return app, clientSecret, nil
 }
@@ -138,13 +200,14 @@ type DynamicClientMetadata struct {
 //
 // 返回：创建的应用、明文 secret（公开客户端为空串）、错误。
 func (s *OAuthService) RegisterClientDynamic(meta DynamicClientMetadata) (*database.Application, string, error) {
-	// 校验 redirect_uris
-	if len(meta.RedirectURIs) == 0 {
-		return nil, "", errors.New("redirect_uris 不能为空")
+	// 校验 redirect_uris（动态注册客户端禁止泛域名通配，且仅允许 http/https 绝对地址）
+	cleanedURIs, err := ValidateRegisteredRedirectURIs(meta.RedirectURIs, false)
+	if err != nil {
+		return nil, "", err
 	}
-	for _, uri := range meta.RedirectURIs {
-		u, err := url.Parse(uri)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	for _, uri := range cleanedURIs {
+		u, parseErr := url.Parse(uri)
+		if parseErr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return nil, "", fmt.Errorf("非法的 redirect_uri: %s", uri)
 		}
 	}
@@ -154,10 +217,31 @@ func (s *OAuthService) RegisterClientDynamic(meta DynamicClientMetadata) (*datab
 		clientName = "动态注册客户端"
 	}
 
-	// scope 缺省授予标准 OIDC 三件套
-	scopes := strings.Fields(meta.Scope)
+	// scope 白名单过滤：动态注册仅允许申请标准 OIDC scope，缺省授予标准三件套
+	var scopes []string
+	seen := make(map[string]struct{})
+	for _, sc := range strings.Fields(meta.Scope) {
+		if _, ok := allowedDynamicScopes[sc]; !ok {
+			continue
+		}
+		if _, dup := seen[sc]; dup {
+			continue
+		}
+		seen[sc] = struct{}{}
+		scopes = append(scopes, sc)
+	}
 	if len(scopes) == 0 {
 		scopes = []string{"openid", "profile", "email"}
+	}
+
+	// 校验可选元数据 URL 协议（仅允许空串、http/https；logo_uri 允许 /uploads/）
+	logoURI, err := ValidateAppLogoURL(meta.LogoURI)
+	if err != nil {
+		return nil, "", err
+	}
+	clientURI, err := ValidateAppWebURL(meta.ClientURI, "client_uri")
+	if err != nil {
+		return nil, "", err
 	}
 
 	// token_endpoint_auth_method=none → 公开客户端；其余（含缺省）→ 机密客户端
@@ -165,16 +249,16 @@ func (s *OAuthService) RegisterClientDynamic(meta DynamicClientMetadata) (*datab
 
 	app, secret, err := s.CreateApplication(
 		clientName,
-		meta.RedirectURIs,
+		cleanedURIs,
 		scopes,
 		isConfidential,
-		"",             // backchannelLogoutURI
-		meta.LogoURI,   // logoURL
-		meta.ClientURI, // homepageURL
-		false,          // forceHTTPS
-		false,          // isLaxRedirect
-		"universal",    // appType
-		false,          // allowAutoRegister
+		"",        // backchannelLogoutURI
+		logoURI,   // logoURL
+		clientURI, // homepageURL
+		false,     // forceHTTPS
+		false,     // isLaxRedirect
+		"universal",
+		false,
 	)
 	if err != nil {
 		return nil, "", err
@@ -182,6 +266,7 @@ func (s *OAuthService) RegisterClientDynamic(meta DynamicClientMetadata) (*datab
 	// 标记为 RFC 7591 动态注册客户端，避免其回调域自动进入全局中继或登出白名单
 	app.IsDynamic = true
 	_ = s.db.Model(app).Update("is_dynamic", true).Error
+	database.InvalidateRuntimeCaches(s.db)
 	// 公开客户端（auth_method=none）不下发 secret：RFC 7591 语义下这类客户端
 	// 走 PKCE 而非凭证，返回明文 secret 会误导接入方以机密客户端方式集成。
 	// 库内哈希保留不影响鉴权（token 端点对公开客户端跳过 secret 校验）。
@@ -230,6 +315,16 @@ func (s *OAuthService) ListApplications() ([]database.Application, error) {
 
 // UpdateApplication updates an existing application.
 func (s *OAuthService) UpdateApplication(appID string, name string, redirectURIs, scopes []string, backchannelLogoutURI string, logoURL string, homepageURL string, forceHTTPS bool, isLaxRedirect bool, appType string, allowAutoRegister bool, isConfidential bool) (*database.Application, error) {
+	var err error
+	if backchannelLogoutURI, err = ValidateAppWebURL(backchannelLogoutURI, "backchannel_logout_uri"); err != nil {
+		return nil, err
+	}
+	if homepageURL, err = ValidateAppWebURL(homepageURL, "homepage_url"); err != nil {
+		return nil, err
+	}
+	if logoURL, err = ValidateAppLogoURL(logoURL); err != nil {
+		return nil, err
+	}
 	var app database.Application
 	if err := s.db.First(&app, "id = ?", appID).Error; err != nil {
 		return nil, errors.New("应用不存在")
@@ -264,6 +359,7 @@ func (s *OAuthService) UpdateApplication(appID string, name string, redirectURIs
 	if err := s.db.First(&app, "id = ?", appID).Error; err != nil {
 		return nil, fmt.Errorf("reload updated application: %w", err)
 	}
+	database.InvalidateRuntimeCaches(s.db)
 
 	return &app, nil
 }
@@ -311,14 +407,70 @@ func (s *OAuthService) UpdateApplicationSessionPolicy(appID, sessionMode string,
 	return &app, nil
 }
 
-// DeleteApplication removes an application.
-func (s *OAuthService) DeleteApplication(appID string) error {
-	result := s.db.Delete(&database.Application{}, "id = ?", appID)
-	if result.Error != nil {
-		return fmt.Errorf("delete application: %w", result.Error)
+// UpdateApplicationOIDCOptions 显式持久化应用级 OIDC 用户名映射开关（绕过 GORM 忽略布尔零值问题）。
+func (s *OAuthService) UpdateApplicationOIDCOptions(appID string, preferCustomUsername bool) (*database.Application, error) {
+	var app database.Application
+	if err := s.db.First(&app, "id = ?", appID).Error; err != nil {
+		return nil, errors.New("应用不存在")
 	}
-	if result.RowsAffected == 0 {
-		return errors.New("application not found")
+	if err := s.db.Model(&app).Updates(map[string]interface{}{
+		"prefer_custom_username": preferCustomUsername,
+	}).Error; err != nil {
+		return nil, fmt.Errorf("更新应用 OIDC 选项失败: %w", err)
+	}
+	database.InvalidateRuntimeCaches(s.db)
+	if err := s.db.First(&app, "id = ?", appID).Error; err != nil {
+		return nil, fmt.Errorf("reload updated application: %w", err)
+	}
+	return &app, nil
+}
+
+// DeleteApplication 在事务内删除应用并级联吊销/清理全部关联令牌、授权码、同意记录、设备码、委托单及应用独立会话。
+func (s *OAuthService) DeleteApplication(appID string) error {
+	var app database.Application
+	if err := s.db.First(&app, "id = ?", appID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return errors.New("application not found")
+		}
+		return fmt.Errorf("find application: %w", err)
+	}
+
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&database.RefreshToken{}).Where("app_id = ?", appID).Update("is_revoked", true).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("app_id = ?", appID).Delete(&database.AuthorizationCode{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("app_id = ?", appID).Delete(&database.Consent{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("app_id = ?", appID).Delete(&database.DeviceCode{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("app_id = ?", appID).Delete(&database.AgentDelegation{}).Error; err != nil {
+			return err
+		}
+		if app.ClientID != "" {
+			if err := tx.Where("client_id = ?", app.ClientID).Delete(&database.SessionClient{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("session_type = ? AND client_id = ?", SessionTypeApp, app.ClientID).Delete(&database.Session{}).Error; err != nil {
+				return err
+			}
+		}
+		result := tx.Delete(&database.Application{}, "id = ?", appID)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return errors.New("application not found")
+		}
+		return nil
+	})
+	database.InvalidateRuntimeCaches(s.db)
+	if err != nil {
+		return fmt.Errorf("delete application: %w", err)
 	}
 	return nil
 }
@@ -408,8 +560,22 @@ func (s *OAuthService) ExchangeAuthorizationCode(code, expectedAppID, redirectUR
 		return nil, errors.New("授权请求未启用 PKCE，禁止提交 code_verifier")
 	}
 
-	// Mark as used
-	s.db.Model(&ac).Update("used", true)
+	// 原子消费授权码：必须带 used = false 条件并校验 RowsAffected，防并发重放兑换多次
+	useRes := s.db.Model(&database.AuthorizationCode{}).
+		Where("id = ? AND used = ?", ac.ID, false).
+		Update("used", true)
+	if useRes.Error != nil {
+		return nil, fmt.Errorf("mark authorization code used: %w", useRes.Error)
+	}
+	if useRes.RowsAffected == 0 {
+		// 疑似授权码重放：吊销同一会话下关联的 refresh token
+		if ac.SessionID != "" {
+			_ = s.db.Model(&database.RefreshToken{}).
+				Where("session_id = ? AND app_id = ?", ac.SessionID, app.ID).
+				Update("is_revoked", true).Error
+		}
+		return nil, errors.New("授权码已被使用")
+	}
 
 	return &ac, nil
 }
@@ -449,10 +615,10 @@ func (s *OAuthService) AdaptiveUpgradeHTTPS(app *database.Application, redirectU
 	hasHTTP := false
 
 	for _, uri := range uris {
-		if uri == httpsURI {
+		if MatchRedirectURIPattern(uri, httpsURI, app.IsLaxRedirect) {
 			hasHTTPS = true
 		}
-		if uri == redirectURI {
+		if MatchRedirectURIPattern(uri, redirectURI, false) {
 			hasHTTP = true
 		}
 	}
@@ -466,14 +632,18 @@ func (s *OAuthService) AdaptiveUpgradeHTTPS(app *database.Application, redirectU
 
 // ValidateRedirectURI checks if a redirect URI is registered for the application.
 func (s *OAuthService) ValidateRedirectURI(app *database.Application, redirectURI string) bool {
-	// 自动信任本地环回地址 (localhost, 127.0.0.1, [::1]) 方便本地开发调试
-	if strings.HasPrefix(redirectURI, "http://localhost/") ||
-		strings.HasPrefix(redirectURI, "http://localhost:") ||
-		strings.HasPrefix(redirectURI, "http://127.0.0.1/") ||
-		strings.HasPrefix(redirectURI, "http://127.0.0.1:") ||
-		strings.HasPrefix(redirectURI, "http://[::1]/") ||
-		strings.HasPrefix(redirectURI, "http://[::1]:") {
-		return true
+	parsedReq, parseErr := url.Parse(strings.TrimSpace(redirectURI))
+	if parseErr != nil || parsedReq.Scheme == "" || parsedReq.User != nil {
+		// 拒绝解析失败或携带 userinfo（如 http://localhost:@evil.com）的欺骗性 URI
+		return false
+	}
+
+	// 仅非生产环境自动信任严格解析后的本地环回地址 (localhost, 127.0.0.1, [::1]) 方便本地开发调试
+	if os.Getenv("APP_ENV") != "production" && strings.EqualFold(parsedReq.Scheme, "http") {
+		host := strings.ToLower(parsedReq.Hostname())
+		if host == "localhost" || host == "127.0.0.1" || host == "::1" {
+			return true
+		}
 	}
 
 	var uris []string
@@ -481,24 +651,8 @@ func (s *OAuthService) ValidateRedirectURI(app *database.Application, redirectUR
 		return false
 	}
 	for _, uri := range uris {
-		if uri == redirectURI {
+		if MatchRedirectURIPattern(uri, redirectURI, app.IsLaxRedirect) {
 			return true
-		}
-	}
-
-	// 宽松校验模式：仅校验 Host (包含域名/IP与端口)，忽略路径和协议
-	if app.IsLaxRedirect {
-		reqURL, err := url.Parse(redirectURI)
-		if err == nil && reqURL.Host != "" {
-			reqHost := strings.ToLower(reqURL.Host)
-			for _, uri := range uris {
-				regURL, err := url.Parse(uri)
-				if err == nil && regURL.Host != "" {
-					if strings.ToLower(regURL.Host) == reqHost {
-						return true
-					}
-				}
-			}
 		}
 	}
 

@@ -51,7 +51,7 @@ func TestTurnstileVerify_ProductionHostnameAndAction(t *testing.T) {
 	db := setupTurnstileTestDB(t)
 	encKey := crypto.DeriveKey("turnstile-test-key-2026")
 	// isDev=false 模拟生产环境（绝不允许 localhost 自动混入白名单）
-	ts := NewTurnstileService(db, config.TurnstileConfig{}, "https://sso.pengyg.top", false)
+	ts := NewTurnstileService(db, config.TurnstileConfig{}, "https://sso.example.com", false)
 	ts.SetEncryptionKey(encKey)
 	ts.verifyURL = srv.URL
 
@@ -61,13 +61,13 @@ func TestTurnstileVerify_ProductionHostnameAndAction(t *testing.T) {
 	db.Create(&database.SystemSetting{Key: SettingTurnstileAppearance, Value: TurnstileAppearanceInteractionOnly})
 
 	// 1. 合法 action + hostname 应通过
-	respJSON = `{"success":true,"action":"register","hostname":"sso.pengyg.top"}`
+	respJSON = `{"success":true,"action":"register","hostname":"sso.example.com"}`
 	if err := ts.Verify(context.Background(), "tok-valid", "register", "1.2.3.4"); err != nil {
 		t.Fatalf("合法 Turnstile 响应期望通过，实际报错: %v", err)
 	}
 
 	// 2. action 不匹配应拒绝
-	respJSON = `{"success":true,"action":"login","hostname":"sso.pengyg.top"}`
+	respJSON = `{"success":true,"action":"login","hostname":"sso.example.com"}`
 	if err := ts.Verify(context.Background(), "tok-bad-action", "register", "1.2.3.4"); err == nil {
 		t.Fatal("action 不匹配应被拒绝")
 	}

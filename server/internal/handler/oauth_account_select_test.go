@@ -34,12 +34,12 @@ func TestOAuthAuthorizeAccountSelectionAndPrompt(t *testing.T) {
 
 	app := &database.Application{
 		ID:               uuid.New().String(),
-		Name:             "pengyg.top",
+		Name:             "example.com",
 		ClientID:         "client-select-test",
 		ClientSecretHash: "secret-hash",
 		RedirectURIs:     `["http://localhost:8090/auth/callback"]`,
 		AllowedScopes:    `["openid","profile","email"]`,
-		HomepageURL:      "https://pengyg.top",
+		HomepageURL:      "https://example.com",
 		SessionMode:      service.SessionTypePortal,
 	}
 	if err := env.db.Create(app).Error; err != nil {
@@ -132,8 +132,8 @@ func TestOAuthAuthorizeAccountSelectionAndPrompt(t *testing.T) {
 	if infoResp.Data.User.PreferredUsername != bob.Username {
 		t.Fatalf("期望 preferred_username=%s，实际为 %s", bob.Username, infoResp.Data.User.PreferredUsername)
 	}
-	if infoResp.Data.AppHomepageURL != "https://pengyg.top" || infoResp.Data.AppDomain != "pengyg.top" {
-		t.Fatalf("期望 app_homepage_url 与 app_domain 为 pengyg.top，实际为 %+v", infoResp.Data)
+	if infoResp.Data.AppHomepageURL != "https://example.com" || infoResp.Data.AppDomain != "example.com" {
+		t.Fatalf("期望 app_homepage_url 与 app_domain 为 example.com，实际为 %+v", infoResp.Data)
 	}
 	if !infoResp.Data.AlreadyConsented {
 		t.Fatalf("期望 already_consented=true，实际为 false")

@@ -182,7 +182,8 @@ func (f *miniAppFlow) autoRegisterAndIssue(w http.ResponseWriter, r *http.Reques
 		_ = f.tokenService.RegisterSessionClient(sessionID, app.ClientID)
 	}
 
-	if err := f.oauthService.SaveConsent(user.ID, app.ID, "openid profile email"); err != nil {
+	defaultScopes := allowedDefaultMiniAppScopes(f.oauthService, app)
+	if err := f.oauthService.SaveConsent(user.ID, app.ID, defaultScopes); err != nil {
 		log.Printf("[MINIAPP] auto register SaveConsent failed: %v", err)
 	}
 
@@ -203,7 +204,8 @@ func (f *miniAppFlow) ensureConsent(w http.ResponseWriter, r *http.Request, app 
 
 	autoConsent := database.GetSetting(f.db, "auto_consent", "false") == "true"
 	if autoConsent && errors.Is(consentErr, gorm.ErrRecordNotFound) {
-		if err := f.oauthService.SaveConsent(user.ID, app.ID, "openid profile email"); err != nil {
+		defaultScopes := allowedDefaultMiniAppScopes(f.oauthService, app)
+		if err := f.oauthService.SaveConsent(user.ID, app.ID, defaultScopes); err != nil {
 			log.Printf("[MINIAPP] auto consent save failed: %v", err)
 		}
 		consentErr = nil
@@ -247,17 +249,36 @@ func (f *miniAppFlow) ensureConsent(w http.ResponseWriter, r *http.Request, app 
 	return true
 }
 
+func allowedDefaultMiniAppScopes(oauthSvc *service.OAuthService, app *database.Application) string {
+	var allowed []string
+	for _, sc := range []string{"openid", "profile", "email"} {
+		if oauthSvc == nil || app == nil || oauthSvc.ValidateScopes(app, sc) {
+			allowed = append(allowed, sc)
+		}
+	}
+	if len(allowed) == 0 {
+		return "openid"
+	}
+	return strings.Join(allowed, " ")
+}
+
 // issueTokens 签发 access_token / refresh_token 并输出用户资料。
 // sessionID 非空时签发有状态令牌（可被后台强制下线），为空时签发纯无状态令牌。
 func (f *miniAppFlow) issueTokens(w http.ResponseWriter, r *http.Request, app *database.Application, user *database.User, sessionID string, opts miniAppResolveOptions) {
-	accessToken, err := f.tokenService.GenerateAccessToken(user, sessionID, app.ClientID)
+	grantedScopes := allowedDefaultMiniAppScopes(f.oauthService, app)
+	var consent database.Consent
+	if err := f.db.WithContext(r.Context()).Select("granted_scopes").Where("user_id = ? AND app_id = ?", user.ID, app.ID).First(&consent).Error; err == nil && strings.TrimSpace(consent.GrantedScopes) != "" {
+		grantedScopes = strings.TrimSpace(consent.GrantedScopes)
+	}
+
+	accessToken, err := f.tokenService.GenerateAccessTokenWithScope(user, sessionID, app.ClientID, grantedScopes)
 	if err != nil {
 		log.Printf("[MINIAPP] GenerateAccessToken failed: %v", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "生成访问凭证失败"})
 		return
 	}
 
-	refreshToken, err := f.tokenService.GenerateRefreshToken(user, app.ID)
+	refreshToken, err := f.tokenService.GenerateRefreshTokenWithSessionAndScope(user, app.ID, sessionID, grantedScopes)
 	if err != nil {
 		log.Printf("[MINIAPP] GenerateRefreshToken failed: %v", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "生成刷新凭证失败"})

@@ -104,11 +104,32 @@ export function validateRedirect(redirect: string | null): string {
   try {
     const url = new URL(redirect, 'http://localhost');
     if (url.origin !== 'http://localhost') return fallback;
+    // 禁止登录后整页跳转到非授权类 /api/* 接口（如 /api/auth/logout、/api/social/*/link）
+    if (url.pathname.startsWith('/api/') && url.pathname !== '/api/oauth/authorize') {
+      return fallback;
+    }
   } catch {
     return fallback;
   }
 
   return redirect;
+}
+
+/**
+ * 净化 URL query 中的 error 参数，防止攻击者在官方域名下注入钓鱼客服电话或外部链接文案。
+ */
+export function sanitizeAuthErrorParam(raw: string | null | undefined): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (
+    trimmed.length > 80 ||
+    /https?:\/\/|\/\/|www\.|[\r\n\t]|(?<!\d)\d{7,}(?!\d)|(?:客服|转账|汇款|vx|weixin|qq|telegram|tg)/i.test(
+      trimmed,
+    )
+  ) {
+    return '认证请求失败，请重新尝试';
+  }
+  return trimmed;
 }
 
 /**
@@ -130,6 +151,9 @@ export function getSafeRedirectParam(
   try {
     const parsed = new URL(raw, 'http://localhost');
     if (parsed.origin !== 'http://localhost') return '';
+    if (parsed.pathname.startsWith('/api/') && parsed.pathname !== '/api/oauth/authorize') {
+      return '';
+    }
   } catch {
     return '';
   }
@@ -361,7 +385,7 @@ export function bufferToBase64Url(buffer: ArrayBuffer): string {
  */
 export function base64UrlToBuffer(base64url: string): ArrayBuffer {
   if (typeof base64url !== 'string') {
-    console.error('[base64UrlToBuffer] Invalid input type:', typeof base64url, base64url);
+    devError('[base64UrlToBuffer] Invalid input type:', typeof base64url);
     return new ArrayBuffer(0);
   }
 
@@ -381,12 +405,9 @@ export function base64UrlToBuffer(base64url: string): ArrayBuffer {
     }
     return bytes.buffer;
   } catch (err) {
-    console.error('[base64UrlToBuffer] Failed to decode base64 string:', {
-      original: base64url,
-      cleaned: cleaned,
-      preparedBase64: base64,
+    devError('[base64UrlToBuffer] Failed to decode base64 string:', {
       length: base64.length,
-      error: err
+      error: err,
     });
     throw err;
   }

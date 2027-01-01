@@ -4,7 +4,7 @@ import { evaluatePasswordStrength, validatePasswordPolicy } from '../src/lib/pas
 describe('validatePasswordPolicy', () => {
   it('拒绝少于 8 位或超过 128 位的密码', () => {
     expect(validatePasswordPolicy('Aa1!56')).toBe('密码长度不能少于 8 位');
-    expect(validatePasswordPolicy('Aa1!'.repeat(33))).toBe('密码长度不能超过 128 位');
+    expect(validatePasswordPolicy('Aa1!'.repeat(33))).toBe('密码长度不能超过 128 字节');
   });
 
   it('拒绝仅包含 2 类字符的密码', () => {

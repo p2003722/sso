@@ -54,11 +54,17 @@ func (h *VerifyHandler) HandleVerifyFile(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// 2. Try fallback to physical local static directories
+	// 2. Try fallback to physical local static directories (derived from DATABASE_PATH if set)
+	dataDir := "./data"
+	if envDB := strings.TrimSpace(os.Getenv("DATABASE_PATH")); envDB != "" && envDB != ":memory:" && !strings.Contains(envDB, "mode=memory") {
+		if d := filepath.Dir(envDB); d != "" && d != "." {
+			dataDir = d
+		}
+	}
 	searchDirs := []string{
-		"./data/verify",
-		"./data/uploads",
-		"./data",
+		filepath.Join(dataDir, "verify"),
+		filepath.Join(dataDir, "uploads"),
+		dataDir,
 		"./public",
 	}
 

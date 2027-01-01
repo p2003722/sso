@@ -11,6 +11,11 @@ const HOP_BY_HOP_HEADERS = new Set([
   'proxy-authorization',
   'proxy-authenticate',
   'content-length',
+  // 剥离客户端可控的代理转发头，防止污染后端可信代理链与伪造审计/限流 IP
+  'x-forwarded-for',
+  'x-real-ip',
+  'x-forwarded-host',
+  'x-forwarded-proto',
 ]);
 
 export async function POST(request: NextRequest) {
@@ -23,23 +28,6 @@ export async function POST(request: NextRequest) {
       headers.set(key, value);
     }
   });
-
-  // 透传客户端来源信息供后端审计与限流使用
-  const forwardedHost = request.headers.get('x-forwarded-host') || request.headers.get('host');
-  if (forwardedHost && !headers.has('x-forwarded-host')) {
-    headers.set('x-forwarded-host', forwardedHost);
-  }
-  const forwardedProto = request.nextUrl.protocol.replace(':', '');
-  if (forwardedProto && !headers.has('x-forwarded-proto')) {
-    headers.set('x-forwarded-proto', forwardedProto);
-  }
-  const clientIp =
-    request.headers.get('x-forwarded-for') ||
-    request.headers.get('x-real-ip') ||
-    '';
-  if (clientIp && !headers.has('x-forwarded-for')) {
-    headers.set('x-forwarded-for', clientIp);
-  }
 
   try {
     const res = await fetch(url, {

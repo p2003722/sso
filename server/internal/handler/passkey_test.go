@@ -71,7 +71,7 @@ func TestPasskeyCookie_SecureFollowsOrigin(t *testing.T) {
 	prodReq := httptest.NewRequest(http.MethodPost, "http://sso.example.com/api/auth/passkey/login/init", nil)
 	prodReq.Host = "sso.example.com"
 	prodW := httptest.NewRecorder()
-	if err := h.setSessionDataCookie(prodW, prodReq, "passkey_auth_session", sess); err != nil {
+	if err := h.setSessionDataCookie(prodW, prodReq, "passkey_auth_session", "login", "", sess); err != nil {
 		t.Fatalf("setSessionDataCookie 失败: %v", err)
 	}
 	cookies := prodW.Result().Cookies()
@@ -83,7 +83,7 @@ func TestPasskeyCookie_SecureFollowsOrigin(t *testing.T) {
 	localReq := httptest.NewRequest(http.MethodPost, "http://localhost:3000/api/auth/passkey/login/init", nil)
 	localReq.Host = "localhost:3000"
 	localW := httptest.NewRecorder()
-	if err := h.setSessionDataCookie(localW, localReq, "passkey_auth_session", sess); err != nil {
+	if err := h.setSessionDataCookie(localW, localReq, "passkey_auth_session", "login", "", sess); err != nil {
 		t.Fatalf("本地 setSessionDataCookie 失败: %v", err)
 	}
 	localCookies := localW.Result().Cookies()

@@ -23,9 +23,10 @@ import (
 
 // Common token errors.
 var (
-	ErrInvalidToken  = errors.New("无效的凭证")
-	ErrExpiredToken  = errors.New("凭证已过期")
-	ErrRevokedToken  = errors.New("凭证已撤销")
+	ErrInvalidToken = errors.New("无效的凭证")
+	ErrExpiredToken = errors.New("凭证已过期")
+	ErrRevokedToken = errors.New("凭证已撤销")
+	ErrInvalidScope = errors.New("请求的授权范围超出原始授权")
 )
 
 // TokenService handles JWT and refresh token operations.
@@ -56,8 +57,11 @@ type CustomClaims struct {
 	UserID    string      `json:"uid"`
 	Email     string      `json:"email"`
 	Role      string      `json:"role"`
+	Roles     []string    `json:"roles,omitempty"`
+	Groups    []string    `json:"groups,omitempty"`
 	SessionID string      `json:"sid,omitempty"`
 	Scope     string      `json:"scope,omitempty"`
+	TokenUse  string      `json:"token_use,omitempty"` // "access" | "id"
 	// Act 描述「实际操作者」，用于 Agent 代人操作场景（RFC 8693 delegation）。
 	// 当令牌由 AI Agent 代表用户签出时，sub=用户、act.sub=Agent 的 client_id，
 	// 资源服务器据此区分「谁在操作」与「代表谁」。
@@ -84,20 +88,68 @@ func (s *TokenService) GetJWTExpiry() time.Duration {
 	return s.cfg.JWTExpiry
 }
 
+// ResolveIssuer 返回当前实例对外声明的统一 OIDC Issuer（与 Discovery 保持完全一致）。
+func (s *TokenService) ResolveIssuer() string {
+	issuer := strings.TrimRight(strings.TrimSpace(database.GetSetting(s.db, "frontend_url", s.cfg.FrontendURL)), "/")
+	if issuer == "" {
+		issuer = "http://localhost:" + s.cfg.ServerPort
+	}
+	return issuer
+}
+
 // GenerateAccessToken creates a signed JWT for the given user.
 //
 // audience 非空时（授权码端点、小程序登录等 OAuth 应用流程）写入 aud 声明，
 // 供第三方资源服务器本地验签时校验令牌受众，杜绝应用 A 的 token 被应用 B 接受；
 // audience 为空（SSO 自有前端会话）时省略 aud 声明，与历史令牌行为一致。
 func (s *TokenService) GenerateAccessToken(user *database.User, sessionID, audience string) (string, error) {
+	return s.GenerateAccessTokenWithScope(user, sessionID, audience, "")
+}
+
+// GenerateAccessTokenWithScope 签发携带可选 scope 声明的访问令牌，用于 UserInfo 最小权限裁剪。
+// 第三方应用令牌（audience != ""）在指定了 scope 时按最小权限裁剪 email / role / roles / groups 声明；
+// 第一方门户令牌（audience == ""）保留完整声明。
+func (s *TokenService) GenerateAccessTokenWithScope(user *database.User, sessionID, audience, scope string) (string, error) {
 	now := time.Now()
+	trimmedScope := strings.TrimSpace(scope)
+	email := user.Email
+	role := user.Role
+	roles := []string{user.Role}
+	groups := user.GroupSlice()
+	if audience != "" {
+		hasScope := func(target string) bool {
+			if trimmedScope == "" {
+				return false
+			}
+			for _, sc := range strings.Fields(trimmedScope) {
+				if sc == target {
+					return true
+				}
+			}
+			return false
+		}
+		if !hasScope("email") {
+			email = ""
+		}
+		if !hasScope("roles") {
+			role = ""
+			roles = nil
+		}
+		if !hasScope("groups") && !hasScope("roles") {
+			groups = nil
+		}
+	}
 	claims := CustomClaims{
 		UserID:    user.ID,
-		Email:     user.Email,
-		Role:      user.Role,
+		Email:     email,
+		Role:      role,
+		Roles:     roles,
+		Groups:    groups,
 		SessionID: sessionID,
+		Scope:     trimmedScope,
+		TokenUse:  "access",
 		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    "sso-server",
+			Issuer:    s.ResolveIssuer(),
 			Subject:   user.ID,
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(s.GetJWTExpiry())),
@@ -143,11 +195,17 @@ func (s *TokenService) GenerateAgentAccessToken(opts AgentTokenOptions) (string,
 	userID := ""
 	email := ""
 	role := ""
+	var roles []string
+	var groups []string
 	if opts.User != nil {
 		subject = opts.User.ID
 		userID = opts.User.ID
 		email = opts.User.Email
 		role = opts.User.Role
+		if role != "" {
+			roles = []string{role}
+		}
+		groups = opts.User.GroupSlice()
 	} else if opts.Act != nil {
 		// 纯机器令牌（client_credentials）：subject 为 Agent 自身
 		subject = opts.Act.Sub
@@ -157,11 +215,14 @@ func (s *TokenService) GenerateAgentAccessToken(opts AgentTokenOptions) (string,
 		UserID:    userID,
 		Email:     email,
 		Role:      role,
+		Roles:     roles,
+		Groups:    groups,
 		SessionID: opts.SessionID,
 		Scope:     opts.Scope,
+		TokenUse:  "access",
 		Act:       opts.Act,
 		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    "sso-server",
+			Issuer:    s.ResolveIssuer(),
 			Subject:   subject,
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(expiry)),
@@ -183,11 +244,16 @@ func (s *TokenService) GenerateAgentAccessToken(opts AgentTokenOptions) (string,
 
 // GenerateRefreshToken creates a random refresh token and stores its hash in the database.
 func (s *TokenService) GenerateRefreshToken(user *database.User, appID string) (string, error) {
-	return s.GenerateRefreshTokenWithSession(user, appID, "")
+	return s.GenerateRefreshTokenWithSessionAndScope(user, appID, "", "")
 }
 
 // GenerateRefreshTokenWithSession 生成绑定可选 session_id 的 refresh token，用于应用独立会话联动注销与续签。
 func (s *TokenService) GenerateRefreshTokenWithSession(user *database.User, appID, sessionID string) (string, error) {
+	return s.GenerateRefreshTokenWithSessionAndScope(user, appID, sessionID, "")
+}
+
+// GenerateRefreshTokenWithSessionAndScope 生成绑定可选 session_id 与授权 scopes 的 refresh token，防止刷新后 Scope 放大。
+func (s *TokenService) GenerateRefreshTokenWithSessionAndScope(user *database.User, appID, sessionID, scopes string) (string, error) {
 	rawToken := generateSecureToken(48)
 	tokenHash := hashSHA256(rawToken)
 	familyID := uuid.New().String()
@@ -198,6 +264,7 @@ func (s *TokenService) GenerateRefreshTokenWithSession(user *database.User, appI
 		UserID:    user.ID,
 		AppID:     appID,
 		SessionID: sessionID,
+		Scopes:    strings.TrimSpace(scopes),
 		FamilyID:  familyID,
 		ExpiresAt: time.Now().Add(30 * 24 * time.Hour), // 30 days
 		IsRevoked: false,
@@ -212,15 +279,21 @@ func (s *TokenService) GenerateRefreshTokenWithSession(user *database.User, appI
 
 // RefreshAccessToken validates a refresh token, rotates it, and returns a new access token and refresh token.
 func (s *TokenService) RefreshAccessToken(rawRefreshToken string) (string, string, error) {
+	at, rt, _, err := s.RefreshAccessTokenWithScope(rawRefreshToken, "")
+	return at, rt, err
+}
+
+// RefreshAccessTokenWithScope 轮换 refresh token 并严格保留/仅允许缩减原始授权 scope（RFC 6749 §6）。
+func (s *TokenService) RefreshAccessTokenWithScope(rawRefreshToken, requestedScope string) (string, string, string, error) {
 	tokenHash := hashSHA256(rawRefreshToken)
 
 	var rt database.RefreshToken
 	err := s.db.Where("token_hash = ?", tokenHash).First(&rt).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return "", "", ErrInvalidToken
+		return "", "", "", ErrInvalidToken
 	}
 	if err != nil {
-		return "", "", fmt.Errorf("find refresh token: %w", err)
+		return "", "", "", fmt.Errorf("find refresh token: %w", err)
 	}
 
 	if rt.IsRevoked {
@@ -228,27 +301,29 @@ func (s *TokenService) RefreshAccessToken(rawRefreshToken string) (string, strin
 		s.db.Model(&database.RefreshToken{}).
 			Where("family_id = ?", rt.FamilyID).
 			Update("is_revoked", true)
-		return "", "", ErrRevokedToken
+		return "", "", "", ErrRevokedToken
 	}
 
 	if time.Now().After(rt.ExpiresAt) {
-		return "", "", ErrExpiredToken
+		return "", "", "", ErrExpiredToken
 	}
 
-	// 若 refresh_token 已绑定会话，强校验会话是否仍然存活；若已被下线或过期则吊销整个 family
+	// 若 refresh_token 绑定了应用，应用必须仍然存在；若应用已被删除，立即吊销令牌族并拒绝刷新，防止退化为无 aud 的第一方令牌提权
 	now := time.Now()
 	var app *database.Application
 	if rt.AppID != "" {
 		var loadedApp database.Application
-		if err := s.db.Select("id, client_id, app_session_ttl_hours").First(&loadedApp, "id = ?", rt.AppID).Error; err == nil {
-			app = &loadedApp
+		if err := s.db.Select("id, client_id, app_session_ttl_hours").First(&loadedApp, "id = ?", rt.AppID).Error; err != nil {
+			_ = s.RevokeRefreshTokenFamily(rt.FamilyID)
+			return "", "", "", ErrRevokedToken
 		}
+		app = &loadedApp
 	}
 	if rt.SessionID != "" {
 		var sess database.Session
 		if err := s.db.Where("id = ? AND expires_at > ?", rt.SessionID, now).First(&sess).Error; err != nil {
 			_ = s.RevokeRefreshTokenFamily(rt.FamilyID)
-			return "", "", ErrRevokedToken
+			return "", "", "", ErrRevokedToken
 		}
 		// 滑动续签并刷新最近活跃时间
 		ttl := s.resolveSessionTTL(sess.SessionType, app)
@@ -259,28 +334,71 @@ func (s *TokenService) RefreshAccessToken(rawRefreshToken string) (string, strin
 		_ = s.db.Model(&sess).Updates(updates).Error
 	}
 
-	// Revoke old token
-	s.db.Model(&rt).Update("is_revoked", true)
-
-	// Find user
+	// 先检查用户状态（禁用或注销中的用户一律拒绝续签并吊销整个族）
 	var user database.User
 	if err := s.db.First(&user, "id = ?", rt.UserID).Error; err != nil {
-		return "", "", fmt.Errorf("find user: %w", err)
+		return "", "", "", fmt.Errorf("find user: %w", err)
+	}
+	if !user.IsActive {
+		_ = s.RevokeRefreshTokenFamily(rt.FamilyID)
+		return "", "", "", ErrUserDisabled
+	}
+	if user.DeletionScheduledAt != nil {
+		_ = s.RevokeRefreshTokenFamily(rt.FamilyID)
+		return "", "", "", ErrRevokedToken
 	}
 
-	// 保持受众：refresh_token 记录了签发应用（AppID），反查其 ClientID，
-	// 让刷新后的新 access_token 维持同一 aud 与 sid 绑定。
+	// 保持受众：refresh_token 记录了签发应用（AppID），反查其 ClientID
 	audience := ""
 	if app != nil {
 		audience = app.ClientID
 	}
 
-	accessToken, err := s.GenerateAccessToken(&user, rt.SessionID, audience)
-	if err != nil {
-		return "", "", err
+	// 计算有效授权范围：优先沿用 refresh_token 持久化 scopes；存量老令牌回填 consent；仍为空且属第三方应用时收敛为最小 openid
+	origScopes := strings.TrimSpace(rt.Scopes)
+	if origScopes == "" && rt.AppID != "" {
+		var consent database.Consent
+		if err := s.db.Select("granted_scopes").Where("user_id = ? AND app_id = ?", rt.UserID, rt.AppID).First(&consent).Error; err == nil {
+			origScopes = strings.TrimSpace(consent.GrantedScopes)
+		}
+	}
+	if origScopes == "" && audience != "" {
+		origScopes = "openid"
 	}
 
-	// Generate new refresh token in the same family and session
+	effectiveScope := origScopes
+	if reqScope := strings.TrimSpace(requestedScope); reqScope != "" {
+		allowedSet := make(map[string]struct{})
+		for _, sc := range strings.Fields(origScopes) {
+			allowedSet[sc] = struct{}{}
+		}
+		reqFields := strings.Fields(reqScope)
+		for _, sc := range reqFields {
+			if _, ok := allowedSet[sc]; !ok {
+				return "", "", "", ErrInvalidScope
+			}
+		}
+		effectiveScope = strings.Join(reqFields, " ")
+	}
+
+	// 原子吊销旧 Refresh Token：防止并发刷新分叉出多份有效令牌，触发重放保护
+	revokeRes := s.db.Model(&database.RefreshToken{}).
+		Where("id = ? AND is_revoked = ?", rt.ID, false).
+		Update("is_revoked", true)
+	if revokeRes.Error != nil {
+		return "", "", "", fmt.Errorf("revoke old refresh token: %w", revokeRes.Error)
+	}
+	if revokeRes.RowsAffected == 0 {
+		_ = s.RevokeRefreshTokenFamily(rt.FamilyID)
+		return "", "", "", ErrRevokedToken
+	}
+
+	accessToken, err := s.GenerateAccessTokenWithScope(&user, rt.SessionID, audience, effectiveScope)
+	if err != nil {
+		return "", "", "", err
+	}
+
+	// Generate new refresh token in the same family, session and original scope ceiling
 	newRawToken := generateSecureToken(48)
 	newTokenHash := hashSHA256(newRawToken)
 
@@ -290,16 +408,17 @@ func (s *TokenService) RefreshAccessToken(rawRefreshToken string) (string, strin
 		UserID:    rt.UserID,
 		AppID:     rt.AppID,
 		SessionID: rt.SessionID,
+		Scopes:    origScopes,
 		FamilyID:  rt.FamilyID,
 		ExpiresAt: now.Add(30 * 24 * time.Hour),
 		IsRevoked: false,
 	}
 
 	if err := s.db.Create(newRT).Error; err != nil {
-		return "", "", fmt.Errorf("store new refresh token: %w", err)
+		return "", "", "", fmt.Errorf("store new refresh token: %w", err)
 	}
 
-	return accessToken, newRawToken, nil
+	return accessToken, newRawToken, effectiveScope, nil
 }
 
 func (s *TokenService) resolveSessionTTL(sessionType string, app *database.Application) time.Duration {
@@ -428,6 +547,13 @@ func (s *TokenService) ValidateAccessToken(tokenString string, expectedAudience 
 	if !ok || !token.Valid {
 		return nil, ErrInvalidToken
 	}
+	// 严禁把 OIDC ID Token 当作 Access Token 消费
+	if claims.TokenUse != "" && claims.TokenUse != "access" {
+		return nil, ErrInvalidToken
+	}
+	if claims.TokenUse == "" && claims.UserID == "" && claims.Act == nil {
+		return nil, ErrInvalidToken
+	}
 
 	return claims, nil
 }
@@ -483,18 +609,34 @@ func (s *TokenService) RegisterSessionClient(sessionID, clientID string) error {
 
 // GenerateIDToken generates a signed OIDC ID Token for the client.
 func (s *TokenService) GenerateIDToken(user *database.User, clientID, sessionID, nonce string) (string, error) {
-	now := time.Now()
-	issuer := database.GetSetting(s.db, "frontend_url", s.cfg.FrontendURL)
-	if issuer == "" {
-		issuer = "http://localhost:" + s.cfg.ServerPort
+	return s.GenerateIDTokenWithScope(user, clientID, sessionID, nonce, "")
+}
+
+// scopeAllows 辅助判断非空 scope 字符串是否包含指定权限项。
+func scopeAllows(scopeStr, target string) bool {
+	if strings.TrimSpace(scopeStr) == "" {
+		return true
 	}
+	for _, s := range strings.Fields(scopeStr) {
+		if s == target {
+			return true
+		}
+	}
+	return false
+}
+
+// GenerateIDTokenWithScope 按应用级 prefer_custom_username 开关与请求的 scope 裁剪签发 OIDC ID Token。
+func (s *TokenService) GenerateIDTokenWithScope(user *database.User, clientID, sessionID, nonce, scope string) (string, error) {
+	now := time.Now()
+	issuer := s.ResolveIssuer()
 
 	claims := jwt.MapClaims{
-		"iss": issuer,
-		"sub": user.ID,
-		"aud": clientID,
-		"exp": now.Add(s.GetJWTExpiry()).Unix(),
-		"iat": now.Unix(),
+		"iss":       issuer,
+		"sub":       user.ID,
+		"aud":       clientID,
+		"token_use": "id",
+		"exp":       now.Add(s.GetJWTExpiry()).Unix(),
+		"iat":       now.Unix(),
 	}
 
 	if sessionID != "" {
@@ -502,6 +644,19 @@ func (s *TokenService) GenerateIDToken(user *database.User, clientID, sessionID,
 	}
 	if nonce != "" {
 		claims["nonce"] = nonce
+	}
+
+	preferCustom := false
+	if clientID != "" && s.db != nil {
+		var app database.Application
+		if err := s.db.Select("prefer_custom_username").Where("client_id = ?", clientID).First(&app).Error; err == nil {
+			preferCustom = app.PreferCustomUsername
+		}
+	}
+
+	preferredUsername := user.ID
+	if preferCustom && strings.TrimSpace(user.Username) != "" {
+		preferredUsername = user.Username
 	}
 
 	name := user.DisplayName
@@ -512,28 +667,41 @@ func (s *TokenService) GenerateIDToken(user *database.User, clientID, sessionID,
 		name = user.ID
 	}
 
-	claims["preferred_username"] = user.ID
-	claims["username"] = user.ID
-	claims["login"] = user.ID
+	claims["preferred_username"] = preferredUsername
+	claims["username"] = preferredUsername
+	claims["login"] = preferredUsername
 	claims["user_id"] = user.ID
 	claims["custom_username"] = user.Username
 	claims["display_username"] = user.Username
-	claims["name"] = name
-	claims["nickname"] = name
-	claims["email"] = user.Email
-	claims["email_verified"] = user.EmailVerified
 
-	avatarURL := user.AvatarURL
-	if avatarURL != "" {
-		if !strings.HasPrefix(avatarURL, "http://") && !strings.HasPrefix(avatarURL, "https://") {
-			if !strings.HasPrefix(avatarURL, "/") {
-				avatarURL = "/" + avatarURL
+	hasProfile := scopeAllows(scope, "profile")
+	hasEmail := scopeAllows(scope, "email")
+	hasGroupsOrRoles := scopeAllows(scope, "groups") || scopeAllows(scope, "roles")
+
+	if hasProfile || hasGroupsOrRoles {
+		claims["role"] = user.Role
+		claims["roles"] = []string{user.Role}
+		claims["groups"] = user.GroupSlice()
+	}
+	if hasProfile {
+		claims["name"] = name
+		claims["nickname"] = name
+		avatarURL := user.AvatarURL
+		if avatarURL != "" {
+			if !strings.HasPrefix(avatarURL, "http://") && !strings.HasPrefix(avatarURL, "https://") {
+				if !strings.HasPrefix(avatarURL, "/") {
+					avatarURL = "/" + avatarURL
+				}
+				avatarURL = strings.TrimRight(issuer, "/") + avatarURL
 			}
-			avatarURL = strings.TrimRight(issuer, "/") + avatarURL
+			claims["picture"] = avatarURL
+			claims["avatar"] = avatarURL
+			claims["avatar_url"] = avatarURL
 		}
-		claims["picture"] = avatarURL
-		claims["avatar"] = avatarURL
-		claims["avatar_url"] = avatarURL
+	}
+	if hasEmail {
+		claims["email"] = user.Email
+		claims["email_verified"] = user.EmailVerified
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
@@ -624,10 +792,7 @@ func (s *TokenService) TriggerBackchannelLogout(sessionIDs []string) {
 
 func (s *TokenService) sendBackchannelLogoutRequest(userID, clientID, logoutURI, sessionID string) {
 	now := time.Now()
-	issuer := database.GetSetting(s.db, "frontend_url", s.cfg.FrontendURL)
-	if issuer == "" {
-		issuer = "http://localhost:" + s.cfg.ServerPort
-	}
+	issuer := s.ResolveIssuer()
 
 	claims := LogoutTokenClaims{
 		Events: map[string]interface{}{
@@ -652,10 +817,17 @@ func (s *TokenService) sendBackchannelLogoutRequest(userID, clientID, logoutURI,
 		return
 	}
 
+	// 校验目标 URL 并使用内置 SSRF 防护与禁止重定向的出站客户端
+	if _, err := ValidateAppWebURL(logoutURI, "backchannel_logout_uri"); err != nil {
+		log.Printf("[SLO] Blocked invalid logout URI %s: %v", logoutURI, err)
+		return
+	}
+
 	// POST to the client's Back-Channel Logout URI
 	client := s.httpClient
 	if client == nil {
-		client = &http.Client{Timeout: 3 * time.Second}
+		allowLoopback := s.cfg != nil && strings.EqualFold(s.cfg.AppEnv, "development")
+		client = NewSafeOutboundHTTPClient(3*time.Second, !allowLoopback, false)
 	}
 
 	form := url.Values{}

@@ -147,21 +147,13 @@ func TestRefreshPreservesAudience(t *testing.T) {
 		}
 	})
 
-	t.Run("AppID 查不到应用时回退为无受众且不阻断刷新", func(t *testing.T) {
+	t.Run("AppID 查不到应用时必须吊销令牌族并阻断刷新", func(t *testing.T) {
 		rt, err := ts.GenerateRefreshToken(user, "missing-app-id")
 		if err != nil {
 			t.Fatalf("生成 refresh_token 失败: %v", err)
 		}
-		at, _, err := ts.RefreshAccessToken(rt)
-		if err != nil {
-			t.Fatalf("AppID 悬空不应阻断刷新: %v", err)
-		}
-		claims, err := ts.ValidateAccessToken(at)
-		if err != nil {
-			t.Fatalf("宽松验签应通过: %v", err)
-		}
-		if aud, _ := claims.GetAudience(); len(aud) != 0 {
-			t.Fatalf("应回退为无受众，实际 %v", aud)
+		if _, _, err := ts.RefreshAccessToken(rt); err == nil {
+			t.Fatal("AppID 悬空必须拒绝刷新，严禁退化为无 aud 第一方令牌")
 		}
 	})
 }

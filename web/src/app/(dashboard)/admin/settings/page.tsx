@@ -23,6 +23,8 @@ import { Icon } from '@iconify/react';
 import { GoogleMark, MicrosoftMark, XMark } from '@/components/icons/BrandMarks';
 import { invalidateCaptchaConfigCache } from '@/lib/captcha-config';
 import { peekPrefetched } from '@/lib/prefetch-pool';
+import { useBranding } from '@/contexts/BrandingContext';
+import { BrandMark } from '@/components/ui/BrandMark';
 
 interface SocialConfig {
   provider: string;
@@ -315,7 +317,7 @@ const getHelpContent = (provider: string) => {
   }
 };
 
-type SettingTab = 'oauth' | 'ip2region' | 'security' | 'smtp' | 'sms' | 'miniapp' | 'paygate' | 'verifications';
+type SettingTab = 'oauth' | 'branding' | 'ip2region' | 'security' | 'smtp' | 'sms' | 'miniapp' | 'paygate' | 'verifications';
 type SmsProviderKey = 'aliyun_sms' | 'aliyun_pnvs' | 'none';
 type SmsParamMode = 'single' | 'code_and_min' | 'code_and_fixed';
 
@@ -410,6 +412,7 @@ function buildSmsParamPreview(rawTemplate: string, expireMinutes: string): strin
 
 const VALID_SETTING_TABS: SettingTab[] = [
   'oauth',
+  'branding',
   'security',
   'smtp',
   'sms',
@@ -422,6 +425,8 @@ const VALID_SETTING_TABS: SettingTab[] = [
 function AdminSettingsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { refreshBranding } = useBranding();
+  const [uploadingBrandLogo, setUploadingBrandLogo] = useState(false);
   const [initialSocial] = useState<SocialConfig[] | null>(() =>
     peekPrefetched<SocialConfig[]>('/api/admin/social-configs'),
   );
@@ -819,10 +824,14 @@ function AdminSettingsContent() {
         else if (tab === 'sms') msg = '短信服务设置保存成功';
         else if (tab === 'miniapp') msg = '微信小程序设置保存成功';
         else if (tab === 'paygate') msg = '支付网关 (PayGate) 设置保存成功';
+        else if (tab === 'branding') msg = '外观与品牌设置已热更新生效';
         showToast(msg);
         const data = await res.json();
         setSystemSettings((prev) => ({ ...prev, ...data }));
         setSavedSystemSettings((prev) => ({ ...prev, ...data }));
+        if (tab === 'branding') {
+          await refreshBranding();
+        }
         if (tab === 'miniapp') setMiniappSecretInput('');
         if (tab === 'paygate') setPaygateSecretInput('');
         if (tab === 'sms') setSmsSecretInput('');
@@ -963,6 +972,19 @@ function AdminSettingsContent() {
       if (paygateSecretTrimmed) {
         payload.paygate_query_secret = paygateSecretTrimmed;
       }
+    } else if (activeTab === 'branding') {
+      const brandingKeys = [
+        'site_title',
+        'brand_name',
+        'site_subtitle',
+        'site_description',
+        'copyright_text',
+        'logo_url',
+        'favicon_url',
+      ];
+      for (const k of brandingKeys) {
+        payload[k] = (systemSettings[k] ?? '').trim();
+      }
     }
 
     await commitSaveSystemSettings(payload, activeTab);
@@ -1093,6 +1115,18 @@ function AdminSettingsContent() {
         !eq(systemSettings.paygate_base_url, savedSystemSettings.paygate_base_url)
       );
     }
+    if (activeTab === 'branding') {
+      const keys = [
+        'site_title',
+        'brand_name',
+        'site_subtitle',
+        'site_description',
+        'copyright_text',
+        'logo_url',
+        'favicon_url',
+      ];
+      return keys.some((k) => !eq(systemSettings[k], savedSystemSettings[k]));
+    }
     if (activeTab === 'verifications') {
       return (
         appLinks.assetlinks_json !== savedAppLinks.assetlinks_json ||
@@ -1131,7 +1165,7 @@ function AdminSettingsContent() {
       const nextParams = new URLSearchParams(searchParams.toString());
       nextParams.set('tab', newTab);
       router.replace(`/admin/settings?${nextParams.toString()}`, { scroll: false });
-      if (newTab === 'security' || newTab === 'smtp' || newTab === 'sms' || newTab === 'miniapp' || newTab === 'paygate') {
+      if (newTab === 'security' || newTab === 'branding' || newTab === 'smtp' || newTab === 'sms' || newTab === 'miniapp' || newTab === 'paygate') {
         void fetchSystemSettings();
       } else if (newTab === 'verifications') {
         void fetchVerifications();
@@ -1334,6 +1368,11 @@ function AdminSettingsContent() {
               key: 'oauth',
               label: '三方登录生态',
               icon: <Icon icon="lucide:share-2" width={14} height={14} />,
+            },
+            {
+              key: 'branding',
+              label: '外观与品牌',
+              icon: <Icon icon="lucide:palette" width={14} height={14} />,
             },
             {
               key: 'security',
@@ -2398,7 +2437,17 @@ function AdminSettingsContent() {
 
                     <Input
                       label="允许的前端域名白名单 (Expected Hostnames，可选)"
-                      placeholder="多个域名用逗号分隔，例如：sso.pengyg.top（留空默认取前端地址域名）"
+                      placeholder={(() => {
+                        let exampleHost = 'sso.example.com';
+                        try {
+                          if (systemSettings.frontend_url) {
+                            exampleHost = new URL(systemSettings.frontend_url).hostname || exampleHost;
+                          }
+                        } catch {
+                          // ignore invalid url
+                        }
+                        return `多个域名用逗号分隔，例如：${exampleHost}（留空默认取前端地址域名）`;
+                      })()}
                       value={systemSettings.turnstile_hostnames || ''}
                       onChange={(e) =>
                         setSystemSettings((prev) => ({
@@ -3256,6 +3305,179 @@ function AdminSettingsContent() {
                   disabled={savingSettings || Boolean(settingsLoadError)}
                 >
                   保存支付网关设置
+                </Button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'branding' && (
+        <div key="branding" className="anim-tab-panel">
+          {loadingSettings ? (
+            <SettingsFormSkeleton fields={6} />
+          ) : (
+            <form onSubmit={handleSaveSystemSettings} className="flex flex-col gap-5">
+              <Card>
+                <div className="mb-5 flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border-hairline)] pb-4">
+                  <div className="flex items-center gap-3.5">
+                    <BrandMark
+                      size={44}
+                      srcOverride={systemSettings.logo_url || systemSettings._default_logo_url || '/logo.svg'}
+                    />
+                    <div>
+                      <div className="text-[16px] font-semibold text-[var(--ink-1)]">
+                        {systemSettings.brand_name || systemSettings._default_brand_name || 'SSO 账号'}
+                      </div>
+                      <div className="mt-0.5 text-[12.5px] text-[var(--ink-3)]">
+                        页面标题：{systemSettings.site_title || systemSettings._default_site_title || '账号中心'} ·{' '}
+                        {systemSettings.copyright_text || systemSettings._default_copyright_text || '© 2026 SSO Portal'}
+                      </div>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setSystemSettings((prev) => ({
+                        ...prev,
+                        site_title: '',
+                        brand_name: '',
+                        site_subtitle: '',
+                        site_description: '',
+                        copyright_text: '',
+                        logo_url: '',
+                        favicon_url: '',
+                      }));
+                    }}
+                  >
+                    清空覆盖（恢复 .env 默认）
+                  </Button>
+                </div>
+
+                <p className="mb-5 text-[12.5px] leading-relaxed text-[var(--ink-3)]">
+                  采用「系统设置热生效 + <code className="font-mono">.env</code> 兜底」双层模型：留空保存将自动回落至服务器环境变量默认值；
+                  填写并保存后，SSR 标题、品牌徽记与页脚文案立即全局热更新，无需重新执行前端构建。
+                </p>
+
+                <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2">
+                  <Input
+                    label="站点标题 (site_title)"
+                    placeholder={systemSettings._default_site_title || '账号中心'}
+                    value={systemSettings.site_title || ''}
+                    onChange={(e) => setSystemSettings((prev) => ({ ...prev, site_title: e.target.value }))}
+                    autoComplete="off"
+                    hint="用于浏览器标签页 <title> 与分享标题"
+                  />
+                  <Input
+                    label="品牌简称 (brand_name)"
+                    placeholder={systemSettings._default_brand_name || 'SSO 账号'}
+                    value={systemSettings.brand_name || ''}
+                    onChange={(e) => setSystemSettings((prev) => ({ ...prev, brand_name: e.target.value }))}
+                    autoComplete="off"
+                    hint="用于首页顶栏、登录与注册页引导副标题"
+                  />
+                  <Input
+                    label="页脚副标题 (site_subtitle)"
+                    placeholder={systemSettings._default_site_subtitle || '统一身份认证中心'}
+                    value={systemSettings.site_subtitle || ''}
+                    onChange={(e) => setSystemSettings((prev) => ({ ...prev, site_subtitle: e.target.value }))}
+                    autoComplete="off"
+                  />
+                  <Input
+                    label="页脚版权文案 (copyright_text)"
+                    placeholder={systemSettings._default_copyright_text || '© 2026 SSO Portal'}
+                    value={systemSettings.copyright_text || ''}
+                    onChange={(e) => setSystemSettings((prev) => ({ ...prev, copyright_text: e.target.value }))}
+                    autoComplete="off"
+                  />
+                  <Input
+                    label="站点描述 (site_description)"
+                    placeholder={systemSettings._default_site_description || '安全便捷的统一身份认证中心'}
+                    value={systemSettings.site_description || ''}
+                    onChange={(e) => setSystemSettings((prev) => ({ ...prev, site_description: e.target.value }))}
+                    autoComplete="off"
+                    className="@lg:col-span-2"
+                  />
+                  <div className="flex flex-col gap-1.5">
+                    <Input
+                      label="品牌 Logo 地址 (logo_url)"
+                      placeholder={systemSettings._default_logo_url || '/custom/logo.jpg'}
+                      value={systemSettings.logo_url || ''}
+                      onChange={(e) => setSystemSettings((prev) => ({ ...prev, logo_url: e.target.value }))}
+                      autoComplete="off"
+                      hint="支持站内路径（/uploads/... 或 /custom/...）或 https:// 图片地址"
+                    />
+                    <div>
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] font-medium text-[var(--accent)] hover:underline">
+                        <Icon icon="lucide:upload" width={13} height={13} />
+                        <span>{uploadingBrandLogo ? '正在上传…' : '上传新 Logo 图片'}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif"
+                          className="hidden"
+                          disabled={uploadingBrandLogo}
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!file) return;
+                            setUploadingBrandLogo(true);
+                            try {
+                              const fd = new FormData();
+                              fd.append('logo', file);
+                              const upRes = await fetch('/api/admin/apps/upload-logo', {
+                                method: 'POST',
+                                body: fd,
+                                credentials: 'include',
+                              });
+                              const upData = await upRes.json();
+                              if (upRes.ok && upData.logo_url) {
+                                setSystemSettings((prev) => ({ ...prev, logo_url: upData.logo_url }));
+                                showToast('Logo 上传成功，请点击底部保存按钮生效', 'success');
+                              } else {
+                                showToast(upData.error || 'Logo 上传失败', 'error');
+                              }
+                            } catch {
+                              showToast('Logo 上传失败', 'error');
+                            } finally {
+                              setUploadingBrandLogo(false);
+                            }
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                  <Input
+                    label="站点 Favicon 地址 (favicon_url)"
+                    placeholder={systemSettings._default_favicon_url || '/custom/favicon.ico'}
+                    value={systemSettings.favicon_url || ''}
+                    onChange={(e) => setSystemSettings((prev) => ({ ...prev, favicon_url: e.target.value }))}
+                    autoComplete="off"
+                    hint="支持 .ico / .png / .svg 站内路径或 https:// 地址"
+                  />
+                </div>
+              </Card>
+
+              {settingsLoadError && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--rad-sm)] border border-[var(--err)]/25 bg-[var(--err-soft)] px-3.5 py-2.5 text-[12.5px] text-[var(--err)]"
+                >
+                  <span>{settingsLoadError}</span>
+                  <Button type="button" variant="secondary" size="sm" onClick={() => void fetchSystemSettings()}>
+                    重试加载
+                  </Button>
+                </div>
+              )}
+              <div className="flex justify-end">
+                <Button
+                  variant="primary"
+                  type="submit"
+                  loading={savingSettings}
+                  disabled={savingSettings || Boolean(settingsLoadError)}
+                >
+                  保存外观与品牌设置
                 </Button>
               </div>
             </form>

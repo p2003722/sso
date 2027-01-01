@@ -10,8 +10,7 @@ import { IntroPortalSkeleton } from '@/components/skeleton/AuthSplitCardSkeleton
 import WorkspaceShellSkeleton from '@/components/skeleton/WorkspaceShellSkeleton';
 import ThemeToggle from '@/components/ui/ThemeToggle';
 import { smoothScrollToY } from '@/lib/usePinScroll';
-
-const COPYRIGHT_TEXT = process.env.NEXT_PUBLIC_COPYRIGHT || '© 2026 SSO Portal';
+import { useBranding } from '@/contexts/BrandingContext';
 
 const PILLARS = [
   {
@@ -47,6 +46,7 @@ function HomeRedirect() {
  */
 export default function IntroHomePage() {
   const { user, loading } = useAuth();
+  const { brand_name, site_subtitle, copyright_text, needs_setup } = useBranding();
   const [activeNav, setActiveNav] = useState<'overview' | 'pillars'>('overview');
 
   useEffect(() => {
@@ -89,7 +89,7 @@ export default function IntroHomePage() {
               className="inline-flex shrink-0 items-center gap-2.5 text-[17px] font-medium tracking-[-0.01em] text-[var(--ink-1)]"
             >
               <BrandMark size={32} />
-              <span>SSO 账号</span>
+              <span>{brand_name}</span>
             </Link>
 
             <nav aria-label="主导航" className="hidden h-16 items-center gap-6 md:flex">
@@ -163,6 +163,22 @@ export default function IntroHomePage() {
       </header>
 
       <main className="flex flex-1 flex-col">
+        {needs_setup && (
+          <div className="border-b border-[var(--accent)]/20 bg-[var(--accent)]/8 px-5 py-3 sm:px-8">
+            <div className="mx-auto flex max-w-[1120px] flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-[13.5px] text-[var(--ink-1)]">
+                <Icon icon="lucide:sparkles" width={16} height={16} className="shrink-0 text-[var(--accent)]" />
+                <span>检测到这是首次启动的空白实例，请先完成超级管理员与站点初始化。</span>
+              </div>
+              <Link
+                href="/setup"
+                className="inline-flex h-8 items-center justify-center rounded-full bg-[var(--accent)] px-4 text-[12.5px] font-medium text-white transition hover:opacity-90"
+              >
+                立即初始化系统
+              </Link>
+            </div>
+          </div>
+        )}
         {/* 上半纯白极简双栏 Hero（严格复刻 Google 图 5 呼吸感） */}
         <section
           className="bg-[var(--portal-bg)] px-5 py-16 sm:px-8 sm:py-24 lg:py-28"
@@ -243,7 +259,10 @@ export default function IntroHomePage() {
       {/* 极简浅灰底栏（零敏感开放入口） */}
       <footer className="border-t border-[var(--border-hairline)]/60 bg-[var(--portal-band)] px-5 py-6 text-[12px] text-[var(--ink-3)] sm:px-8">
         <div className="mx-auto flex max-w-[1120px] flex-wrap items-center justify-between gap-4">
-          <span className="tnum">{COPYRIGHT_TEXT} · 统一身份认证中心</span>
+          <span className="tnum">
+            {copyright_text}
+            {site_subtitle ? ` · ${site_subtitle}` : ''}
+          </span>
           <div className="flex flex-wrap items-center gap-5">
             <Link href="/login" className="transition-colors hover:text-[var(--ink-1)]">
               登录

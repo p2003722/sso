@@ -164,7 +164,7 @@ func assertRFCCompliantEML(t *testing.T, raw []byte, expectFromName, expectFromA
 	if strings.Contains(htmlLower, "<script") {
 		t.Fatalf("HTML 分片严禁包含脚本标签")
 	}
-	if !strings.Contains(parts[1].decoded, "https://sso.pengyg.top/custom/logo.jpg") {
+	if !strings.Contains(parts[1].decoded, "https://sso.example.com/custom/logo.jpg") {
 		t.Fatalf("HTML 分片缺少官方 Logo 图片地址")
 	}
 	if strings.Contains(htmlLower, "border-left:3px") {
@@ -177,14 +177,14 @@ func assertRFCCompliantEML(t *testing.T, raw []byte, expectFromName, expectFromA
 
 func TestBuildVerificationEmail_EMLRFCCompliance(t *testing.T) {
 	svc := NewEmailService(nil, config.SMTPConfig{})
-	svc.SetDefaultFrontendURL("https://sso.pengyg.top")
+	svc.SetDefaultFrontendURL("https://sso.example.com")
 	fixedNow := time.Date(2026, 12, 27, 23, 45, 0, 0, time.FixedZone("CST", 8*3600))
 
 	cfg := config.SMTPConfig{
-		Host:     "smtp.pengyg.top",
+		Host:     "smtp.example.com",
 		Port:     "465",
-		Username: "sso@pengyg.top",
-		From:     "sso@pengyg.top",
+		Username: "sso@example.com",
+		From:     "sso@example.com",
 	}
 
 	// 1. 默认两步安全验证验证码邮件
@@ -192,15 +192,15 @@ func TestBuildVerificationEmail_EMLRFCCompliance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("构造验证码邮件失败: %v", err)
 	}
-	if envFrom != "sso@pengyg.top" || envTo != "user@outlook.com" {
+	if envFrom != "sso@example.com" || envTo != "user@outlook.com" {
 		t.Fatalf("信封地址错误: from=%q to=%q", envFrom, envTo)
 	}
-	if ehloHost != "sso.pengyg.top" {
-		t.Fatalf("EHLO 主机名期望 sso.pengyg.top，实际 %q", ehloHost)
+	if ehloHost != "sso.example.com" {
+		t.Fatalf("EHLO 主机名期望 sso.example.com，实际 %q", ehloHost)
 	}
-	assertRFCCompliantEML(t, raw, DefaultMailBrandName, "sso@pengyg.top", "pengyg.top", "两步安全验证", []string{
-		"蒜香飞行矮堇瓜",
-		"sso.pengyg.top",
+	assertRFCCompliantEML(t, raw, DefaultMailBrandName, "sso@example.com", "example.com", "两步安全验证", []string{
+		DefaultMailBrandName,
+		"sso.example.com",
 		"两步安全验证",
 		"839204",
 		"user@outlook.com",
@@ -212,39 +212,39 @@ func TestBuildVerificationEmail_EMLRFCCompliance(t *testing.T) {
 
 	// 2. 自定义 SMTP_FROM_NAME 与 SMTP_HELO_HOST，且验证邮箱登录场景
 	customCfg := config.SMTPConfig{
-		Host:     "smtp.pengyg.top",
+		Host:     "smtp.example.com",
 		Port:     "465",
-		Username: "sso@pengyg.top",
-		From:     "sso@pengyg.top",
-		FromName: "青瓜统一认证",
-		HeloHost: "mail.pengyg.top",
+		Username: "sso@example.com",
+		From:     "sso@example.com",
+		FromName: "Example SSO",
+		HeloHost: "mail.example.com",
 	}
 	raw2, _, _, ehlo2, err := svc.BuildVerificationEmailMessage(customCfg, "user@outlook.com", "104592", "email_login", fixedNow)
 	if err != nil {
 		t.Fatalf("构造自定义品牌邮件失败: %v", err)
 	}
-	if ehlo2 != "mail.pengyg.top" {
-		t.Fatalf("自定义 EHLO 主机名期望 mail.pengyg.top，实际 %q", ehlo2)
+	if ehlo2 != "mail.example.com" {
+		t.Fatalf("自定义 EHLO 主机名期望 mail.example.com，实际 %q", ehlo2)
 	}
-	assertRFCCompliantEML(t, raw2, "青瓜统一认证", "sso@pengyg.top", "pengyg.top", "邮箱登录验证", []string{
-		"青瓜统一认证",
-		"sso.pengyg.top",
+	assertRFCCompliantEML(t, raw2, "Example SSO", "sso@example.com", "example.com", "邮箱登录验证", []string{
+		"Example SSO",
+		"sso.example.com",
 		"邮箱登录验证",
 		"104592",
 	})
 
 	// 3. 已带显示名的 From 字符串
 	namedFromCfg := config.SMTPConfig{
-		Host:     "smtp.pengyg.top",
+		Host:     "smtp.example.com",
 		Port:     "465",
-		Username: "sso@pengyg.top",
-		From:     "\"PengYG Auth\" <sso@pengyg.top>",
+		Username: "sso@example.com",
+		From:     "\"Example Auth\" <sso@example.com>",
 	}
 	raw3, envFrom3, _, _, err := svc.BuildVerificationEmailMessage(namedFromCfg, "user@outlook.com", "667788", "reset_email", fixedNow)
 	if err != nil {
 		t.Fatalf("构造带英文显示名邮件失败: %v", err)
 	}
-	if envFrom3 != "sso@pengyg.top" {
+	if envFrom3 != "sso@example.com" {
 		t.Fatalf("信封发件地址应剥离显示名，实际 %q", envFrom3)
 	}
 	parsed3, err := mail.ReadMessage(bytes.NewReader(raw3))
@@ -252,21 +252,21 @@ func TestBuildVerificationEmail_EMLRFCCompliance(t *testing.T) {
 		t.Fatalf("解析 raw3 失败: %v", err)
 	}
 	addr3, err := mail.ParseAddress(parsed3.Header.Get("From"))
-	if err != nil || addr3.Name != "PengYG Auth" || addr3.Address != "sso@pengyg.top" {
+	if err != nil || addr3.Name != "Example Auth" || addr3.Address != "sso@example.com" {
 		t.Fatalf("英文显示名 From 解析异常: addr=%v err=%v", addr3, err)
 	}
 
 	// 4. 密码重置邮件与通用通知邮件同样合规
-	resetRaw, _, _, _, err := svc.BuildPasswordResetEmailMessage(cfg, "user@outlook.com", "https://sso.pengyg.top/auth/reset-password?token=abc123", fixedNow)
+	resetRaw, _, _, _, err := svc.BuildPasswordResetEmailMessage(cfg, "user@outlook.com", "https://sso.example.com/auth/reset-password?token=abc123", fixedNow)
 	if err != nil {
 		t.Fatalf("构造密码重置邮件失败: %v", err)
 	}
-	assertRFCCompliantEML(t, resetRaw, DefaultMailBrandName, "sso@pengyg.top", "pengyg.top", "重置账号密码", []string{
-		"蒜香飞行矮堇瓜",
-		"sso.pengyg.top",
+	assertRFCCompliantEML(t, resetRaw, DefaultMailBrandName, "sso@example.com", "example.com", "重置账号密码", []string{
+		DefaultMailBrandName,
+		"sso.example.com",
 		"user@outlook.com",
 		"2026-12-27 23:45 (UTC+8)",
-		"https://sso.pengyg.top/auth/reset-password?token=abc123",
+		"https://sso.example.com/auth/reset-password?token=abc123",
 		"30 分钟",
 	})
 
@@ -274,9 +274,9 @@ func TestBuildVerificationEmail_EMLRFCCompliance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("构造通知邮件失败: %v", err)
 	}
-	assertRFCCompliantEML(t, notifyRaw, DefaultMailBrandName, "sso@pengyg.top", "pengyg.top", "安全确认", []string{
-		"蒜香飞行矮堇瓜",
-		"sso.pengyg.top",
+	assertRFCCompliantEML(t, notifyRaw, DefaultMailBrandName, "sso@example.com", "example.com", "安全确认", []string{
+		DefaultMailBrandName,
+		"sso.example.com",
 		"user@outlook.com",
 		"2026-12-27 23:45 (UTC+8)",
 		"556677",
@@ -287,9 +287,9 @@ func TestBuildVerificationEmail_EMLRFCCompliance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("构造注销确认邮件失败: %v", err)
 	}
-	assertRFCCompliantEML(t, cancelRaw, DefaultMailBrandName, "sso@pengyg.top", "pengyg.top", "账号注销确认", []string{
-		"蒜香飞行矮堇瓜",
-		"sso.pengyg.top",
+	assertRFCCompliantEML(t, cancelRaw, DefaultMailBrandName, "sso@example.com", "example.com", "账号注销确认", []string{
+		DefaultMailBrandName,
+		"sso.example.com",
 		"账号注销确认",
 		"918273",
 		"user@outlook.com",
@@ -383,7 +383,7 @@ func startMockSMTPServer(t *testing.T, tlsCert *tls.Certificate) (addr string, g
 			_, _ = bw.WriteString(s + "\r\n")
 			_ = bw.Flush()
 		}
-		writeLine("220 mock.pengyg.top ESMTP Ready")
+		writeLine("220 mock.example.com ESMTP Ready")
 
 		inData := false
 		for {
@@ -414,7 +414,7 @@ func startMockSMTPServer(t *testing.T, tlsCert *tls.Certificate) (addr string, g
 
 			switch {
 			case strings.HasPrefix(upper, "EHLO "):
-				writeLine("250-mock.pengyg.top")
+				writeLine("250-mock.example.com")
 				writeLine("250-AUTH PLAIN")
 				writeLine("250 OK")
 			case strings.HasPrefix(upper, "AUTH PLAIN"):
@@ -448,20 +448,20 @@ func startMockSMTPServer(t *testing.T, tlsCert *tls.Certificate) (addr string, g
 
 func TestSendSMTPMail_ImplicitTLS465AndPlain_NoLocalhostEHLO(t *testing.T) {
 	// 1. 隐式 TLS（465 语义）握手验证
-	cert, pool := makeSelfSignedTLSCert(t, "smtp.pengyg.top")
+	cert, pool := makeSelfSignedTLSCert(t, "smtp.example.com")
 	tlsAddr, getTLS := startMockSMTPServer(t, &cert)
 
 	svc := NewEmailService(nil, config.SMTPConfig{
-		Host:     "smtp.pengyg.top",
+		Host:     "smtp.example.com",
 		Port:     "465",
-		Username: "sso@pengyg.top",
+		Username: "sso@example.com",
 		Password: "secret",
-		From:     "sso@pengyg.top",
+		From:     "sso@example.com",
 	})
-	svc.SetDefaultFrontendURL("https://sso.pengyg.top")
+	svc.SetDefaultFrontendURL("https://sso.example.com")
 	svc.tlsConfigOverride = &tls.Config{
 		RootCAs:    pool,
-		ServerName: "smtp.pengyg.top",
+		ServerName: "smtp.example.com",
 		MinVersion: tls.VersionTLS12,
 	}
 
@@ -469,36 +469,36 @@ func TestSendSMTPMail_ImplicitTLS465AndPlain_NoLocalhostEHLO(t *testing.T) {
 	if err != nil {
 		t.Fatalf("构造测试邮件失败: %v", err)
 	}
-	if err := svc.sendSMTPMail(tlsAddr, nil, envFrom, []string{envTo}, msg, "smtp.pengyg.top", "465", ehloHost); err != nil {
+	if err := svc.sendSMTPMail(tlsAddr, nil, envFrom, []string{envTo}, msg, "smtp.example.com", "465", ehloHost); err != nil {
 		t.Fatalf("隐式 TLS 发送失败: %v", err)
 	}
 	cmds, data := getTLS()
-	if len(cmds) == 0 || cmds[0] != "EHLO sso.pengyg.top" {
-		t.Fatalf("465 TLS 首条命令期望 EHLO sso.pengyg.top，实际 cmds=%v", cmds)
+	if len(cmds) == 0 || cmds[0] != "EHLO sso.example.com" {
+		t.Fatalf("465 TLS 首条命令期望 EHLO sso.example.com，实际 cmds=%v", cmds)
 	}
 	for _, cmd := range cmds {
 		if strings.Contains(strings.ToLower(cmd), "localhost") {
 			t.Fatalf("SMTP 握手严禁出现 localhost: %v", cmds)
 		}
 	}
-	if !containsCmd(cmds, "MAIL FROM:<sso@pengyg.top>") || !containsCmd(cmds, "RCPT TO:<test@outlook.com>") {
+	if !containsCmd(cmds, "MAIL FROM:<sso@example.com>") || !containsCmd(cmds, "RCPT TO:<test@outlook.com>") {
 		t.Fatalf("信封命令不符合预期: %v", cmds)
 	}
-	assertRFCCompliantEML(t, data, DefaultMailBrandName, "sso@pengyg.top", "pengyg.top", "两步安全验证", []string{"246810", "sso.pengyg.top"})
+	assertRFCCompliantEML(t, data, DefaultMailBrandName, "sso@example.com", "example.com", "两步安全验证", []string{"246810", "sso.example.com"})
 
 	// 2. 非 465 普通路径（587 语义，同样不得发 EHLO localhost）
 	plainAddr, getPlain := startMockSMTPServer(t, nil)
-	if err := svc.sendSMTPMail(plainAddr, nil, envFrom, []string{envTo}, msg, "smtp.pengyg.top", "587", ehloHost); err != nil {
+	if err := svc.sendSMTPMail(plainAddr, nil, envFrom, []string{envTo}, msg, "smtp.example.com", "587", ehloHost); err != nil {
 		t.Fatalf("587 路径发送失败: %v", err)
 	}
 	plainCmds, _ := getPlain()
-	if len(plainCmds) == 0 || plainCmds[0] != "EHLO sso.pengyg.top" {
-		t.Fatalf("587 首条命令期望 EHLO sso.pengyg.top，实际 cmds=%v", plainCmds)
+	if len(plainCmds) == 0 || plainCmds[0] != "EHLO sso.example.com" {
+		t.Fatalf("587 首条命令期望 EHLO sso.example.com，实际 cmds=%v", plainCmds)
 	}
 
 	// 3. 当调用方误传 localhost 作为 ehloHost 时，底层必须兜底纠正为非 localhost 域名
 	guardAddr, getGuard := startMockSMTPServer(t, nil)
-	if err := svc.sendSMTPMail(guardAddr, nil, envFrom, []string{envTo}, msg, "smtp.pengyg.top", "587", "localhost"); err != nil {
+	if err := svc.sendSMTPMail(guardAddr, nil, envFrom, []string{envTo}, msg, "smtp.example.com", "587", "localhost"); err != nil {
 		t.Fatalf("兜底 EHLO 测试发送失败: %v", err)
 	}
 	guardCmds, _ := getGuard()
@@ -547,7 +547,7 @@ func TestEmailRejectsUnconfiguredSMTP(t *testing.T) {
 	if err := svc.SendRawEmail("user@example.com", "测试", "内容"); err != ErrEmailNotConfigured {
 		t.Fatalf("SendRawEmail 期望 ErrEmailNotConfigured，实际: %v", err)
 	}
-	if err := svc.SendPasswordResetEmail("user@example.com", "tok_123", "https://sso.pengyg.top"); err != ErrEmailNotConfigured {
+	if err := svc.SendPasswordResetEmail("user@example.com", "tok_123", "https://sso.example.com"); err != ErrEmailNotConfigured {
 		t.Fatalf("SendPasswordResetEmail 期望 ErrEmailNotConfigured，实际: %v", err)
 	}
 
@@ -579,9 +579,9 @@ func TestEmailSendVerificationCodeRollbackOnSMTPError(t *testing.T) {
 	svc := NewEmailService(db, config.SMTPConfig{
 		Host:     "127.0.0.1",
 		Port:     port,
-		Username: "sso@pengyg.top",
+		Username: "sso@example.com",
 		Password: "secret",
-		From:     "sso@pengyg.top",
+		From:     "sso@example.com",
 	})
 
 	if err := svc.SendVerificationCode("invalid-email", "email_bind"); err != ErrInvalidEmailTarget {

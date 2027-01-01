@@ -29,6 +29,7 @@ func setupAgentTestEnv(t *testing.T) (*AgentService, *gorm.DB) {
 	})
 	if err := db.AutoMigrate(
 		&database.User{},
+		&database.Session{},
 		&database.Application{},
 		&database.DeviceCode{},
 		&database.AgentDelegation{},
@@ -83,9 +84,17 @@ func TestDeviceFlow_HappyPath(t *testing.T) {
 	}
 
 	// 未授权前轮询 → authorization_pending
-	if _, err := svc.PollDeviceToken(resp.DeviceCode); err != ErrAuthorizationPending {
+	if _, err := svc.PollDeviceToken(resp.DeviceCode, app.ClientID); err != ErrAuthorizationPending {
 		t.Fatalf("应返回 authorization_pending，实际: %v", err)
 	}
+
+	// 创建真实有效会话供设备流批准绑定（验证 PollDeviceToken 会话存活校验）
+	db.Create(&database.Session{
+		ID:        "sess-1",
+		UserID:    user.ID,
+		TokenHash: "hash-sess-1",
+		ExpiresAt: time.Now().Add(time.Hour),
+	})
 
 	// 用户批准
 	if err := svc.ApproveDeviceCode(resp.UserCode, user.ID, "sess-1"); err != nil {
@@ -93,7 +102,7 @@ func TestDeviceFlow_HappyPath(t *testing.T) {
 	}
 
 	// 轮询成功
-	result, err := svc.PollDeviceToken(resp.DeviceCode)
+	result, err := svc.PollDeviceToken(resp.DeviceCode, app.ClientID)
 	if err != nil {
 		t.Fatalf("批准后轮询应成功: %v", err)
 	}
@@ -102,7 +111,7 @@ func TestDeviceFlow_HappyPath(t *testing.T) {
 	}
 
 	// 二次轮询 → 已消费，防重放
-	if _, err := svc.PollDeviceToken(resp.DeviceCode); err != ErrAccessDenied {
+	if _, err := svc.PollDeviceToken(resp.DeviceCode, app.ClientID); err != ErrAccessDenied {
 		t.Fatalf("重复领取应被拒绝，实际: %v", err)
 	}
 }
@@ -115,7 +124,7 @@ func TestDeviceFlow_Deny(t *testing.T) {
 	if err := svc.DenyDeviceCode(resp.UserCode); err != nil {
 		t.Fatalf("拒绝失败: %v", err)
 	}
-	if _, err := svc.PollDeviceToken(resp.DeviceCode); err != ErrAccessDenied {
+	if _, err := svc.PollDeviceToken(resp.DeviceCode, app.ClientID); err != ErrAccessDenied {
 		t.Fatalf("拒绝后轮询应返回 access_denied，实际: %v", err)
 	}
 }
@@ -129,7 +138,7 @@ func TestDeviceFlow_Expired(t *testing.T) {
 	db.Model(&database.DeviceCode{}).Where("user_code = ?", resp.UserCode).
 		Update("expires_at", time.Now().Add(-time.Minute))
 
-	if _, err := svc.PollDeviceToken(resp.DeviceCode); err != ErrExpiredToken {
+	if _, err := svc.PollDeviceToken(resp.DeviceCode, app.ClientID); err != ErrExpiredToken {
 		t.Fatalf("过期设备码应返回 expired_token，实际: %v", err)
 	}
 }
@@ -168,7 +177,7 @@ func TestDelegation_HappyPath(t *testing.T) {
 	}
 
 	// 未确认前轮询 → pending
-	if _, _, err := svc.PollDelegationToken(d.ID); err != ErrDelegationPending {
+	if _, _, err := svc.PollDelegationToken(d.ID, app.ClientID); err != ErrDelegationPending {
 		t.Fatalf("应返回 delegation_pending，实际: %v", err)
 	}
 
@@ -183,7 +192,7 @@ func TestDelegation_HappyPath(t *testing.T) {
 	}
 
 	// Agent 领取委托令牌
-	result, rawToken, err := svc.PollDelegationToken(d.ID)
+	result, rawToken, err := svc.PollDelegationToken(d.ID, app.ClientID)
 	if err != nil {
 		t.Fatalf("领取失败: %v", err)
 	}
@@ -192,7 +201,7 @@ func TestDelegation_HappyPath(t *testing.T) {
 	}
 
 	// 防重复领取
-	if _, _, err := svc.PollDelegationToken(d.ID); err != ErrDelegationDenied {
+	if _, _, err := svc.PollDelegationToken(d.ID, app.ClientID); err != ErrDelegationDenied {
 		t.Fatalf("重复领取应被拒绝，实际: %v", err)
 	}
 }
@@ -223,14 +232,14 @@ func TestDelegation_DenyAndExpire(t *testing.T) {
 	if err := svc.DenyDelegation(d.ID, user.ID); err != nil {
 		t.Fatalf("拒绝失败: %v", err)
 	}
-	if _, _, err := svc.PollDelegationToken(d.ID); err != ErrDelegationDenied {
+	if _, _, err := svc.PollDelegationToken(d.ID, app.ClientID); err != ErrDelegationDenied {
 		t.Fatalf("拒绝后轮询应返回 denied，实际: %v", err)
 	}
 
 	d2, _, _ := svc.CreateDelegationRequest(app, user.ID, user.Email, "", "test2", "")
 	db.Model(&database.AgentDelegation{}).Where("id = ?", d2.ID).
 		Update("expires_at", time.Now().Add(-time.Minute))
-	if _, _, err := svc.PollDelegationToken(d2.ID); err != ErrExpiredToken {
+	if _, _, err := svc.PollDelegationToken(d2.ID, app.ClientID); err != ErrExpiredToken {
 		t.Fatalf("过期委托应返回 expired_token，实际: %v", err)
 	}
 }

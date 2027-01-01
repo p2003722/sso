@@ -83,7 +83,7 @@ function TwoFactorForm() {
   const redirectUrl = validateRedirect(rawRedirect);
 
   useEffect(() => {
-    stripSensitiveQueryParams(['temp_token']);
+    stripSensitiveQueryParams(['temp_token', 'user_id']);
   }, []);
 
   const [code, setCode] = useState('');

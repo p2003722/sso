@@ -13,12 +13,13 @@ import {
   AuthTransitionLink,
 } from '@/contexts/AuthCardContext';
 import { buildAuthQuerySuffix, buildLoginBackHref } from '@/lib/utils';
+import { stripSensitiveQueryParams } from '@/lib/auth-flow-storage';
 
 function ResetPasswordForm() {
   const searchParams = useSearchParams();
   const { setBusy, setHeaderOverride, navigateWithTransition } = useAuthCard();
 
-  const token = searchParams.get('token') || '';
+  const [token] = useState(() => searchParams.get('token') || '');
   const initialCode = searchParams.get('code') || '';
   const rawRedirect = searchParams.get('redirect') || '';
   const isAddAccount = searchParams.get('add_account') === '1' || searchParams.get('add_account') === 'true';
@@ -29,6 +30,7 @@ function ResetPasswordForm() {
   const redirectTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    stripSensitiveQueryParams(['token']);
     return () => {
       if (redirectTimerRef.current !== null) {
         window.clearTimeout(redirectTimerRef.current);

@@ -136,7 +136,7 @@ func normalizeUserCode(code string) string {
 	return up
 }
 
-// ApproveDeviceCode 由已登录用户在确认页批准后调用，绑定用户身份并置为 approved。
+// ApproveDeviceCode 由已登录用户在确认页批准后调用，原子校验 pending 状态并绑定用户身份。
 func (s *AgentService) ApproveDeviceCode(userCode, userID, sessionID string) error {
 	dc, err := s.LookupDeviceCodeByUserCode(userCode)
 	if err != nil {
@@ -145,40 +145,60 @@ func (s *AgentService) ApproveDeviceCode(userCode, userID, sessionID string) err
 	if dc.Status != "pending" {
 		return ErrAccessDenied
 	}
-	updates := map[string]interface{}{
-		"status":     "approved",
-		"user_id":    userID,
-		"session_id": sessionID,
+	res := s.db.Model(&database.DeviceCode{}).
+		Where("id = ? AND status = ?", dc.ID, "pending").
+		Updates(map[string]interface{}{
+			"status":     "approved",
+			"user_id":    userID,
+			"session_id": sessionID,
+		})
+	if res.Error != nil {
+		return res.Error
 	}
-	return s.db.Model(&database.DeviceCode{}).Where("id = ?", dc.ID).Updates(updates).Error
+	if res.RowsAffected == 0 {
+		return ErrAccessDenied
+	}
+	return nil
 }
 
-// DenyDeviceCode 用户在确认页拒绝授权。
+// DenyDeviceCode 用户在确认页拒绝授权（原子校验 pending 状态）。
 func (s *AgentService) DenyDeviceCode(userCode string) error {
 	dc, err := s.LookupDeviceCodeByUserCode(userCode)
 	if err != nil {
 		return err
 	}
-	return s.db.Model(&database.DeviceCode{}).Where("id = ?", dc.ID).
-		Update("status", "denied").Error
+	res := s.db.Model(&database.DeviceCode{}).
+		Where("id = ? AND status = ?", dc.ID, "pending").
+		Update("status", "denied")
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrAccessDenied
+	}
+	return nil
 }
 
 // DeviceTokenResult 是设备轮询成功后的令牌载荷。
 type DeviceTokenResult struct {
-	User     *database.User
+	User       *database.User
 	DeviceCode *database.DeviceCode
 }
 
-// PollDeviceToken 供设备侧轮询 token 端点。严格实现 RFC 8628 状态机：
+// PollDeviceToken 供设备侧轮询 token 端点。严格实现 RFC 8628 状态机并校验调用方 client_id 归属：
+//   - client_id 不匹配   → ErrAccessDenied（绝不消费）
 //   - pending            → ErrAuthorizationPending（HTTP 400）
 //   - 轮询过快           → ErrSlowDown，并自动将 interval +5s
 //   - denied             → ErrAccessDenied
 //   - expired            → ErrExpiredToken
 //   - approved 且未消费  → 原子置 consumed=true 并返回，防并发重放
-func (s *AgentService) PollDeviceToken(deviceCode string) (*DeviceTokenResult, error) {
+func (s *AgentService) PollDeviceToken(deviceCode, expectedClientID string) (*DeviceTokenResult, error) {
 	var dc database.DeviceCode
 	if err := s.db.Where("device_code_hash = ?", hashSHA256(deviceCode)).First(&dc).Error; err != nil {
 		return nil, ErrDeviceCodeNotFound
+	}
+	if expectedClientID == "" || dc.ClientID != expectedClientID {
+		return nil, ErrAccessDenied
 	}
 
 	now := time.Now()
@@ -208,6 +228,15 @@ func (s *AgentService) PollDeviceToken(deviceCode string) (*DeviceTokenResult, e
 		var user database.User
 		if err := s.db.First(&user, "id = ?", dc.UserID).Error; err != nil {
 			return nil, fmt.Errorf("load user for device code: %w", err)
+		}
+		if !user.IsActive || user.DeletionScheduledAt != nil {
+			return nil, ErrAccessDenied
+		}
+		if dc.SessionID != "" {
+			var sess database.Session
+			if err := s.db.Select("id").Where("id = ? AND expires_at > ?", dc.SessionID, now).First(&sess).Error; err != nil {
+				return nil, ErrAccessDenied
+			}
 		}
 		return &DeviceTokenResult{User: &user, DeviceCode: &dc}, nil
 	case "consumed":
@@ -278,17 +307,34 @@ func (s *AgentService) ConfirmDelegation(delegationID, userID, code string) erro
 		return ErrAccessDenied
 	}
 	if hashSHA256(strings.TrimSpace(code)) != d.ConfirmCodeHash {
-		s.db.Model(&d).Update("attempts", d.Attempts+1)
+		res := s.db.Model(&database.AgentDelegation{}).
+			Where("id = ? AND status = ? AND attempts < 5", delegationID, "pending").
+			Update("attempts", gorm.Expr("attempts + 1"))
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrAccessDenied
+		}
 		return ErrInvalidConfirmCode
 	}
 
-	// 绑定确认用户并置 approved
+	// 原子绑定确认用户并置 approved（防并发与超限绕过）
 	now := time.Now()
-	return s.db.Model(&d).Updates(map[string]interface{}{
-		"status":       "approved",
-		"user_id":      userID,
-		"confirmed_at": now,
-	}).Error
+	res := s.db.Model(&database.AgentDelegation{}).
+		Where("id = ? AND status = ? AND attempts < 5", delegationID, "pending").
+		Updates(map[string]interface{}{
+			"status":       "approved",
+			"user_id":      userID,
+			"confirmed_at": now,
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrAccessDenied
+	}
+	return nil
 }
 
 // DenyDelegation 用户拒绝委托（强制校验归属当前用户且处于 pending 状态，防越权作废）。
@@ -318,12 +364,15 @@ type DelegationTokenResult struct {
 	Delegation *database.AgentDelegation
 }
 
-// PollDelegationToken 供 Agent 轮询委托结果，状态机与设备流一致，
+// PollDelegationToken 供 Agent 轮询委托结果，强制绑定 expectedClientID 防先消费后鉴权越权作废，
 // approved 后原子签发一次性 delegation_token（哈希落库），防重复领取。
-func (s *AgentService) PollDelegationToken(delegationID string) (*DelegationTokenResult, string, error) {
+func (s *AgentService) PollDelegationToken(delegationID, expectedClientID string) (*DelegationTokenResult, string, error) {
 	var d database.AgentDelegation
 	if err := s.db.First(&d, "id = ?", delegationID).Error; err != nil {
 		return nil, "", ErrDelegationNotFound
+	}
+	if expectedClientID == "" || d.ClientID != expectedClientID {
+		return nil, "", ErrAccessDenied
 	}
 	now := time.Now()
 	if now.After(d.ExpiresAt) || d.Status == "expired" {
@@ -340,9 +389,9 @@ func (s *AgentService) PollDelegationToken(delegationID string) (*DelegationToke
 	case "approved":
 		rawToken := generateSecureToken(48)
 		tokenHash := hashSHA256(rawToken)
-		// 原子写入令牌哈希并转 consumed，防止并发重复领取
+		// 原子写入令牌哈希并转 consumed，同时校验 client_id 归属，防止越权作废与并发重复领取
 		res := s.db.Model(&database.AgentDelegation{}).
-			Where("id = ? AND status = ?", d.ID, "approved").
+			Where("id = ? AND client_id = ? AND status = ?", d.ID, expectedClientID, "approved").
 			Updates(map[string]interface{}{
 				"status":                "consumed",
 				"delegation_token_hash": tokenHash,
@@ -356,6 +405,9 @@ func (s *AgentService) PollDelegationToken(delegationID string) (*DelegationToke
 		var user database.User
 		if err := s.db.First(&user, "id = ?", d.UserID).Error; err != nil {
 			return nil, "", fmt.Errorf("load user for delegation: %w", err)
+		}
+		if !user.IsActive || user.DeletionScheduledAt != nil {
+			return nil, "", ErrAccessDenied
 		}
 		return &DelegationTokenResult{User: &user, Delegation: &d}, rawToken, nil
 	}

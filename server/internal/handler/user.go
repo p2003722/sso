@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"sso-server/internal/config"
@@ -602,22 +603,32 @@ func (h *UserHandler) RevokeAppSessions(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-var sudoHMACKey = func() []byte {
-	seed := strings.TrimSpace(os.Getenv("ENCRYPTION_KEY"))
-	if seed == "" {
-		seed = strings.TrimSpace(os.Getenv("API_SIGN_KEY"))
-	}
-	if seed != "" {
-		sum := sha256.Sum256([]byte("sso-sudo-hmac:" + seed))
-		return sum[:]
-	}
-	b := make([]byte, 32)
-	_, _ = rand.Read(b)
-	return b
-}()
+var (
+	sudoHMACKeyOnce sync.Once
+	sudoHMACKeyVal  []byte
+)
+
+// getSudoHMACKey 惰性派生 sudo Cookie HMAC 密钥，确保在 godotenv.Load() 执行之后读取环境变量。
+func getSudoHMACKey() []byte {
+	sudoHMACKeyOnce.Do(func() {
+		seed := strings.TrimSpace(os.Getenv("ENCRYPTION_KEY"))
+		if seed == "" {
+			seed = strings.TrimSpace(os.Getenv("SSO_SIGN_KEY"))
+		}
+		if seed != "" {
+			sum := sha256.Sum256([]byte("sso-sudo-hmac:" + seed))
+			sudoHMACKeyVal = sum[:]
+			return
+		}
+		b := make([]byte, 32)
+		_, _ = rand.Read(b)
+		sudoHMACKeyVal = b
+	})
+	return sudoHMACKeyVal
+}
 
 func signSudoToken(sessionID string, timestamp int64) string {
-	mac := hmac.New(sha256.New, sudoHMACKey)
+	mac := hmac.New(sha256.New, getSudoHMACKey())
 	mac.Write([]byte(fmt.Sprintf("%d:%s", timestamp, sessionID)))
 	signature := hex.EncodeToString(mac.Sum(nil))
 	return fmt.Sprintf("%d:%s", timestamp, signature)
@@ -1169,8 +1180,34 @@ func (h *UserHandler) UpdatePassword(w http.ResponseWriter, r *http.Request) {
 		h.authService.SavePasswordHistory(user.ID, updatedUser.PasswordHash)
 	}
 
-	// 改密后立即作废已签发的安全验证短效令牌，防止旧凭证越权操作
+	// 改密后立即作废已签发的安全验证短效令牌，并吊销除当前会话外的全部其他会话与 Refresh Token
 	_ = h.authService.ClearSecurityVerifyToken(user.ID)
+	currentSessionID := ""
+	if curSess := middleware.SessionFromContext(r.Context()); curSess != nil {
+		currentSessionID = curSess.ID
+	}
+	var otherSessions []database.Session
+	q := h.db.Select("id").Where("user_id = ?", user.ID)
+	if currentSessionID != "" {
+		q = q.Where("id != ?", currentSessionID)
+	}
+	if qErr := q.Find(&otherSessions).Error; qErr == nil && len(otherSessions) > 0 {
+		ids := make([]string, 0, len(otherSessions))
+		for _, s := range otherSessions {
+			ids = append(ids, s.ID)
+		}
+		// 必须先触发单点登出（查询 sessions 表及关联应用）再删除 sessions 记录，否则 SLO 永远查出空集
+		if h.tokenService != nil {
+			h.tokenService.TriggerBackchannelLogout(ids)
+		}
+		_ = h.db.Where("id IN ?", ids).Delete(&database.Session{}).Error
+	}
+	// 无论是否存在其他在线浏览器会话，均吊销除当前门户会话外的所有 RefreshToken（含小程序等 session_id='' 的无状态令牌）
+	rtQuery := h.db.Model(&database.RefreshToken{}).Where("user_id = ? AND is_revoked = ?", user.ID, false)
+	if currentSessionID != "" {
+		rtQuery = rtQuery.Where("(session_id = '' OR session_id != ?)", currentSessionID)
+	}
+	_ = rtQuery.Update("is_revoked", true).Error
 
 	h.userService.LogAudit(user.ID, "update_password", ExtractIP(r), r.UserAgent(), nil)
 
@@ -1224,7 +1261,7 @@ func (h *UserHandler) UploadAvatar(w http.ResponseWriter, r *http.Request) {
 
 	// Generate filename using UUID
 	filename := uuid.New().String() + ext
-	uploadDir := "./data/uploads"
+	uploadDir := filepath.Join(h.cfg.DataDir(), "uploads")
 
 	if err := os.MkdirAll(uploadDir, 0755); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "无法创建上传目录"})

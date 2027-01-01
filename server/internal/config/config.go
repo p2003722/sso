@@ -1,6 +1,7 @@
 package config
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -24,6 +25,7 @@ type Config struct {
 	ServerHost    string
 	ServerPort    string
 	FrontendURL   string
+	SiteName      string
 	DatabasePath  string
 	JWTPrivateKey *rsa.PrivateKey
 	JWTPublicKey  *rsa.PublicKey
@@ -38,6 +40,7 @@ type Config struct {
 
 	// Admin
 	AdminDefaultPassword string
+	AdminPasswordFromEnv bool
 	AdminDefaultEmail    string
 	AdminDefaultPhone    string
 
@@ -85,6 +88,8 @@ type Config struct {
 
 	// API Security Signature
 	SignKey string
+	// PreviousSignKey 仅用于过渡期兼容旧版微信小程序 SDK 的签名校验（环境变量 SSO_SIGN_KEY_PREVIOUS）
+	PreviousSignKey string
 
 	// PayGate 支付网关用户订单查询回落配置（系统设置 DB 优先）
 	PayGate PayGateConfig
@@ -137,6 +142,7 @@ type SMTPConfig struct {
 	From     string
 	FromName string // 可选：发件人显示名（环境变量 SMTP_FROM_NAME）
 	HeloHost string // 可选：SMTP EHLO 主机名（环境变量 SMTP_HELO_HOST）
+	LogoURL  string // 可选：邮件页眉 Logo 地址（环境变量 SMTP_LOGO_URL，支持完整 URL 或以 / 开头的站内路径）
 }
 
 // SMSConfig holds SMS provider configuration.
@@ -149,6 +155,18 @@ type SMSConfig struct {
 	TemplateParam  string // 可选：模板参数 JSON 映射（环境变量 SMS_TEMPLATE_PARAM）
 	ExpireMinutes  int    // 可选：验证码有效分钟数 1~60，默认 5（环境变量 SMS_CODE_EXPIRE_MINUTES）
 	PNVSSchemeName string // 可选：阿里云 PNVS 认证方案名，留空使用默认方案（环境变量 SMS_PNVS_SCHEME_NAME）
+}
+
+// DataDir 返回基于 DATABASE_PATH 的统一数据根目录；内存库场景回落 "./data"。
+func (c *Config) DataDir() string {
+	if c == nil || c.DatabasePath == "" || c.DatabasePath == ":memory:" || strings.Contains(c.DatabasePath, "mode=memory") {
+		return "./data"
+	}
+	dir := filepath.Dir(c.DatabasePath)
+	if dir == "" || dir == "." {
+		return "./data"
+	}
+	return dir
 }
 
 // Load reads .env file and populates a Config struct.
@@ -209,11 +227,11 @@ func Load() (*Config, error) {
 		}
 	}
 
-	adminPassword := getEnv("ADMIN_DEFAULT_PASSWORD", "")
-	if adminPassword == "" {
+	adminPassword := strings.TrimSpace(getEnv("ADMIN_DEFAULT_PASSWORD", ""))
+	adminPasswordFromEnv := adminPassword != ""
+	if !adminPasswordFromEnv {
+		// 未通过环境变量预设密码时，由 main.go 根据数据库是否为空自动启用 /setup 可视化初始化向导。
 		adminPassword = generateRandomPassword(16)
-		log.Printf("⚠️  未设置 ADMIN_DEFAULT_PASSWORD，已自动生成管理员密码: %s", adminPassword)
-		log.Println("⚠️  请立即登录并修改密码！")
 	}
 	adminEmail := getEnv("ADMIN_DEFAULT_EMAIL", "admin@sso.local")
 	adminPhone := getEnv("ADMIN_DEFAULT_PHONE", "")
@@ -239,6 +257,10 @@ func Load() (*Config, error) {
 	if signKey == "" {
 		signKey = "SSO_PORTAL_SECURE_SIGN_KEY_2026" // 仅开发环境兜底
 		log.Println("⚠️  未设置 SSO_SIGN_KEY，接口签名使用开发默认密钥（生产环境禁止）")
+	}
+	previousSignKey := strings.TrimSpace(getEnv("SSO_SIGN_KEY_PREVIOUS", ""))
+	if previousSignKey == signKey {
+		previousSignKey = ""
 	}
 
 	// Parse additional CORS origins
@@ -287,6 +309,7 @@ func Load() (*Config, error) {
 		ServerHost:    serverHost,
 		ServerPort:    serverPort,
 		FrontendURL:   getEnv("FRONTEND_URL", "http://localhost:3000"),
+		SiteName:      strings.TrimSpace(getEnv("SITE_NAME", "统一身份认证中心")),
 		DatabasePath:  getEnv("DATABASE_PATH", "./data/sso.db"),
 		JWTPrivateKey: privateKey,
 		JWTPublicKey:  publicKey,
@@ -298,6 +321,7 @@ func Load() (*Config, error) {
 		JWTPreviousKeyID:     previousKeyID,
 
 		AdminDefaultPassword:  adminPassword,
+		AdminPasswordFromEnv:  adminPasswordFromEnv,
 		AdminDefaultEmail:     adminEmail,
 		AdminDefaultPhone:     adminPhone,
 		EncryptionKey:         encKey,
@@ -311,7 +335,8 @@ func Load() (*Config, error) {
 		TrustedIPHeaders: trustedIPHeaders,
 		TrustedProxyHops: trustedProxyHops,
 
-		SignKey: signKey,
+		SignKey:         signKey,
+		PreviousSignKey: previousSignKey,
 
 		PayGate: PayGateConfig{
 			Enabled:     parseBoolEnv(getEnv("PAYGATE_ENABLED", "false")),
@@ -402,8 +427,9 @@ func Load() (*Config, error) {
 			Username: getEnv("SMTP_USERNAME", ""),
 			Password: getEnv("SMTP_PASSWORD", ""),
 			From:     getEnv("SMTP_FROM", "noreply@example.com"),
-			FromName: strings.TrimSpace(getEnv("SMTP_FROM_NAME", "")),
+			FromName: strings.TrimSpace(getEnv("SMTP_FROM_NAME", strings.TrimSpace(getEnv("SITE_NAME", "")))),
 			HeloHost: strings.TrimSpace(getEnv("SMTP_HELO_HOST", "")),
+			LogoURL:  strings.TrimSpace(getEnv("SMTP_LOGO_URL", "")),
 		},
 		SMS: SMSConfig{
 			Provider:       getEnv("SMS_PROVIDER", "aliyun_sms"),
@@ -528,6 +554,23 @@ func loadRSAPublicKey(path string) (*rsa.PublicKey, error) {
 	default:
 		return nil, fmt.Errorf("unsupported PEM block type %q", block.Type)
 	}
+}
+
+// ServerHMACKey 基于服务端私密根密钥按用途派生 HMAC-SHA256 签名密钥，
+// 严禁使用公开在 JWKS 中的 JWTKeyID 对服务端 Cookie 进行签名。
+func (c *Config) ServerHMACKey(purpose string) []byte {
+	var seed []byte
+	if c != nil && len(c.EncryptionKey) > 0 {
+		seed = c.EncryptionKey
+	} else if c != nil && c.JWTPrivateKey != nil {
+		sum := sha256.Sum256(x509.MarshalPKCS1PrivateKey(c.JWTPrivateKey))
+		seed = sum[:]
+	} else {
+		return []byte("dev-fallback-hmac:" + purpose)
+	}
+	mac := hmac.New(sha256.New, seed)
+	mac.Write([]byte("server-hmac:" + purpose))
+	return mac.Sum(nil)
 }
 
 func getEnv(key, fallback string) string {

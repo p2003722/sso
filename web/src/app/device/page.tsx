@@ -13,6 +13,7 @@ import { AuthSplitCardSkeleton } from '@/components/skeleton/AuthSplitCardSkelet
 import ThemeToggle from '@/components/ui/ThemeToggle';
 import { useAuth } from '@/hooks/useAuth';
 import { cn, devError } from '@/lib/utils';
+import { useBranding } from '@/contexts/BrandingContext';
 
 interface DeviceVerifyInfo {
   user_code: string;
@@ -21,8 +22,6 @@ interface DeviceVerifyInfo {
   status: string;
   expires_at: string;
 }
-
-const COPYRIGHT_TEXT = process.env.NEXT_PUBLIC_COPYRIGHT || '© 2026 SSO Portal';
 
 const scopeLabels: Record<string, string> = {
   openid: '基本身份信息',
@@ -43,6 +42,7 @@ const scopeIcons: Record<string, string> = {
 function DeviceContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
+  const { copyright_text } = useBranding();
   const { user, loading: authLoading } = useAuth();
 
   const [userCode, setUserCode] = useState(searchParams.get('user_code') || '');
@@ -386,7 +386,7 @@ function DeviceContent() {
           >
             接入文档
           </a>
-          <span className="tnum">{COPYRIGHT_TEXT}</span>
+          <span className="tnum">{copyright_text}</span>
         </div>
       </footer>
     </div>

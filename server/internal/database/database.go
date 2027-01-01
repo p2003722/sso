@@ -26,7 +26,7 @@ func buildSQLiteDSN(dbPath string) string {
 	if isMemorySQLite(dbPath) {
 		return dbPath + sep + "_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)"
 	}
-	return dbPath + sep + "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)&_txlock=immediate"
+	return dbPath + sep + "_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)&_txlock=immediate"
 }
 
 // New opens a SQLite database at the given path and returns a *gorm.DB.
@@ -50,12 +50,10 @@ func New(dbPath string) (*gorm.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("get underlying sql.DB: %w", err)
 	}
-	if isMemorySQLite(dbPath) {
-		sqlDB.SetMaxOpenConns(1)
-		sqlDB.SetMaxIdleConns(1)
-	} else {
-		sqlDB.SetMaxOpenConns(16)
-		sqlDB.SetMaxIdleConns(4)
+	// SQLite 单写者架构：在 glebarez/sqlite 下收敛主池为单连接，避免高并发写触发 SQLITE_BUSY
+	sqlDB.SetMaxOpenConns(1)
+	sqlDB.SetMaxIdleConns(1)
+	if !isMemorySQLite(dbPath) {
 		sqlDB.SetConnMaxLifetime(30 * time.Minute)
 	}
 
@@ -86,21 +84,17 @@ func GetSQLDB(gormDB *gorm.DB) (*sql.DB, error) {
 
 // GetSetting returns the value of a system setting, or the fallback if not found.
 func GetSetting(db *gorm.DB, key, fallback string) string {
-	var setting SystemSetting
-	err := db.First(&setting, "key = ?", key).Error
-	if err == nil && setting.Value != "" {
-		return setting.Value
+	if val, ok := getCachedSetting(db, key); ok {
+		return val
 	}
 	return fallback
 }
 
 // GetSettingInt returns the value of a system setting parsed as an integer, or the fallback if not found/invalid.
 func GetSettingInt(db *gorm.DB, key string, fallback int) int {
-	var setting SystemSetting
-	err := db.First(&setting, "key = ?", key).Error
-	if err == nil && setting.Value != "" {
+	if val, ok := getCachedSetting(db, key); ok {
 		var n int
-		if _, err := fmt.Sscanf(setting.Value, "%d", &n); err == nil {
+		if _, err := fmt.Sscanf(val, "%d", &n); err == nil {
 			return n
 		}
 	}

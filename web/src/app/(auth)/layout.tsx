@@ -9,15 +9,18 @@ import { BrandMark } from '@/components/ui/BrandMark';
 import { GoogleProgressBar } from '@/components/ui/GoogleProgressBar';
 import ThemeToggle from '@/components/ui/ThemeToggle';
 import { cn } from '@/lib/utils';
+import { useBranding } from '@/contexts/BrandingContext';
 
 const AUTH_COPY: Record<string, { title: string; subtitle?: string }> = {
+  '/setup': {
+    title: '系统初始化',
+    subtitle: '创建内置超级管理员账号（admin）并配置站点基础信息',
+  },
   '/login': {
     title: '登录',
-    subtitle: '使用你的 SSO 账号',
   },
   '/register': {
     title: '创建账号',
-    subtitle: '创建你的 SSO 账号，通行全部应用',
   },
   '/forgot-password': {
     title: '找回密码',
@@ -52,18 +55,23 @@ const AUTH_COPY: Record<string, { title: string; subtitle?: string }> = {
   },
 };
 
-const COPYRIGHT_TEXT = process.env.NEXT_PUBLIC_COPYRIGHT || '© 2026 SSO Portal';
-
 function AuthCardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() || '/login';
+  const { brand_name, copyright_text } = useBranding();
   const { busy, headerOverride, transitionDir, routeExiting, hasNavigated } = useAuthCard();
   const defaultCopy =
     Object.entries(AUTH_COPY).find(([prefix]) => pathname.startsWith(prefix))?.[1] ||
     AUTH_COPY['/login'];
 
+  const dynamicSubtitle =
+    pathname.startsWith('/register')
+      ? `创建你的 ${brand_name}，通行全部应用`
+      : pathname.startsWith('/login')
+        ? `使用你的 ${brand_name}`
+        : defaultCopy.subtitle;
   const title = headerOverride?.title ?? defaultCopy.title;
   const subtitle =
-    headerOverride && 'subtitle' in headerOverride ? headerOverride.subtitle : defaultCopy.subtitle;
+    headerOverride && 'subtitle' in headerOverride ? headerOverride.subtitle : dynamicSubtitle;
   const accountChip = headerOverride?.accountChip || null;
 
   const routeAnimClass = routeExiting
@@ -181,7 +189,7 @@ function AuthCardShell({ children }: { children: React.ReactNode }) {
           >
             接入文档
           </a>
-          <span className="tnum">{COPYRIGHT_TEXT}</span>
+          <span className="tnum">{copyright_text}</span>
         </div>
       </footer>
     </div>

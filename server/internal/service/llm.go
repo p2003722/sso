@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -148,6 +149,21 @@ func (s *LLMService) ChatStreamWithToolChoice(
 	toolChoice string,
 	onDelta func(content, reasoning string) error,
 ) (content string, reasoning string, toolCalls []ToolCall, err error) {
+	return s.ChatStreamWithContext(context.Background(), cfg, messages, tools, toolChoice, onDelta)
+}
+
+// ChatStreamWithContext 支持外部 context 取消信号的流式 LLM 调用。
+func (s *LLMService) ChatStreamWithContext(
+	ctx context.Context,
+	cfg LLMConfig,
+	messages []ChatMessage,
+	tools []ToolSpec,
+	toolChoice string,
+	onDelta func(content, reasoning string) error,
+) (content string, reasoning string, toolCalls []ToolCall, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if cfg.BaseURL == "" || cfg.Model == "" || cfg.APIKey == "" {
 		return "", "", nil, fmt.Errorf("LLM 未正确配置（缺少 base_url / model / api_key）")
 	}
@@ -171,7 +187,7 @@ func (s *LLMService) ChatStreamWithToolChoice(
 	}
 
 	url := strings.TrimRight(cfg.BaseURL, "/") + "/chat/completions"
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
 		return "", "", nil, fmt.Errorf("构造 LLM 请求失败：%w", err)
 	}
@@ -191,8 +207,8 @@ func (s *LLMService) ChatStreamWithToolChoice(
 		return "", "", nil, fmt.Errorf("LLM 服务返回 %d：%s", resp.StatusCode, truncate(string(maybeGunzip(body)), 300))
 	}
 
-	// gzip 嗅探：部分中转压缩响应但不带正确 Content-Encoding
-	br := bufio.NewReader(resp.Body)
+	// gzip 嗅探与解压总量上限（16MB），防恶意 gzip 炸弹打爆内存
+	br := bufio.NewReader(io.LimitReader(resp.Body, 16<<20))
 	var reader io.Reader = br
 	if peek, perr := br.Peek(2); perr == nil && peek[0] == 0x1f && peek[1] == 0x8b {
 		zr, zerr := gzip.NewReader(br)
@@ -200,7 +216,7 @@ func (s *LLMService) ChatStreamWithToolChoice(
 			return "", "", nil, fmt.Errorf("解压 LLM 响应失败：%v", zerr)
 		}
 		defer zr.Close()
-		reader = zr
+		reader = io.LimitReader(zr, 16<<20)
 	}
 
 	lineReader := bufio.NewReader(reader)
@@ -261,8 +277,11 @@ func (s *LLMService) ChatStreamWithToolChoice(
 				return content, reasoning, toolCalls, err
 			}
 		}
-		// tool_calls 增量按 index 分槽累积（id/name 只在首帧出现，arguments 分片拼接）
+		// tool_calls 增量按 index 分槽累积（校验索引上下界防负数 panic 与超大 index OOM）
 		for _, tc := range delta.ToolCalls {
+			if tc.Index < 0 || tc.Index >= 64 {
+				continue
+			}
 			for len(toolCalls) <= tc.Index {
 				toolCalls = append(toolCalls, ToolCall{})
 			}

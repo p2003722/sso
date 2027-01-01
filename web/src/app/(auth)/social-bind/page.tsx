@@ -128,7 +128,7 @@ function SocialBindContent() {
   }, [isFromMiniApp]);
 
   useEffect(() => {
-    stripSensitiveQueryParams(['temp_token']);
+    stripSensitiveQueryParams(['temp_token', 'user_id']);
     return () => {
       if (successTimerRef.current !== null) {
         window.clearTimeout(successTimerRef.current);

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" shape-rendering="geometricPrecision">
+  <polygon points="16.00,16.00 104.00,16.00 104.00,28.20 16.00,28.20" fill="#F1F5F9" stroke="#F1F5F9" stroke-width="0.55" stroke-linejoin="miter"/>
+  <polygon points="91.80,28.20 104.00,28.20 104.00,91.80 91.80,91.80" fill="#96A1FA" stroke="#96A1FA" stroke-width="0.55" stroke-linejoin="miter"/>
+  <polygon points="28.20,91.80 104.00,91.80 104.00,104.00 28.20,104.00" fill="#6E7BF2" stroke="#6E7BF2" stroke-width="0.55" stroke-linejoin="miter"/>
+  <polygon points="16.00,28.20 28.20,28.20 28.20,104.00 16.00,104.00" fill="#64748B" stroke="#64748B" stroke-width="0.55" stroke-linejoin="miter"/>
+  <polygon points="28.20,28.20 40.40,28.20 40.40,79.60 28.20,79.60" fill="#94A3B8" stroke="#94A3B8" stroke-width="0.55" stroke-linejoin="miter"/>
+  <polygon points="40.40,28.20 91.80,28.20 91.80,40.40 40.40,40.40" fill="#CBD5E1" stroke="#CBD5E1" stroke-width="0.55" stroke-linejoin="miter"/>
+  <polygon points="79.60,40.40 91.80,40.40 91.80,91.80 79.60,91.80" fill="#4F5BD5" stroke="#4F5BD5" stroke-width="0.55" stroke-linejoin="miter"/>
+  <polygon points="28.20,79.60 79.60,79.60 79.60,91.80 28.20,91.80" fill="#334155" stroke="#334155" stroke-width="0.55" stroke-linejoin="miter"/>
+</svg>

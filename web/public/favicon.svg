@@ -1,6 +1,32 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="14" fill="#367855"/>
-  <path d="M32 13L48 19.5V31.5C48 41.6 41.2 49.9 32 53C22.8 49.9 16 41.6 16 31.5V19.5L32 13Z" stroke="#FFFFFF" stroke-width="3.2" stroke-linejoin="round"/>
-  <circle cx="32" cy="29.5" r="4" fill="#FFFFFF"/>
-  <path d="M30.2 33L29.2 41H34.8L33.8 33H30.2Z" fill="#FFFFFF"/>
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" shape-rendering="geometricPrecision">
+  <style>
+    polygon { stroke-width: 0.55; stroke-linejoin: miter; }
+    .g1 { fill: #CBD5E1; stroke: #CBD5E1; }
+    .g2 { fill: #94A3B8; stroke: #94A3B8; }
+    .g3 { fill: #64748B; stroke: #64748B; }
+    .g4 { fill: #334155; stroke: #334155; }
+    .g5 { fill: #1E293B; stroke: #1E293B; }
+    .a1 { fill: #6C77E4; stroke: #6C77E4; }
+    .a2 { fill: #4F5BD5; stroke: #4F5BD5; }
+    .a3 { fill: #3A45B4; stroke: #3A45B4; }
+    @media (prefers-color-scheme: dark) {
+      .g1 { fill: #F1F5F9; stroke: #F1F5F9; }
+      .g2 { fill: #CBD5E1; stroke: #CBD5E1; }
+      .g3 { fill: #94A3B8; stroke: #94A3B8; }
+      .g4 { fill: #64748B; stroke: #64748B; }
+      .g5 { fill: #334155; stroke: #334155; }
+      .a1 { fill: #96A1FA; stroke: #96A1FA; }
+      .a2 { fill: #6E7BF2; stroke: #6E7BF2; }
+      .a3 { fill: #4F5BD5; stroke: #4F5BD5; }
+    }
+  </style>
+  <polygon class="g1" points="16.00,16.00 104.00,16.00 104.00,28.20 16.00,28.20"/>
+  <polygon class="a1" points="91.80,28.20 104.00,28.20 104.00,91.80 91.80,91.80"/>
+  <polygon class="a2" points="28.20,91.80 104.00,91.80 104.00,104.00 28.20,104.00"/>
+  <polygon class="g4" points="16.00,28.20 28.20,28.20 28.20,104.00 16.00,104.00"/>
+  <polygon class="g3" points="28.20,28.20 40.40,28.20 40.40,79.60 28.20,79.60"/>
+  <polygon class="g2" points="40.40,28.20 91.80,28.20 91.80,40.40 40.40,40.40"/>
+  <polygon class="a3" points="79.60,40.40 91.80,40.40 91.80,91.80 79.60,91.80"/>
+  <polygon class="g5" points="28.20,79.60 79.60,79.60 79.60,91.80 28.20,91.80"/>
 </svg>

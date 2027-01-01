@@ -28,6 +28,62 @@ func MaskSecret(secret string) string {
 	return secret[:4] + strings.Repeat("*", len(secret)-8) + secret[len(secret)-4:]
 }
 
+// IsMaskedSecretPlaceholder 判断前端回传的密钥字符串是否属于 MaskSecret 生成的脱敏占位符，
+// 避免用 strings.Contains(val, "*") 误杀包含真实 '*' 字符的强密码或 API Secret。
+func IsMaskedSecretPlaceholder(val string) bool {
+	s := strings.TrimSpace(val)
+	if s == "****" {
+		return true
+	}
+	if len(s) > 8 {
+		mid := s[4 : len(s)-4]
+		if len(mid) > 0 && strings.Count(mid, "*") == len(mid) {
+			return true
+		}
+	}
+	return false
+}
+
+// isValidEmailFormat 校验邮箱基础格式（需包含合法本地名与域名）。
+func isValidEmailFormat(email string) bool {
+	if len(email) < 3 || len(email) > 254 || strings.ContainsAny(email, " \t\r\n") {
+		return false
+	}
+	at := strings.LastIndex(email, "@")
+	if at <= 0 || at >= len(email)-1 {
+		return false
+	}
+	domain := email[at+1:]
+	return strings.Contains(domain, ".") && !strings.HasPrefix(domain, ".") && !strings.HasSuffix(domain, ".")
+}
+
+// isValidPhoneNumberFormat 校验手机号格式（支持 11 位国内手机号及带区号 E.164）。
+func isValidPhoneNumberFormat(phone string) bool {
+	p := strings.TrimSpace(phone)
+	if len(p) < 7 || len(p) > 20 {
+		return false
+	}
+	for i, r := range p {
+		if i == 0 && r == '+' {
+			continue
+		}
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// hasExactScope 按空格分词精确判断 scope 字符串中是否包含目标权限项。
+func hasExactScope(scopeStr, target string) bool {
+	for _, s := range strings.Fields(scopeStr) {
+		if s == target {
+			return true
+		}
+	}
+	return false
+}
+
 // ValidatePasswordStrength checks password against security policy:
 // min 8 chars, max 128 chars, must contain at least 3 of 4 categories
 // (uppercase, lowercase, digit, special character).

@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -36,6 +37,10 @@ var (
 	ErrAccountLocked          = errors.New("账号已被临时锁定，请稍后再试")
 	ErrInvalidUsernameFormat  = errors.New("用户名只能包含英文字母、数字和下划线，长度为 3-30 个字符")
 	ErrReservedUsername       = errors.New("该用户名是系统保留字，不可使用")
+	// TwoFactorTempToken 用途前缀常量，严禁不同流程的临时令牌混用绕过验证。
+	TempTokenPurposeVerify  = "verify"
+	TempTokenPurposeSetup   = "setup"
+	TempTokenPurposeRecover = "recover"
 )
 
 var (
@@ -241,6 +246,8 @@ func (s *AuthService) RegisterWithProfile(email, password, username, displayName
 		return nil, fmt.Errorf("check existing username: %w", err)
 	}
 
+	// 邮箱统一规范化为小写存储与查重
+	email = strings.ToLower(strings.TrimSpace(email))
 	// Check if email already exists (case-insensitive, only if email is not empty)
 	if email != "" {
 		var existingEmail database.User
@@ -365,7 +372,7 @@ func (s *AuthService) Login(loginKey, password, ip, userAgent, deviceID string, 
 
 	// Check 2FA requirement (including strict adaptive Step-up 2FA)
 	if errType, reason, required := s.evaluateLoginTwoFactor(&user, ip, userAgent, deviceID, hadPriorFailures, ""); required {
-		tempToken, err := s.generateTwoFactorTempToken(&user, deviceID)
+		tempToken, err := s.generateTwoFactorTempToken(&user, deviceID, errType)
 		if err != nil {
 			return nil, nil, fmt.Errorf("generate 2fa temp token: %w", err)
 		}
@@ -385,6 +392,10 @@ func (s *AuthService) LoginWithCode(target, code, codeType, ip, userAgent, devic
 	if s.securityGuard != nil && s.securityGuard.CheckIPBlocked(ip) {
 		return nil, nil, ErrIPTemporarilyBlocked
 	}
+	// 严格限定登录验证码用途白名单，禁止拿绑定/注销/重置码登录或自动建号
+	if codeType != "email_login" && codeType != "sms_login" {
+		return nil, nil, ErrInvalidCode
+	}
 
 	// Verify the code
 	var vc database.VerificationCode
@@ -403,36 +414,50 @@ func (s *AuthService) LoginWithCode(target, code, codeType, ip, userAgent, devic
 	}
 
 	if vc.Attempts >= 5 {
-		s.db.Model(&vc).Update("used", true)
+		_ = s.db.Model(&vc).Update("used", true).Error
 		if s.securityGuard != nil {
 			s.securityGuard.RecordAuthFailure(ip, target)
 		}
 		return nil, nil, errors.New("验证码已失效，请重新获取")
 	}
 
-	if vc.Code != code {
-		s.db.Model(&vc).UpdateColumn("attempts", gorm.Expr("attempts + 1"))
+	if subtle.ConstantTimeCompare([]byte(vc.Code), []byte(code)) != 1 {
+		_ = s.db.Model(&database.VerificationCode{}).Where("id = ?", vc.ID).
+			UpdateColumn("attempts", gorm.Expr("attempts + 1")).Error
+		if vc.Attempts+1 >= 5 {
+			_ = s.db.Model(&database.VerificationCode{}).Where("id = ?", vc.ID).
+				Update("used", true).Error
+		}
 		if s.securityGuard != nil {
 			s.securityGuard.RecordAuthFailure(ip, target)
 		}
 		return nil, nil, ErrInvalidCode
 	}
 
-	s.db.Model(&vc).Updates(map[string]interface{}{
-		"used":     true,
-		"attempts": gorm.Expr("attempts + 1"),
-	})
+	useRes := s.db.Model(&database.VerificationCode{}).
+		Where("id = ? AND used = ? AND attempts < 5", vc.ID, false).
+		Updates(map[string]interface{}{
+			"used":     true,
+			"attempts": gorm.Expr("attempts + 1"),
+		})
+	if useRes.Error != nil {
+		return nil, nil, fmt.Errorf("consume code: %w", useRes.Error)
+	}
+	if useRes.RowsAffected == 0 {
+		return nil, nil, ErrInvalidCode
+	}
 
 	// Find or create user
 	var user database.User
 	var fieldName string
-	if codeType == "email_login" || codeType == "email_verify" {
+	if codeType == "email_login" {
 		fieldName = "email"
+		target = strings.ToLower(strings.TrimSpace(target))
+		err = s.db.Where("LOWER(email) = ?", target).First(&user).Error
 	} else {
 		fieldName = "phone"
+		err = s.db.Where("phone = ?", target).First(&user).Error
 	}
-
-	err = s.db.Where(fieldName+" = ?", target).First(&user).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		// Auto-create user
 		user = database.User{
@@ -480,6 +505,15 @@ func (s *AuthService) LoginWithCode(target, code, codeType, ip, userAgent, devic
 		return &user, nil, ErrAccountPendingDeletion
 	}
 
+	// 防邮箱预占劫持（pre-hijacking）：未验证邮箱且已设密码或绑有第三方身份的账号，禁止被验证码直接合并登录
+	if fieldName == "email" && !user.EmailVerified {
+		var socialCount int64
+		s.db.Model(&database.UserIdentity{}).Where("user_id = ?", user.ID).Count(&socialCount)
+		if user.PasswordHash != "" || socialCount > 0 {
+			return nil, nil, errors.New("该邮箱尚未完成归属验证，请先使用原密码或第三方账号登录并完成邮箱验证")
+		}
+	}
+
 	// Update verified status
 	if fieldName == "email" && !user.EmailVerified {
 		now := time.Now()
@@ -501,7 +535,7 @@ func (s *AuthService) LoginWithCode(target, code, codeType, ip, userAgent, devic
 
 	// Check 2FA requirement（传入已验证的渠道，避免仅单一验证渠道的账号在验证码登录后重复触发同渠道挑战）
 	if errType, reason, required := s.evaluateLoginTwoFactor(&user, ip, userAgent, deviceID, user.FailedLoginAttempts > 0, fieldName); required {
-		tempToken, err := s.generateTwoFactorTempToken(&user, deviceID)
+		tempToken, err := s.generateTwoFactorTempToken(&user, deviceID, errType)
 		if err != nil {
 			return nil, nil, fmt.Errorf("generate 2fa temp token: %w", err)
 		}
@@ -543,16 +577,11 @@ func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserIn
 			if time.Now().After(*user.DeletionScheduledAt) {
 				return nil, nil, ErrUserNotFound
 			}
-			// Generate a recovery temp token
-			tempToken := uuid.New().String()
-			h256 := sha256.Sum256([]byte(tempToken))
-			tokenHash := hex.EncodeToString(h256[:])
-			expiry := time.Now().Add(10 * time.Minute)
-			
-			s.db.Model(&user).Updates(map[string]interface{}{
-				"two_factor_temp_token":            tokenHash,
-				"two_factor_temp_token_expires_at": &expiry,
-			})
+			// Generate a recovery temp token with explicit recover purpose
+			tempToken, err := s.GenerateRecoveryTempToken(&user, deviceID)
+			if err != nil {
+				return nil, nil, fmt.Errorf("generate recovery temp token: %w", err)
+			}
 			return &user, nil, &AccountPendingDeletionError{UserID: user.ID, Username: user.Username, TempToken: tempToken}
 		}
 
@@ -603,7 +632,7 @@ func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserIn
 
 		// Check 2FA requirement
 		if errType, reason, required := s.evaluateLoginTwoFactor(&user, ip, userAgent, deviceID, user.FailedLoginAttempts > 0, ""); required {
-			tempToken, err := s.generateTwoFactorTempToken(&user, deviceID)
+			tempToken, err := s.generateTwoFactorTempToken(&user, deviceID, errType)
 			if err != nil {
 				return nil, nil, fmt.Errorf("generate 2fa temp token: %w", err)
 			}
@@ -720,7 +749,7 @@ func (s *AuthService) SocialLogin(providerName string, userInfo *provider.UserIn
 
 	// Check 2FA requirement
 	if errType, reason, required := s.evaluateLoginTwoFactor(&user, ip, userAgent, deviceID, user.FailedLoginAttempts > 0, ""); required {
-		tempToken, err := s.generateTwoFactorTempToken(&user, deviceID)
+		tempToken, err := s.generateTwoFactorTempToken(&user, deviceID, errType)
 		if err != nil {
 			return nil, nil, fmt.Errorf("generate 2fa temp token: %w", err)
 		}
@@ -920,6 +949,9 @@ func (s *AuthService) GetUserByID(userID string) (*database.User, error) {
 	if user.DeletionScheduledAt != nil {
 		return nil, ErrUserNotFound
 	}
+	if !user.IsActive {
+		return nil, ErrUserDisabled
+	}
 	user.HasTOTPSecret = user.TwoFactorSecret != ""
 	return &user, nil
 }
@@ -1007,6 +1039,9 @@ func (s *AuthService) ValidateSession(sessionToken string, currentIP, deviceID s
 		return nil, nil, false, fmt.Errorf("find user: %w", err)
 	}
 
+	if !user.IsActive {
+		return nil, nil, false, ErrUserDisabled
+	}
 	if user.DeletionScheduledAt != nil {
 		return nil, nil, false, fmt.Errorf("account is pending deletion")
 	}
@@ -1071,6 +1106,9 @@ func (s *AuthService) loadActiveUser(userID string) (*database.User, error) {
 	var user database.User
 	if err := s.db.First(&user, "id = ?", userID).Error; err != nil {
 		return nil, fmt.Errorf("find user: %w", err)
+	}
+	if !user.IsActive {
+		return nil, ErrUserDisabled
 	}
 	if user.DeletionScheduledAt != nil {
 		return nil, fmt.Errorf("account is pending deletion")
@@ -1216,6 +1254,9 @@ func (s *AuthService) ResetPassword(rawToken, newPassword, deviceID string) erro
 		if err := tx.Where("user_id = ?", resetToken.UserID).Delete(&database.Session{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Model(&database.RefreshToken{}).Where("user_id = ? AND is_revoked = ?", resetToken.UserID, false).Update("is_revoked", true).Error; err != nil {
+			return err
+		}
 		return tx.Model(&resetToken).Update("used", true).Error
 	})
 	if err != nil {
@@ -1331,19 +1372,29 @@ func (s *AuthService) VerifyPasswordResetCode(userID, tempToken, method, code, d
 		}
 
 		if vc.Attempts >= 5 {
-			s.db.Model(&vc).Update("used", true)
+			_ = s.db.Model(&vc).Update("used", true).Error
 			return "", onResetVerifyFail(errors.New("验证码已失效，请重新获取"))
 		}
 
-		if vc.Code != code {
-			s.db.Model(&vc).UpdateColumn("attempts", gorm.Expr("attempts + 1"))
+		if subtle.ConstantTimeCompare([]byte(vc.Code), []byte(code)) != 1 {
+			_ = s.db.Model(&database.VerificationCode{}).Where("id = ?", vc.ID).
+				UpdateColumn("attempts", gorm.Expr("attempts + 1")).Error
+			if vc.Attempts+1 >= 5 {
+				_ = s.db.Model(&database.VerificationCode{}).Where("id = ?", vc.ID).
+					Update("used", true).Error
+			}
 			return "", onResetVerifyFail(errors.New("短信验证码错误"))
 		}
 
-		s.db.Model(&vc).Updates(map[string]interface{}{
-			"used":     true,
-			"attempts": gorm.Expr("attempts + 1"),
-		})
+		useRes := s.db.Model(&database.VerificationCode{}).
+			Where("id = ? AND used = ? AND attempts < 5", vc.ID, false).
+			Updates(map[string]interface{}{
+				"used":     true,
+				"attempts": gorm.Expr("attempts + 1"),
+			})
+		if useRes.Error != nil || useRes.RowsAffected == 0 {
+			return "", onResetVerifyFail(errors.New("短信验证码无效或已过期"))
+		}
 		valid = true
 	} else if method == "email" {
 		if user.Email == "" || !user.EmailVerified {
@@ -1359,19 +1410,29 @@ func (s *AuthService) VerifyPasswordResetCode(userID, tempToken, method, code, d
 		}
 
 		if vc.Attempts >= 5 {
-			s.db.Model(&vc).Update("used", true)
+			_ = s.db.Model(&vc).Update("used", true).Error
 			return "", onResetVerifyFail(errors.New("验证码已失效，请重新获取"))
 		}
 
-		if vc.Code != code {
-			s.db.Model(&vc).UpdateColumn("attempts", gorm.Expr("attempts + 1"))
+		if subtle.ConstantTimeCompare([]byte(vc.Code), []byte(code)) != 1 {
+			_ = s.db.Model(&database.VerificationCode{}).Where("id = ?", vc.ID).
+				UpdateColumn("attempts", gorm.Expr("attempts + 1")).Error
+			if vc.Attempts+1 >= 5 {
+				_ = s.db.Model(&database.VerificationCode{}).Where("id = ?", vc.ID).
+					Update("used", true).Error
+			}
 			return "", onResetVerifyFail(errors.New("邮箱验证码错误"))
 		}
 
-		s.db.Model(&vc).Updates(map[string]interface{}{
-			"used":     true,
-			"attempts": gorm.Expr("attempts + 1"),
-		})
+		useRes := s.db.Model(&database.VerificationCode{}).
+			Where("id = ? AND used = ? AND attempts < 5", vc.ID, false).
+			Updates(map[string]interface{}{
+				"used":     true,
+				"attempts": gorm.Expr("attempts + 1"),
+			})
+		if useRes.Error != nil || useRes.RowsAffected == 0 {
+			return "", onResetVerifyFail(errors.New("邮箱验证码无效或已过期"))
+		}
 		valid = true
 	} else if method == "totp" {
 		if user.TwoFactorSecret == "" {
@@ -1498,11 +1559,20 @@ func (s *AuthService) RecoverAccount(userID, password, ip, userAgent, deviceID s
 		return nil, nil, ErrInvalidPassword
 	}
 
-	// Restore account
-	user.DeletionScheduledAt = nil
-	if err := s.db.Save(&user).Error; err != nil {
+	// 先重新评估 2FA 与自适应风控：需要 2FA 时绝不提前撤销注销冷静期，防仅持密码攻击者取消注销
+	if errType, reason, required := s.evaluateLoginTwoFactor(&user, ip, userAgent, deviceID, user.FailedLoginAttempts > 0, ""); required {
+		tempToken, err := s.generateTwoFactorTempToken(&user, deviceID, errType)
+		if err != nil {
+			return nil, nil, fmt.Errorf("generate 2fa temp token: %w", err)
+		}
+		return &user, nil, &TwoFactorError{Type: errType, UserID: user.ID, TempToken: tempToken, Reason: reason}
+	}
+
+	// 仅在通过全部鉴权（无需 2FA）后恢复账号，避免并发整行覆写
+	if err := s.db.Model(&user).Update("deletion_scheduled_at", nil).Error; err != nil {
 		return nil, nil, fmt.Errorf("restore user: %w", err)
 	}
+	user.DeletionScheduledAt = nil
 
 	// Create session
 	session, err := s.createSessionWithOptions(user.ID, ip, userAgent, deviceID, resolveSessionOptions(opts...))
@@ -1514,9 +1584,9 @@ func (s *AuthService) RecoverAccount(userID, password, ip, userAgent, deviceID s
 }
 
 func (s *AuthService) RecoverAccountWithToken(userID, tempToken, ip, userAgent, deviceID string, opts ...SessionCreateOptions) (*database.User, *database.Session, error) {
-	var user database.User
-	if err := s.db.First(&user, "id = ?", userID).Error; err != nil {
-		return nil, nil, ErrUserNotFound
+	user, err := s.VerifyTwoFactorTempToken(userID, tempToken, deviceID, TempTokenPurposeRecover)
+	if err != nil {
+		return nil, nil, errors.New("无效或已过期的恢复会话，请重新登录")
 	}
 
 	if user.DeletionScheduledAt == nil {
@@ -1527,23 +1597,26 @@ func (s *AuthService) RecoverAccountWithToken(userID, tempToken, ip, userAgent, 
 		return nil, nil, ErrUserNotFound // Already expired
 	}
 
-	// Validate temp token
-	h256 := sha256.Sum256([]byte(tempToken))
-	tokenHash := hex.EncodeToString(h256[:])
-	if user.TwoFactorTempToken == "" || user.TwoFactorTempToken != tokenHash {
-		return nil, nil, errors.New("无效的恢复会话")
-	}
-	if user.TwoFactorTempTokenExpiresAt == nil || time.Now().After(*user.TwoFactorTempTokenExpiresAt) {
-		return nil, nil, errors.New("恢复会话已过期，请重新登录")
+	// 先重新评估 2FA 与自适应风控：需要 2FA 时绝不提前撤销注销冷静期，防仅凭恢复令牌绕过 2FA 取消注销
+	if errType, reason, required := s.evaluateLoginTwoFactor(user, ip, userAgent, deviceID, user.FailedLoginAttempts > 0, ""); required {
+		nextTempToken, err := s.generateTwoFactorTempToken(user, deviceID, errType)
+		if err != nil {
+			return nil, nil, fmt.Errorf("generate 2fa temp token: %w", err)
+		}
+		return user, nil, &TwoFactorError{Type: errType, UserID: user.ID, TempToken: nextTempToken, Reason: reason}
 	}
 
-	// Restore account
+	// Restore account and consume recovery temp token atomically
+	if err := s.db.Model(user).Updates(map[string]interface{}{
+		"deletion_scheduled_at":            nil,
+		"two_factor_temp_token":            "",
+		"two_factor_temp_token_expires_at": nil,
+	}).Error; err != nil {
+		return nil, nil, fmt.Errorf("restore user: %w", err)
+	}
 	user.DeletionScheduledAt = nil
 	user.TwoFactorTempToken = ""
 	user.TwoFactorTempTokenExpiresAt = nil
-	if err := s.db.Save(&user).Error; err != nil {
-		return nil, nil, fmt.Errorf("restore user: %w", err)
-	}
 
 	// Create session
 	session, err := s.createSessionWithOptions(user.ID, ip, userAgent, deviceID, resolveSessionOptions(opts...))
@@ -1551,7 +1624,7 @@ func (s *AuthService) RecoverAccountWithToken(userID, tempToken, ip, userAgent, 
 		return nil, nil, err
 	}
 
-	return &user, session, nil
+	return user, session, nil
 }
 
 // TwoFactorError represents a login failure because TOTP verification or setup is required.
@@ -1569,19 +1642,81 @@ func (e *TwoFactorError) Error() string {
 	return "2fa_required"
 }
 
-func (s *AuthService) generateTwoFactorTempToken(user *database.User, deviceID string) (string, error) {
+func (s *AuthService) generateTwoFactorTempToken(user *database.User, deviceID string, purpose ...string) (string, error) {
+	p := TempTokenPurposeVerify
+	if len(purpose) > 0 && purpose[0] != "" {
+		p = purpose[0]
+	}
+	ttl := 5 * time.Minute
+	if p == TempTokenPurposeRecover {
+		ttl = 10 * time.Minute
+	}
 	tempToken := uuid.New().String()
-	tokenHash := hashToken(tempToken)
-	expiresAt := time.Now().Add(5 * time.Minute)
+	stored := p + ":" + hashToken(tempToken)
+	expiresAt := time.Now().Add(ttl)
 
 	err := s.db.Model(user).Updates(map[string]interface{}{
-		"two_factor_temp_token":            tokenHash,
+		"two_factor_temp_token":            stored,
 		"two_factor_temp_token_expires_at": &expiresAt,
 	}).Error
 	if err != nil {
 		return "", err
 	}
 	return s.signTokenWithDeviceID(tempToken, deviceID), nil
+}
+
+// GenerateRecoveryTempToken 生成绑定设备指纹与 recover 用途的注销冷静期恢复临时凭证。
+func (s *AuthService) GenerateRecoveryTempToken(user *database.User, deviceID string) (string, error) {
+	return s.generateTwoFactorTempToken(user, deviceID, TempTokenPurposeRecover)
+}
+
+// VerifyTwoFactorTempToken 统一校验临时凭证的设备签名、过期时间、用户状态与用途前缀，杜绝跨流程混用绕过 2FA。
+func (s *AuthService) VerifyTwoFactorTempToken(userID, signedTempToken, deviceID string, allowedPurposes ...string) (*database.User, error) {
+	userID = strings.TrimSpace(userID)
+	signedTempToken = strings.TrimSpace(signedTempToken)
+	if userID == "" || signedTempToken == "" {
+		return nil, errors.New("参数不足")
+	}
+
+	rawTempToken, validToken := s.verifyTokenWithDeviceID(signedTempToken, deviceID)
+	if !validToken {
+		return nil, errors.New("安全验证环境已变更，请重新登录")
+	}
+
+	var user database.User
+	if err := s.db.First(&user, "id = ?", userID).Error; err != nil {
+		return nil, errors.New("无效的会话令牌")
+	}
+	if !user.IsActive {
+		return nil, ErrUserDisabled
+	}
+	if user.TwoFactorTempToken == "" {
+		return nil, errors.New("无效的会话令牌")
+	}
+	if user.TwoFactorTempTokenExpiresAt == nil || time.Now().After(*user.TwoFactorTempTokenExpiresAt) {
+		return nil, errors.New("会话令牌已过期，请重新登录")
+	}
+
+	parts := strings.SplitN(user.TwoFactorTempToken, ":", 2)
+	if len(parts) != 2 {
+		return nil, errors.New("无效的会话令牌")
+	}
+	storedPurpose, storedHash := parts[0], parts[1]
+	purposeAllowed := false
+	for _, ap := range allowedPurposes {
+		if ap == storedPurpose {
+			purposeAllowed = true
+			break
+		}
+	}
+	if !purposeAllowed {
+		return nil, errors.New("会话令牌用途不匹配，请重新登录")
+	}
+	expectedHash := hashToken(rawTempToken)
+	if subtle.ConstantTimeCompare([]byte(storedHash), []byte(expectedHash)) != 1 {
+		return nil, errors.New("无效的会话令牌")
+	}
+	return &user, nil
 }
 
 // getCityRegion extracts country/province/city level information from ip2region string.
@@ -1832,8 +1967,8 @@ func (s *AuthService) evaluateLoginTwoFactor(
 	}
 	ipElevated := s.securityGuard != nil && s.securityGuard.IsIPElevatedRisk(ip)
 
-	// 强制 2FA 但用户未配置任何可用方式时，必须先完成绑定。
-	if isForced && !user.TwoFactorEnabled && !has2FAMethod {
+	// 强制 2FA 或用户已开启 2FA 但未配置任何可用方式时，必须先完成首次绑定（签发 setup 专用 temp_token）。
+	if (isForced || user.TwoFactorEnabled) && !has2FAMethod {
 		return "setup", "forced_2fa_setup", true
 	}
 
@@ -1919,18 +2054,14 @@ func (s *AuthService) VerifyTwoFactorCode(userID, method, code, tempToken, ip, u
 		return nil, nil, err
 	}
 
-	// Validate temp token with deviceID
-	rawTempToken, validToken := s.verifyTokenWithDeviceID(tempToken, deviceID)
-	if !validToken {
-		return nil, nil, errors.New("安全验证环境已变更，请重新登录")
+	// Validate temp token with deviceID & explicit verify purpose
+	verifiedUser, err := s.VerifyTwoFactorTempToken(userID, tempToken, deviceID, TempTokenPurposeVerify)
+	if err != nil {
+		return nil, nil, err
 	}
+	user = *verifiedUser
+	rawTempToken, _ := s.verifyTokenWithDeviceID(tempToken, deviceID)
 	tokenHash := hashToken(rawTempToken)
-	if user.TwoFactorTempToken == "" || user.TwoFactorTempToken != tokenHash {
-		return nil, nil, errors.New("无效的会话令牌")
-	}
-	if user.TwoFactorTempTokenExpiresAt == nil || time.Now().After(*user.TwoFactorTempTokenExpiresAt) {
-		return nil, nil, errors.New("会话令牌已过期，请重新登录")
-	}
 
 	// 兼容自适应风控 Step-up 签发的临时令牌（此时 TwoFactorEnabled 可能仍为 false）
 	if !user.TwoFactorEnabled && !s.userHasAny2FAMethod(&user) {
@@ -1968,19 +2099,29 @@ func (s *AuthService) VerifyTwoFactorCode(userID, method, code, tempToken, ip, u
 		}
 
 		if vc.Attempts >= 5 {
-			s.db.Model(&vc).Update("used", true)
+			_ = s.db.Model(&vc).Update("used", true).Error
 			return nil, nil, onVerifyFail(errors.New("验证码已失效，请重新获取"))
 		}
 
-		if vc.Code != code {
-			s.db.Model(&vc).UpdateColumn("attempts", gorm.Expr("attempts + 1"))
+		if subtle.ConstantTimeCompare([]byte(vc.Code), []byte(code)) != 1 {
+			_ = s.db.Model(&database.VerificationCode{}).Where("id = ?", vc.ID).
+				UpdateColumn("attempts", gorm.Expr("attempts + 1")).Error
+			if vc.Attempts+1 >= 5 {
+				_ = s.db.Model(&database.VerificationCode{}).Where("id = ?", vc.ID).
+					Update("used", true).Error
+			}
 			return nil, nil, onVerifyFail(errors.New("短信验证码错误"))
 		}
 
-		s.db.Model(&vc).Updates(map[string]interface{}{
-			"used":     true,
-			"attempts": gorm.Expr("attempts + 1"),
-		})
+		useRes := s.db.Model(&database.VerificationCode{}).
+			Where("id = ? AND used = ? AND attempts < 5", vc.ID, false).
+			Updates(map[string]interface{}{
+				"used":     true,
+				"attempts": gorm.Expr("attempts + 1"),
+			})
+		if useRes.Error != nil || useRes.RowsAffected == 0 {
+			return nil, nil, onVerifyFail(errors.New("短信验证码无效或已过期"))
+		}
 		valid = true
 	} else if method == "email" {
 		if user.Email == "" || !user.EmailVerified {
@@ -1996,19 +2137,29 @@ func (s *AuthService) VerifyTwoFactorCode(userID, method, code, tempToken, ip, u
 		}
 
 		if vc.Attempts >= 5 {
-			s.db.Model(&vc).Update("used", true)
+			_ = s.db.Model(&vc).Update("used", true).Error
 			return nil, nil, onVerifyFail(errors.New("验证码已失效，请重新获取"))
 		}
 
-		if vc.Code != code {
-			s.db.Model(&vc).UpdateColumn("attempts", gorm.Expr("attempts + 1"))
+		if subtle.ConstantTimeCompare([]byte(vc.Code), []byte(code)) != 1 {
+			_ = s.db.Model(&database.VerificationCode{}).Where("id = ?", vc.ID).
+				UpdateColumn("attempts", gorm.Expr("attempts + 1")).Error
+			if vc.Attempts+1 >= 5 {
+				_ = s.db.Model(&database.VerificationCode{}).Where("id = ?", vc.ID).
+					Update("used", true).Error
+			}
 			return nil, nil, onVerifyFail(errors.New("邮箱验证码错误"))
 		}
 
-		s.db.Model(&vc).Updates(map[string]interface{}{
-			"used":     true,
-			"attempts": gorm.Expr("attempts + 1"),
-		})
+		useRes := s.db.Model(&database.VerificationCode{}).
+			Where("id = ? AND used = ? AND attempts < 5", vc.ID, false).
+			Updates(map[string]interface{}{
+				"used":     true,
+				"attempts": gorm.Expr("attempts + 1"),
+			})
+		if useRes.Error != nil || useRes.RowsAffected == 0 {
+			return nil, nil, onVerifyFail(errors.New("邮箱验证码无效或已过期"))
+		}
 		valid = true
 	} else {
 		// Default to totp (with RFC 6238 replay protection)
@@ -2052,10 +2203,23 @@ func (s *AuthService) VerifyTwoFactorCode(userID, method, code, tempToken, ip, u
 		s.securityGuard.ClearTempTokenFailure(tokenHash)
 	}
 
-	// Clear temp token
-	user.TwoFactorTempToken = ""
-	user.TwoFactorTempTokenExpiresAt = nil
-	if err := s.db.Save(&user).Error; err != nil {
+	// Clear temp token atomically (avoid full-row Save clobbering concurrent updates)
+	clearUpdates := map[string]interface{}{
+		"two_factor_temp_token":            "",
+		"two_factor_temp_token_expires_at": nil,
+	}
+	// 若账号处于注销冷静期且尚未超期，在 2FA 校验通过后同步撤销注销；若已超期则拒绝恢复
+	if user.DeletionScheduledAt != nil {
+		if time.Now().After(*user.DeletionScheduledAt) {
+			return nil, nil, ErrUserNotFound
+		}
+		clearUpdates["deletion_scheduled_at"] = nil
+		user.DeletionScheduledAt = nil
+	}
+	if user.TwoFactorBackupCodes != "" {
+		clearUpdates["two_factor_backup_codes"] = user.TwoFactorBackupCodes
+	}
+	if err := s.db.Model(&user).Updates(clearUpdates).Error; err != nil {
 		return nil, nil, err
 	}
 
@@ -2078,18 +2242,14 @@ func (s *AuthService) InitTwoFactorSetup(userID, tempToken, deviceID string) (st
 		return "", "", nil, err
 	}
 
-	// Validate temp token if provided
+	// Validate temp token if provided (must be explicit setup purpose; reject overriding already-bound 2FA factors)
 	if tempToken != "" {
-		rawTempToken, validToken := s.verifyTokenWithDeviceID(tempToken, deviceID)
-		if !validToken {
-			return "", "", nil, errors.New("安全验证环境已变更，请重新登录")
+		verifiedUser, verr := s.VerifyTwoFactorTempToken(userID, tempToken, deviceID, TempTokenPurposeSetup)
+		if verr != nil {
+			return "", "", nil, verr
 		}
-		tokenHash := hashToken(rawTempToken)
-		if user.TwoFactorTempToken == "" || user.TwoFactorTempToken != tokenHash {
-			return "", "", nil, errors.New("无效的会话令牌")
-		}
-		if user.TwoFactorTempTokenExpiresAt == nil || time.Now().After(*user.TwoFactorTempTokenExpiresAt) {
-			return "", "", nil, errors.New("会话令牌已过期，请重新登录")
+		if s.userHasAny2FAMethod(verifiedUser) {
+			return "", "", nil, errors.New("当前账号已绑定验证方式，请使用原验证方式完成两步验证")
 		}
 	}
 
@@ -2143,18 +2303,14 @@ func (s *AuthService) ConfirmTwoFactorSetup(userID, code, tempToken, ip, userAge
 		return nil, err
 	}
 
-	// Validate temp token if provided
+	// Validate temp token if provided (must be explicit setup purpose; reject overriding already-bound 2FA factors)
 	if tempToken != "" {
-		rawTempToken, validToken := s.verifyTokenWithDeviceID(tempToken, deviceID)
-		if !validToken {
-			return nil, errors.New("安全验证环境已变更，请重新验证")
+		verifiedUser, verr := s.VerifyTwoFactorTempToken(userID, tempToken, deviceID, TempTokenPurposeSetup)
+		if verr != nil {
+			return nil, verr
 		}
-		tokenHash := hashToken(rawTempToken)
-		if user.TwoFactorTempToken == "" || user.TwoFactorTempToken != tokenHash {
-			return nil, errors.New("无效的会话令牌")
-		}
-		if user.TwoFactorTempTokenExpiresAt == nil || time.Now().After(*user.TwoFactorTempTokenExpiresAt) {
-			return nil, errors.New("会话令牌已过期，请重新登录")
+		if s.userHasAny2FAMethod(verifiedUser) {
+			return nil, errors.New("当前账号已绑定验证方式，请使用原验证方式完成两步验证")
 		}
 	}
 
@@ -2179,6 +2335,12 @@ func (s *AuthService) ConfirmTwoFactorSetup(userID, code, tempToken, ip, userAge
 		"two_factor_temp_token":            "",
 		"two_factor_temp_token_expires_at": nil,
 		"two_factor_enabled":               true, // 成功绑定确认后默认开启全局 2FA 开关
+	}
+	if tempToken != "" && user.DeletionScheduledAt != nil {
+		if time.Now().After(*user.DeletionScheduledAt) {
+			return nil, ErrUserNotFound
+		}
+		updates["deletion_scheduled_at"] = nil
 	}
 
 	if err := s.db.Model(&user).Updates(updates).Error; err != nil {
@@ -2956,6 +3118,9 @@ func (s *AuthService) ResetPasswordWithAdminCode(identifier, rawCode, newPasswor
 			return err
 		}
 
+		if err := tx.Model(&database.RefreshToken{}).Where("user_id = ? AND is_revoked = ?", resetToken.UserID, false).Update("is_revoked", true).Error; err != nil {
+			return err
+		}
 		return tx.Where("user_id = ?", resetToken.UserID).Delete(&database.Session{}).Error
 	})
 	if err != nil {

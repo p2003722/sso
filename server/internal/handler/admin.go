@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"sso-server/internal/config"
@@ -36,6 +37,71 @@ type AdminHandler struct {
 	cfg            *config.Config
 	ipService      *service.IPService
 	tokenService   *service.TokenService
+	brandingCache    *service.BrandingCache
+	sigManager       *middleware.SignatureManager
+	metricsCollector *MetricsCollector
+
+	setupMu        sync.Mutex
+	setupToken     string
+	setupTokenFile string
+	setupCompleted bool
+}
+
+// MetricsCollector 返回绑定当前数据库的 Prometheus 指标采集器实例。
+func (h *AdminHandler) MetricsCollector() *MetricsCollector {
+	if h.metricsCollector == nil {
+		h.metricsCollector = NewMetricsCollector(h.db)
+	}
+	return h.metricsCollector
+}
+
+// SetSignatureManager 注入接口签名管理器，用于向前端签发小时级门户临时票据。
+func (h *AdminHandler) SetSignatureManager(sm *middleware.SignatureManager) {
+	h.sigManager = sm
+}
+
+// InvalidateBrandingCache 清空品牌配置内存缓存。
+func (h *AdminHandler) InvalidateBrandingCache() {
+	if h != nil && h.brandingCache != nil {
+		h.brandingCache.Invalidate()
+	}
+}
+
+// GetPublicBranding handles GET /api/public/branding（公开免签，禁止缓存以确保后台保存即时热生效）。
+// 同时附带 needs_setup 状态与小时级门户临时签名票据，让 SSR 首屏一次拉取全部引导信息。
+func (h *AdminHandler) GetPublicBranding(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	b := h.brandingCache.Get(h.db, h.cfg)
+	resp := map[string]interface{}{
+		"site_title":       b.SiteTitle,
+		"site_description": b.SiteDescription,
+		"brand_name":       b.BrandName,
+		"site_subtitle":    b.SiteSubtitle,
+		"copyright_text":   b.CopyrightText,
+		"logo_url":         b.LogoURL,
+		"favicon_url":      b.FaviconURL,
+		"needs_setup":      h.NeedsSetup(),
+	}
+	if h.sigManager != nil {
+		ticket, expiresAt := h.sigManager.IssueWebPortalTicket(time.Now())
+		resp["web_ticket"] = ticket
+		resp["web_ticket_expires_at"] = expiresAt
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// GetPublicWebTicket handles GET /api/public/web-ticket（公开免签，下发小时级浏览器门户临时签名票据）。
+func (h *AdminHandler) GetPublicWebTicket(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if h.sigManager == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "签名管理器未初始化"})
+		return
+	}
+	ticket, expiresAt := h.sigManager.IssueWebPortalTicket(time.Now())
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"ticket":     ticket,
+		"expires_at": expiresAt,
+	})
 }
 
 // SetSMSService 注入短信服务实例，用于管理端在线测试短信发送。
@@ -90,6 +156,7 @@ func NewAdminHandler(
 		cfg:            cfg,
 		ipService:      ipService,
 		tokenService:   tokenService,
+		brandingCache:  service.NewBrandingCache(),
 	}
 }
 
@@ -185,8 +252,14 @@ func (h *AdminHandler) SetUserStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.userService.SetUserStatus(userID, req.IsActive); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": sanitizeError(err)})
 		return
+	}
+	if currentUser != nil {
+		h.userService.LogAudit(currentUser.ID, "admin_set_user_status", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"target_user_id": userID,
+			"is_active":      req.IsActive,
+		})
 	}
 
 	writeJSON(w, http.StatusOK, map[string]string{"message": "用户状态已更新"})
@@ -197,11 +270,12 @@ func (h *AdminHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 	userID := chi.URLParam(r, "id")
 
 	var req struct {
-		DisplayName string `json:"display_name"`
-		Email       string `json:"email"`
-		Username    string `json:"username"`
-		Phone       string `json:"phone"`
-		Role        string `json:"role"`
+		DisplayName string  `json:"display_name"`
+		Email       string  `json:"email"`
+		Username    string  `json:"username"`
+		Phone       string  `json:"phone"`
+		Role        string  `json:"role"`
+		Groups      *string `json:"groups"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
@@ -258,9 +332,13 @@ func (h *AdminHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate role
+	// Validate role (only super admin can grant or revoke admin role)
 	if req.Role != "" && req.Role != "user" && req.Role != "admin" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "角色必须是 'user' 或 'admin'"})
+		return
+	}
+	if req.Role != "" && req.Role != user.Role && !isSuperAdminUser(currentUser) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "仅超级管理员允许调整用户角色权限"})
 		return
 	}
 
@@ -291,6 +369,7 @@ func (h *AdminHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	oldGroups := user.Groups
 	updates := map[string]interface{}{}
 	if req.DisplayName != "" {
 		updates["display_name"] = service.NormalizeLegacyEmoji(req.DisplayName)
@@ -309,6 +388,14 @@ func (h *AdminHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 	if req.Role != "" {
 		updates["role"] = req.Role
 	}
+	if req.Groups != nil {
+		normalizedGroups, _, err := database.NormalizeUserGroups(*req.Groups)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		updates["groups"] = normalizedGroups
+	}
 
 	if len(updates) == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "没有需要更新的字段"})
@@ -318,6 +405,21 @@ func (h *AdminHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 	if err := h.db.Model(&user).Updates(updates).Error; err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "更新用户信息失败"})
 		return
+	}
+	if currentUser != nil {
+		changed := make([]string, 0, len(updates))
+		for k := range updates {
+			changed = append(changed, k)
+		}
+		meta := map[string]interface{}{
+			"target_user_id": userID,
+			"changed_fields": changed,
+		}
+		if newGroups, ok := updates["groups"].(string); ok && newGroups != oldGroups {
+			meta["old_groups"] = oldGroups
+			meta["new_groups"] = newGroups
+		}
+		h.userService.LogAudit(currentUser.ID, "admin_update_user", ExtractIP(r), r.UserAgent(), meta)
 	}
 
 	// Reload
@@ -459,6 +561,7 @@ func (h *AdminHandler) CreateApp(w http.ResponseWriter, r *http.Request) {
 		SessionMode           string   `json:"session_mode"`
 		MaxAppSessionsPerUser *int     `json:"max_app_sessions_per_user"`
 		AppSessionTTLHours    *int     `json:"app_session_ttl_hours"`
+		PreferCustomUsername  *bool    `json:"prefer_custom_username"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
@@ -470,10 +573,12 @@ func (h *AdminHandler) CreateApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if len(req.RedirectURIs) == 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "必须填写至少一个回调地址 (Redirect URI)"})
+	cleanedURIs, err := service.ValidateRegisteredRedirectURIs(req.RedirectURIs, true)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	req.RedirectURIs = cleanedURIs
 
 	if len(req.AllowedScopes) == 0 {
 		req.AllowedScopes = []string{"openid", "profile", "email"}
@@ -505,6 +610,18 @@ func (h *AdminHandler) CreateApp(w http.ResponseWriter, r *http.Request) {
 	if updated, err := h.oauthService.UpdateApplicationSessionPolicy(app.ID, sessionMode, maxAppSessions, ttlHours); err == nil {
 		app = updated
 	}
+	if req.PreferCustomUsername != nil {
+		if updated, err := h.oauthService.UpdateApplicationOIDCOptions(app.ID, *req.PreferCustomUsername); err == nil {
+			app = updated
+		}
+	}
+	if currentUser := middleware.UserFromContext(r.Context()); currentUser != nil {
+		h.userService.LogAudit(currentUser.ID, "admin_create_app", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"app_id":    app.ID,
+			"client_id": app.ClientID,
+			"app_name":  app.Name,
+		})
+	}
 
 	writeJSON(w, http.StatusCreated, map[string]interface{}{
 		"application":   app,
@@ -532,11 +649,19 @@ func (h *AdminHandler) UpdateApp(w http.ResponseWriter, r *http.Request) {
 		SessionMode           string   `json:"session_mode"`
 		MaxAppSessionsPerUser *int     `json:"max_app_sessions_per_user"`
 		AppSessionTTLHours    *int     `json:"app_session_ttl_hours"`
+		PreferCustomUsername  *bool    `json:"prefer_custom_username"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
 		return
 	}
+
+	cleanedURIs, err := service.ValidateRegisteredRedirectURIs(req.RedirectURIs, true)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	req.RedirectURIs = cleanedURIs
 
 	if req.AppType == "" {
 		req.AppType = "universal"
@@ -574,6 +699,18 @@ func (h *AdminHandler) UpdateApp(w http.ResponseWriter, r *http.Request) {
 	if updated, err := h.oauthService.UpdateApplicationSessionPolicy(app.ID, sessionMode, maxAppSessions, ttlHours); err == nil {
 		app = updated
 	}
+	if req.PreferCustomUsername != nil {
+		if updated, err := h.oauthService.UpdateApplicationOIDCOptions(app.ID, *req.PreferCustomUsername); err == nil {
+			app = updated
+		}
+	}
+	if currentUser := middleware.UserFromContext(r.Context()); currentUser != nil {
+		h.userService.LogAudit(currentUser.ID, "admin_update_app", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"app_id":    app.ID,
+			"client_id": app.ClientID,
+			"app_name":  app.Name,
+		})
+	}
 
 	writeJSON(w, http.StatusOK, app)
 }
@@ -583,8 +720,13 @@ func (h *AdminHandler) DeleteApp(w http.ResponseWriter, r *http.Request) {
 	appID := chi.URLParam(r, "id")
 
 	if err := h.oauthService.DeleteApplication(appID); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": sanitizeError(err)})
 		return
+	}
+	if currentUser := middleware.UserFromContext(r.Context()); currentUser != nil {
+		h.userService.LogAudit(currentUser.ID, "admin_delete_app", ExtractIP(r), r.UserAgent(), map[string]interface{}{
+			"app_id": appID,
+		})
 	}
 
 	writeJSON(w, http.StatusOK, map[string]string{"message": "应用已删除"})
@@ -654,7 +796,7 @@ func (h *AdminHandler) GetStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Enrich logs with user info
+	// Enrich logs with user info (batch query to avoid N+1)
 	type enrichedLog struct {
 		database.AuditLog
 		User *struct {
@@ -664,11 +806,30 @@ func (h *AdminHandler) GetStats(w http.ResponseWriter, r *http.Request) {
 		} `json:"user,omitempty"`
 	}
 
+	userIDSet := make(map[string]struct{}, len(recentLogs))
+	userIDs := make([]string, 0, len(recentLogs))
+	for _, l := range recentLogs {
+		if l.UserID != "" {
+			if _, ok := userIDSet[l.UserID]; !ok {
+				userIDSet[l.UserID] = struct{}{}
+				userIDs = append(userIDs, l.UserID)
+			}
+		}
+	}
+	usersByID := make(map[string]database.User, len(userIDs))
+	if len(userIDs) > 0 {
+		var users []database.User
+		if err := h.db.Select("id, username, display_name, avatar_url").Where("id IN ?", userIDs).Find(&users).Error; err == nil {
+			for _, u := range users {
+				usersByID[u.ID] = u
+			}
+		}
+	}
+
 	enriched := make([]enrichedLog, len(recentLogs))
-	for i, log := range recentLogs {
-		enriched[i] = enrichedLog{AuditLog: log}
-		var user database.User
-		if err := h.db.Select("username, display_name, avatar_url").First(&user, "id = ?", log.UserID).Error; err == nil {
+	for i, l := range recentLogs {
+		enriched[i] = enrichedLog{AuditLog: l}
+		if user, ok := usersByID[l.UserID]; ok {
 			enriched[i].User = &struct {
 				Username    string `json:"username"`
 				DisplayName string `json:"display_name"`
@@ -732,7 +893,7 @@ func (h *AdminHandler) UploadXDB(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Make sure target directory exists
-	dir := "./data/ip2region"
+	dir := filepath.Join(h.cfg.DataDir(), "ip2region")
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "创建目标目录失败"})
 		return
@@ -811,7 +972,7 @@ func formatFileSize(bytes int64) string {
 
 // GetIPDBStatus handles GET /api/admin/ip2region/status.
 func (h *AdminHandler) GetIPDBStatus(w http.ResponseWriter, r *http.Request) {
-	dir := "./data/ip2region"
+	dir := filepath.Join(h.cfg.DataDir(), "ip2region")
 	v4Path := filepath.Join(dir, "base_full_v4.xdb")
 	v6Path := filepath.Join(dir, "base_full_v6.xdb")
 
@@ -894,10 +1055,10 @@ func (h *AdminHandler) UpdateSocialConfig(w http.ResponseWriter, r *http.Request
 	}
 
 	config.ClientID = req.ClientID
-	// 掩码值（含 *）表示前端回显未修改，跳过写入；提交 clear 显式清除；真实值以 AES-256-GCM 加密落库（ENC: 前缀）
+	// 掩码占位符（MaskSecret 生成）表示前端回显未修改，跳过写入；提交 clear 显式清除；真实值（允许包含单个 '*'）以 AES-256-GCM 加密落库
 	if strings.EqualFold(strings.TrimSpace(req.ClientSecret), "clear") {
 		config.ClientSecret = ""
-	} else if req.ClientSecret != "" && !strings.Contains(req.ClientSecret, "*") {
+	} else if req.ClientSecret != "" && !IsMaskedSecretPlaceholder(req.ClientSecret) {
 		config.ClientSecret = service.EncryptSecretWithKey(h.cfg.EncryptionKey, req.ClientSecret)
 	}
 	config.RedirectURL = req.RedirectURL
@@ -908,7 +1069,7 @@ func (h *AdminHandler) UpdateSocialConfig(w http.ResponseWriter, r *http.Request
 	// Apple 私钥 PEM 同样是高敏感凭据，掩码跳过、真实值加密存储
 	if strings.EqualFold(strings.TrimSpace(req.PrivateKeyPEM), "clear") {
 		config.PrivateKeyPEM = ""
-	} else if req.PrivateKeyPEM != "" && !strings.Contains(req.PrivateKeyPEM, "*") {
+	} else if req.PrivateKeyPEM != "" && !IsMaskedSecretPlaceholder(req.PrivateKeyPEM) {
 		config.PrivateKeyPEM = service.EncryptSecretWithKey(h.cfg.EncryptionKey, req.PrivateKeyPEM)
 	}
 	config.UpdatedAt = time.Now()
@@ -1066,6 +1227,16 @@ func (h *AdminHandler) GetSystemSettings(w http.ResponseWriter, r *http.Request)
 		res[service.SettingTurnstileSecretKey] = MaskSecret(h.cfg.Turnstile.SecretKey)
 	}
 
+	// 附带 .env 兜底值供前端「外观与品牌」设置页作为 placeholder 提示（只读辅助键，提交时忽略）
+	envBranding := service.ResolveEnvBranding(h.cfg)
+	res["_default_"+service.SettingSiteTitle] = envBranding.SiteTitle
+	res["_default_"+service.SettingSiteDescription] = envBranding.SiteDescription
+	res["_default_"+service.SettingBrandName] = envBranding.BrandName
+	res["_default_"+service.SettingSiteSubtitle] = envBranding.SiteSubtitle
+	res["_default_"+service.SettingCopyrightText] = envBranding.CopyrightText
+	res["_default_"+service.SettingLogoURL] = envBranding.LogoURL
+	res["_default_"+service.SettingFaviconURL] = envBranding.FaviconURL
+
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -1077,11 +1248,76 @@ func (h *AdminHandler) UpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	operator := middleware.UserFromContext(r.Context())
+	superAdminOnlyKeys := map[string]bool{
+		"frontend_url":               true,
+		"additional_cors_origins":    true,
+		"allow_dynamic_registration": true,
+		service.SettingLLMBaseURL:    true,
+		"smtp_host":                  true,
+		"smtp_port":                  true,
+		service.SettingPayGateBaseURL: true,
+	}
+	// 安全边界键仅超级管理员允许修改，且切换上游地址时禁止复用旧的已掩码密钥
+	for key, val := range req {
+		if !superAdminOnlyKeys[key] {
+			continue
+		}
+		currentVal := database.GetSetting(h.db, key, "")
+		if strings.TrimSpace(val) != strings.TrimSpace(currentVal) && !isSuperAdminUser(operator) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "仅超级管理员可修改关键安全配置：" + key})
+			return
+		}
+	}
+	if newHost, ok := req["smtp_host"]; ok {
+		oldHost := strings.TrimSpace(database.GetSetting(h.db, "smtp_host", ""))
+		if strings.TrimSpace(newHost) != "" && !strings.EqualFold(strings.TrimSpace(newHost), oldHost) {
+			pw := strings.TrimSpace(req["smtp_password"])
+			if pw == "" || IsMaskedSecretPlaceholder(pw) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "变更 SMTP 服务器地址时必须重新输入密码，禁止复用旧凭据"})
+				return
+			}
+		}
+	}
+	if newLLMBase, ok := req[service.SettingLLMBaseURL]; ok {
+		oldLLMBase := strings.TrimSpace(database.GetSetting(h.db, service.SettingLLMBaseURL, ""))
+		if strings.TrimSpace(newLLMBase) != "" && !strings.EqualFold(strings.TrimRight(strings.TrimSpace(newLLMBase), "/"), strings.TrimRight(oldLLMBase, "/")) {
+			ak := strings.TrimSpace(req[service.SettingLLMAPIKey])
+			if ak == "" || IsMaskedSecretPlaceholder(ak) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "变更 LLM 接口地址时必须重新输入 API Key，禁止复用旧凭据"})
+				return
+			}
+		}
+	}
+
 	// Begin transaction to save all settings
 	err := h.db.Transaction(func(tx *gorm.DB) error {
 		for key, val := range req {
-			if strings.HasPrefix(key, "well_known_") || strings.HasPrefix(key, "wechat_verify_") {
+			if strings.HasPrefix(key, "well_known_") || strings.HasPrefix(key, "wechat_verify_") || strings.HasPrefix(key, "_default_") {
 				continue
+			}
+
+			// 外观与品牌配置：校验安全边界；留空时删除 DB 覆盖行以恢复 .env 默认兜底
+			if service.IsBrandingKey(key) {
+				if key == service.SettingLogoURL || key == service.SettingFaviconURL {
+					cleaned, err := service.SanitizeBrandingAssetURL(val)
+					if err != nil {
+						return err
+					}
+					val = cleaned
+				} else {
+					cleaned, err := service.ValidateBrandingText(key, val)
+					if err != nil {
+						return err
+					}
+					val = cleaned
+				}
+				if val == "" {
+					if err := tx.Where("key = ?", key).Delete(&database.SystemSetting{}).Error; err != nil {
+						return err
+					}
+					continue
+				}
 			}
 
 			// Validate session_expiry if present
@@ -1154,7 +1390,7 @@ func (h *AdminHandler) UpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 			// SMTP 密码 / 授权码：留空或含掩码字符 * 时保持原值不覆盖，输入 clear 清除，非空加密落库。
 			if key == "smtp_password" {
 				trimmed := strings.TrimSpace(val)
-				if trimmed == "" || strings.Contains(trimmed, "*") {
+				if trimmed == "" || IsMaskedSecretPlaceholder(trimmed) {
 					continue
 				}
 				if trimmed == "clear" {
@@ -1224,7 +1460,7 @@ func (h *AdminHandler) UpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 			// 阿里云短信 AccessKey Secret：留空或含掩码字符 * 时保持原值不覆盖，输入 clear 清除。
 			if key == service.SettingSMSAccessSecret {
 				trimmed := strings.TrimSpace(val)
-				if trimmed == "" || strings.Contains(trimmed, "*") {
+				if trimmed == "" || IsMaskedSecretPlaceholder(trimmed) {
 					continue
 				}
 				if trimmed == "clear" {
@@ -1252,7 +1488,7 @@ func (h *AdminHandler) UpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 
 			if key == service.SettingTurnstileSecretKey {
 				trimmed := strings.TrimSpace(val)
-				if trimmed == "" || strings.Contains(trimmed, "*") {
+				if trimmed == "" || IsMaskedSecretPlaceholder(trimmed) {
 					continue
 				}
 				if trimmed == "clear" {
@@ -1266,7 +1502,7 @@ func (h *AdminHandler) UpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 			// 留空或含掩码字符 * 时视为「不修改」，避免覆盖真实密钥；输入 clear 明确清空。
 			if key == service.SettingMiniAppSecret || key == service.SettingLLMAPIKey || key == service.SettingPayGateSecret {
 				trimmed := strings.TrimSpace(val)
-				if trimmed == "" || strings.Contains(trimmed, "*") {
+				if trimmed == "" || IsMaskedSecretPlaceholder(trimmed) {
 					continue
 				}
 				if trimmed == "clear" {
@@ -1301,6 +1537,12 @@ func (h *AdminHandler) UpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
+	}
+
+	// 事务提交后再次强制失效运行时缓存，消除并发回填旧值竞态
+	database.InvalidateRuntimeCaches(h.db)
+	if h.brandingCache != nil {
+		h.brandingCache.Invalidate()
 	}
 
 	// Log audit
@@ -1658,10 +1900,23 @@ func (h *AdminHandler) GetUserSessions(w http.ResponseWriter, r *http.Request) {
 		IPHistory          []ipHistoryResponse `json:"ip_history"`
 	}
 
+	sessionIDs := make([]string, 0, len(sessions))
+	for _, s := range sessions {
+		sessionIDs = append(sessionIDs, s.ID)
+	}
+	historyBySession := make(map[string][]database.SessionIPHistory, len(sessionIDs))
+	if len(sessionIDs) > 0 {
+		var allHistory []database.SessionIPHistory
+		if err := h.db.Where("session_id IN ?", sessionIDs).Order("created_at DESC").Find(&allHistory).Error; err == nil {
+			for _, hItem := range allHistory {
+				historyBySession[hItem.SessionID] = append(historyBySession[hItem.SessionID], hItem)
+			}
+		}
+	}
+
 	res := make([]sessionResponse, len(sessions))
 	for i, s := range sessions {
-		var history []database.SessionIPHistory
-		h.db.Where("session_id = ?", s.ID).Order("created_at DESC").Find(&history)
+		history := historyBySession[s.ID]
 
 		historyRes := make([]ipHistoryResponse, len(history))
 		for j, hItem := range history {
@@ -1962,12 +2217,31 @@ func (h *AdminHandler) GetAppLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Enrich logs with user info
+	// Enrich logs with user info (batch query to avoid N+1)
+	userIDSet := make(map[string]struct{}, len(logs))
+	userIDs := make([]string, 0, len(logs))
+	for _, l := range logs {
+		if l.UserID != "" {
+			if _, ok := userIDSet[l.UserID]; !ok {
+				userIDSet[l.UserID] = struct{}{}
+				userIDs = append(userIDs, l.UserID)
+			}
+		}
+	}
+	usersByID := make(map[string]database.User, len(userIDs))
+	if len(userIDs) > 0 {
+		var users []database.User
+		if err := h.db.Select("id, username, display_name, avatar_url").Where("id IN ?", userIDs).Find(&users).Error; err == nil {
+			for _, u := range users {
+				usersByID[u.ID] = u
+			}
+		}
+	}
+
 	enriched := make([]enrichedLog, len(logs))
-	for i, log := range logs {
-		enriched[i] = enrichedLog{AuditLog: log}
-		var user database.User
-		if err := h.db.Select("username, display_name, avatar_url").First(&user, "id = ?", log.UserID).Error; err == nil {
+	for i, l := range logs {
+		enriched[i] = enrichedLog{AuditLog: l}
+		if user, ok := usersByID[l.UserID]; ok {
 			enriched[i].User = &struct {
 				Username    string `json:"username"`
 				DisplayName string `json:"display_name"`
@@ -2081,7 +2355,7 @@ func (h *AdminHandler) UploadAppLogo(w http.ResponseWriter, r *http.Request) {
 
 	// Generate filename using UUID
 	filename := uuid.New().String() + ext
-	uploadDir := "./data/uploads"
+	uploadDir := filepath.Join(h.cfg.DataDir(), "uploads")
 
 	if err := os.MkdirAll(uploadDir, 0755); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "无法创建上传目录"})
@@ -2149,9 +2423,9 @@ func (h *AdminHandler) UpdateMiniAppCredentials(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	// 掩码值 = 不修改密钥：置空后 service 层视为保留原密文
+	// 掩码占位符 = 不修改密钥：置空后 service 层视为保留原密文（允许真实密钥包含单个 '*'）
 	for i := range req.Items {
-		if strings.Contains(req.Items[i].WxSecret, "*") {
+		if IsMaskedSecretPlaceholder(req.Items[i].WxSecret) {
 			req.Items[i].WxSecret = ""
 		}
 	}
@@ -2319,6 +2593,15 @@ func (h *AdminHandler) TestSMTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体无效"})
+		return
+	}
+
+	// 严禁利用 SMTP 测试接口将新 host 与库里已保存的旧密码组合，导致凭据外泄至外部服务器
+	savedSMTPHost := strings.TrimSpace(database.GetSetting(h.db, "smtp_host", h.cfg.SMTP.Host))
+	reqHost := strings.TrimSpace(req.Host)
+	reqPass := strings.TrimSpace(req.Password)
+	if reqHost != "" && !strings.EqualFold(reqHost, savedSMTPHost) && (reqPass == "" || strings.Contains(reqPass, "*")) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "测试新 SMTP 服务器时必须显式提供密码，禁止复用已保存的旧密码"})
 		return
 	}
 

@@ -193,15 +193,20 @@ func (h *AgentHandler) DeviceDeny(w http.ResponseWriter, r *http.Request) {
 }
 
 // HandleDeviceTokenGrant 是 token 端点 grant_type=urn:ietf:params:oauth:grant-type:device_code 的实现。
-// 由 OAuthHandler.Token 分发调用，返回标准 OAuth 令牌响应或轮询中间态错误。
+// 由 OAuthHandler.Token 分发调用，强制认证调用方客户端并核对设备码归属（RFC 8628 §3.4）。
 func (h *AgentHandler) HandleDeviceTokenGrant(w http.ResponseWriter, r *http.Request) {
+	app, err := h.authenticateAgentClient(r)
+	if err != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_client"})
+		return
+	}
 	deviceCode := r.FormValue("device_code")
 	if deviceCode == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request", "error_description": "缺少 device_code"})
 		return
 	}
 
-	result, err := h.agentService.PollDeviceToken(deviceCode)
+	result, err := h.agentService.PollDeviceToken(deviceCode, app.ClientID)
 	if err != nil {
 		code, desc := deviceErrCode(err)
 		resp := map[string]string{"error": code}
@@ -233,8 +238,8 @@ func (h *AgentHandler) HandleDeviceTokenGrant(w http.ResponseWriter, r *http.Req
 		"expires_in":   int(expiry.Seconds()),
 		"scope":        dc.Scopes,
 	}
-	if strings.Contains(dc.Scopes, "openid") {
-		if idToken, err := h.tokenService.GenerateIDToken(result.User, dc.ClientID, dc.SessionID, dc.Nonce); err == nil {
+	if hasExactScope(dc.Scopes, "openid") {
+		if idToken, err := h.tokenService.GenerateIDTokenWithScope(result.User, dc.ClientID, dc.SessionID, dc.Nonce, dc.Scopes); err == nil {
 			resp["id_token"] = idToken
 		}
 	}
@@ -324,7 +329,16 @@ func (h *AgentHandler) CreateDelegation(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// 定位目标用户，确保其存在且启用
+	req.Scopes = strings.TrimSpace(req.Scopes)
+	if req.Scopes == "" {
+		req.Scopes = "openid"
+	}
+	if !h.oauthService.ValidateScopes(app, req.Scopes) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_scope", "error_description": "请求的委托范围超出应用允许范围"})
+		return
+	}
+
+	// 定位目标用户：统一错误响应防邮箱/手机号账号枚举
 	var target database.User
 	q := h.db
 	if req.TargetEmail != "" {
@@ -332,12 +346,22 @@ func (h *AgentHandler) CreateDelegation(w http.ResponseWriter, r *http.Request) 
 	} else {
 		q = q.Where("phone = ?", req.TargetPhone)
 	}
-	if err := q.First(&target).Error; err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "目标用户不存在"})
+	if err := q.First(&target).Error; err != nil || !target.IsActive || target.DeletionScheduledAt != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error":             "invalid_target",
+			"error_description": "无法向该目标发起委托授权",
+		})
 		return
 	}
-	if !target.IsActive {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "目标账号已被禁用"})
+	// 单目标用户 5 分钟内委托请求限频（防短信/邮件轰炸）
+	var recentCount int64
+	if err := h.db.Model(&database.AgentDelegation{}).
+		Where("user_id = ? AND created_at > ?", target.ID, time.Now().Add(-5*time.Minute)).
+		Count(&recentCount).Error; err == nil && recentCount >= 3 {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{
+			"error":             "slow_down",
+			"error_description": "该目标近期委托请求过于频繁，请稍后重试",
+		})
 		return
 	}
 
@@ -439,19 +463,18 @@ func (h *AgentHandler) PollDelegation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, rawToken, err := h.agentService.PollDelegationToken(req.DelegationID)
+	result, rawToken, err := h.agentService.PollDelegationToken(req.DelegationID, app.ClientID)
 	if err != nil {
+		if errors.Is(err, service.ErrAccessDenied) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "access_denied", "error_description": "委托归属不符"})
+			return
+		}
 		code, desc := delegationErrCode(err)
 		resp := map[string]string{"error": code}
 		if desc != "" {
 			resp["error_description"] = desc
 		}
 		writeJSON(w, http.StatusBadRequest, resp)
-		return
-	}
-	// 校验委托归属：只能由发起的同一 client 领取
-	if result.Delegation.ClientID != app.ClientID {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "access_denied", "error_description": "委托归属不符"})
 		return
 	}
 
